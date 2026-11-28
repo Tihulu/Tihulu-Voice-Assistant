@@ -12,7 +12,7 @@ use jarvis_store_fixture::replay::guarded::budgeted::Budget;
 use jarvis_store_fixture::Error;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{symlink, DirBuilderExt};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -183,4 +183,42 @@ fn invalid_scope_set_does_not_create_fixture() {
         Err(Error::Invalid)
     ));
     assert!(!f.0.join("fixture.sqlite").exists());
+}
+
+#[test]
+fn invalid_capacity_does_not_create_or_lock_fixture() {
+    let f = Fixture::new();
+    let mut cap = capacity();
+    cap.amount.ram = u64::MAX;
+    assert!(matches!(
+        BudgetOwner::initialize(&f.0, cap, &[(P, S)]),
+        Err(Error::Invalid)
+    ));
+    assert!(!f.0.join("fixture.sqlite").exists());
+    assert!(!f.0.join("owner.lock").exists());
+    assert!(BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).is_ok());
+}
+
+#[test]
+fn opening_additional_wave_rechecks_private_database_aliases() {
+    let f = Fixture::new();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).unwrap();
+    let target = f.0.join("target");
+    fs::write(&target, b"untouched").unwrap();
+    let sidecar = f.0.join("fixture.sqlite-journal");
+    symlink(&target, &sidecar).unwrap();
+    assert!(matches!(
+        owner.wave(runtime(), P, S),
+        Err(AdmissionError::Storage(Error::Invalid))
+    ));
+    assert_eq!(fs::read(&target).unwrap(), b"untouched");
+    fs::remove_file(sidecar).unwrap();
+    let alias = f.0.join("alias");
+    fs::hard_link(f.0.join("fixture.sqlite"), &alias).unwrap();
+    assert!(matches!(
+        owner.wave(runtime(), P, S),
+        Err(AdmissionError::Storage(Error::Invalid))
+    ));
+    fs::remove_file(alias).unwrap();
+    assert!(owner.wave(runtime(), P, S).is_ok());
 }
