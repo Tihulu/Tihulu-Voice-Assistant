@@ -480,3 +480,32 @@ fn raw_budget_claim_cannot_bypass_durable_policy_and_history_is_immutable() {
     }
     assert_eq!(store.pending().unwrap()[0].policy, store.policy().unwrap());
 }
+
+#[test]
+fn stale_v1_store_cannot_mutate_or_read_newer_harness_schema() {
+    let f = Fixture::new();
+    let path = f.0.join("v1-stale.sqlite");
+    let mut old = Store::initialize(Connection::open(&path).unwrap()).unwrap();
+    old.project(P, "One").unwrap();
+    old.session(S, Some(P)).unwrap();
+    let replay = ReplayStore::upgrade_fixture(Connection::open(&path).unwrap()).unwrap();
+    assert_eq!(old.project(Q, "Two"), Err(Error::Schema));
+    assert_eq!(old.session(T, Some(P)), Err(Error::Schema));
+    assert_eq!(old.history(S), Err(Error::Schema));
+    assert_eq!(old.recovery(S), Err(Error::Schema));
+    assert_eq!(old.submit(S, T, 0, "one", "text"), Err(Error::Schema));
+    assert_eq!(old.archive(S, 0), Err(Error::Schema));
+    assert_eq!(old.cancel(S, T, "one", 0), Err(Error::Schema));
+    assert_eq!(old.drain(S, T, "one"), Err(Error::Schema));
+    assert_eq!(old.complete(S, T, "one", "reply"), Err(Error::Schema));
+    drop(replay);
+    let db = Connection::open(&path).unwrap();
+    let turns: i64 = db
+        .query_row("SELECT count(*) FROM turns", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(turns, 0);
+    let sessions: i64 = db
+        .query_row("SELECT count(*) FROM sessions", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(sessions, 1);
+}
