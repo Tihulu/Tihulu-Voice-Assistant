@@ -530,10 +530,7 @@ fn lowering_worker_limit_never_releases_prepared_or_running_resources() {
     .unwrap();
     assert!(p.stopped());
     assert_eq!(p.usage().unwrap().workers, 2);
-    assert_eq!(
-        p.usage().unwrap().worker_reserved,
-        amount(32, 16, 32, 224)
-    );
+    assert_eq!(p.usage().unwrap().worker_reserved, amount(32, 16, 32, 224));
     assert_eq!(p.retire(&a), Err(Error::Busy));
     p.void_unstarted(&b, &kb[0]).unwrap();
     p.retire(&b).unwrap();
