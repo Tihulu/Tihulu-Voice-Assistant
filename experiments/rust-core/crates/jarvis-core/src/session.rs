@@ -134,7 +134,9 @@ impl Session {
     }
 
     pub fn resize_memory(&mut self, ram: u64, vram: u64) -> Result<(), Error> {
-        self.ledger.resize_memory(ram, vram).map_err(Error::Budget)?;
+        self.ledger
+            .resize_memory(ram, vram)
+            .map_err(Error::Budget)?;
         let reserved = self.ledger.snapshot().reserved;
         if reserved.ram > ram || reserved.vram > vram {
             self.stop();

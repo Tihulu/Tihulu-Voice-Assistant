@@ -177,10 +177,23 @@ fn old_adapter_and_direct_replacement_cannot_bypass_budget() {
     let f = Fixture::new();
     let mut old = GuardedReplayStore::reopen_serial(f.db()).unwrap();
     let mut store = f.budgeted(cap());
-    assert!(old.claim_wave(P, S, "one", A, &[(W, C)]).is_err());
+    assert_eq!(
+        old.claim_wave(P, S, "one", A, &[(W, C)]),
+        Err(Error::Schema)
+    );
     store
         .claim_wave(P, S, "one", A, &[(W, C)], amount(16, 8, 16, 112))
         .unwrap();
+    assert_eq!(old.unresolved(S), Err(Error::Schema));
+    assert_eq!(old.observe_drained(S, A, &[(W, C)]), Err(Error::Schema));
+    assert_eq!(
+        old.burn_approval(S, A, W, [8; 32], [9; 32]),
+        Err(Error::Schema)
+    );
+    assert_eq!(
+        store.usage().unwrap().held_and_charged.amount,
+        amount(16, 8, 16, 112)
+    );
     let db = f.db();
     for sql in [
         "UPDATE harness_budget_config SET ram=999",
@@ -410,4 +423,28 @@ fn orphan_claim_cannot_commit_with_foreign_keys_enabled() {
         .pending()
         .unwrap()
         .is_empty());
+}
+
+#[test]
+fn stale_v2_writer_cannot_admit_after_v3_upgrade() {
+    let f = Fixture::new();
+    // Use a separate fresh in-memory v1/v2 DB file for this transition.
+    let path = f.0.join("other.sqlite");
+    let v1 = Store::initialize(Connection::open(&path).unwrap()).unwrap();
+    v1.project(P, "One").unwrap();
+    v1.session(S, Some(P)).unwrap();
+    drop(v1);
+    let mut old = ReplayStore::upgrade_fixture(Connection::open(&path).unwrap()).unwrap();
+    let mut new = GuardedReplayStore::upgrade_fixture(Connection::open(&path).unwrap()).unwrap();
+    assert_eq!(
+        old.claim_wave(P, S, "one", A, &[(W, C)]),
+        Err(Error::Schema)
+    );
+    assert!(new.unresolved(S).unwrap().is_none());
+    new.claim_wave(P, S, "one", A, &[(W, C)]).unwrap();
+    assert_eq!(
+        old.burn_approval(S, A, W, [8; 32], [9; 32]),
+        Err(Error::Schema)
+    );
+    assert_eq!(new.unresolved(S).unwrap().unwrap().attempt, A);
 }

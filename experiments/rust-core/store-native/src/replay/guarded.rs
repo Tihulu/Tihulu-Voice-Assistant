@@ -98,7 +98,10 @@ impl GuardedReplayStore {
         }
         tx.commit()?;
         Ok(Self {
-            store: ReplayStore { db },
+            store: ReplayStore {
+                db,
+                schema_version: 3,
+            },
         })
     }
 
@@ -116,7 +119,10 @@ impl GuardedReplayStore {
         check_guard(&tx)?;
         tx.commit()?;
         Ok(Self {
-            store: ReplayStore { db },
+            store: ReplayStore {
+                db,
+                schema_version: 3,
+            },
         })
     }
 
@@ -153,7 +159,10 @@ impl GuardedReplayStore {
         }
         tx.commit()?;
         Ok(Self {
-            store: ReplayStore { db },
+            store: ReplayStore {
+                db,
+                schema_version: 4,
+            },
         })
     }
 
@@ -172,15 +181,20 @@ impl GuardedReplayStore {
         check_guard(&tx)?;
         tx.commit()?;
         Ok(Self {
-            store: ReplayStore { db },
+            store: ReplayStore {
+                db,
+                schema_version: 4,
+            },
         })
     }
 
     /// Exact session scope before wrapping a runtime, not authentication.
     pub(crate) fn verify_scope(&self, project: Id, session: Id) -> Result<(), Error> {
-        let row: Option<(Option<Id>, bool)> = self
-            .store
-            .db
+        let tx = self.store.db.unchecked_transaction()?;
+        if version(&tx)? != self.store.schema_version {
+            return Err(Error::Schema);
+        }
+        let row: Option<(Option<Id>, bool)> = tx
             .query_row(
                 "SELECT project_id,archived FROM sessions WHERE id=?1",
                 [session.as_slice()],
@@ -194,6 +208,7 @@ impl GuardedReplayStore {
         if archived {
             return Err(Error::Archived);
         }
+        tx.commit()?;
         Ok(())
     }
 
@@ -227,7 +242,7 @@ impl GuardedReplayStore {
     /// a session. Only available on the exact serial fixture schema.
     pub fn serial_pending(&self) -> Result<Option<SerialPending>, Error> {
         let tx = self.store.db.unchecked_transaction()?;
-        if version(&tx)? != 4 {
+        if self.store.schema_version != 4 || version(&tx)? != 4 {
             return Err(Error::Schema);
         }
         let row: Option<(Id, Id, Digest)> = tx
@@ -258,6 +273,9 @@ impl GuardedReplayStore {
 
     pub fn unresolved(&self, session: Id) -> Result<Option<Unresolved>, Error> {
         let tx = self.store.db.unchecked_transaction()?;
+        if version(&tx)? != self.store.schema_version {
+            return Err(Error::Schema);
+        }
         let exists: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1)",
             [session.as_slice()],
@@ -301,10 +319,14 @@ impl GuardedReplayStore {
         if supplied.len() != observed.len() {
             return Err(Error::Invalid);
         }
+        let schema_version = self.store.schema_version;
         let tx = self
             .store
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if version(&tx)? != schema_version {
+            return Err(Error::Schema);
+        }
         let expected: BTreeSet<_> = peers_for(&tx, session, attempt)?.into_iter().collect();
         if expected != supplied {
             return Err(Error::Conflict);
