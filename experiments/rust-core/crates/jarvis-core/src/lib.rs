@@ -3,6 +3,7 @@
 //! Non-shipping, deterministic core fixtures. No OS, network or model effects.
 
 pub mod acp_framing;
+pub mod acp_json_guard;
 pub mod acp_v1;
 pub mod approval;
 pub mod approval_broker;
