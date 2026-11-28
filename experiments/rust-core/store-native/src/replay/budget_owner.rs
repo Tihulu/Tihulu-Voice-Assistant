@@ -11,7 +11,8 @@ use crate::{Error, Id, Store};
 use jarvis_core::harness_wave::PolicyStamp;
 use jarvis_core::session::Session;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::File;
+use std::fs::{self, File};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -19,8 +20,19 @@ pub struct BudgetOwner {
     store: BudgetStore,
     directory: PathBuf,
     lock: Arc<File>,
+    database_identity: (u64, u64),
     live_scopes: BTreeMap<Id, Weak<()>>,
     stop_gate: Arc<Mutex<bool>>,
+}
+
+// Sequential replacement detection only; the trusted-directory contract
+// still excludes concurrent path mutation and hostile same-UID writers.
+fn private_identity(path: &Path) -> Result<(u64, u64), Error> {
+    let meta = fs::symlink_metadata(path).map_err(|_| Error::Database)?;
+    if !meta.is_file() || meta.nlink() != 1 || meta.mode() & 0o077 != 0 {
+        return Err(Error::Invalid);
+    }
+    Ok((meta.dev(), meta.ino()))
 }
 
 impl BudgetOwner {
@@ -56,6 +68,7 @@ impl BudgetOwner {
         let store = BudgetStore::upgrade_fixture(v4.store.db, capacity)?;
         Ok(Self {
             store,
+            database_identity: private_identity(&directory.join("fixture.sqlite"))?,
             directory,
             lock: Arc::new(lock),
             live_scopes: BTreeMap::new(),
@@ -69,6 +82,7 @@ impl BudgetOwner {
         let stopped = store.stopped()?;
         Ok(Self {
             store,
+            database_identity: private_identity(&directory.join("fixture.sqlite"))?,
             directory,
             lock: Arc::new(lock),
             live_scopes: BTreeMap::new(),
@@ -114,6 +128,18 @@ impl BudgetOwner {
         self.store.pending()
     }
 
+    fn check_path_identity(&self) -> Result<(), Error> {
+        let lock_meta = self.lock.metadata().map_err(|_| Error::Database)?;
+        if private_identity(&self.directory.join("owner.lock"))?
+            != (lock_meta.dev(), lock_meta.ino())
+            || private_identity(&self.directory.join("fixture.sqlite"))?
+                != self.database_identity
+        {
+            return Err(Error::Invalid);
+        }
+        Ok(())
+    }
+
     /// Open another private wave connection under the SAME lock. SQLite
     /// admits the actual work atomically under one global database budget.
     /// Idle wrappers are bounded too, and no raw connection escapes.
@@ -137,6 +163,7 @@ impl BudgetOwner {
         if self.live_scopes.len() >= 10 || self.live_scopes.contains_key(&session) {
             return Err(AdmissionError::Busy);
         }
+        self.check_path_identity().map_err(AdmissionError::Storage)?;
         let db = open_fixture_db(&self.directory, false).map_err(AdmissionError::Storage)?;
         let store = BudgetStore::reopen(db).map_err(AdmissionError::Storage)?;
         if store.stopped().map_err(AdmissionError::Storage)? {

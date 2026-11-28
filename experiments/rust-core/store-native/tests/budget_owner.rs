@@ -493,3 +493,39 @@ fn failed_durable_stop_write_closes_current_gate_and_can_be_retried() {
     drop(owner);
     assert!(BudgetOwner::reopen(&f.0).unwrap().stopped().unwrap());
 }
+
+#[test]
+fn additional_wave_refuses_same_path_database_replacement() {
+    let f = Fixture::new();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S), (Q, T)]).unwrap();
+    let first = owner.wave(runtime(), P, S).unwrap();
+    let path = f.0.join("fixture.sqlite");
+    let original = f.0.join("original.sqlite");
+    fs::rename(&path, &original).unwrap();
+    fs::copy(&original, &path).unwrap();
+    assert!(matches!(
+        owner.wave(runtime(), Q, T),
+        Err(AdmissionError::Storage(Error::Invalid))
+    ));
+    fs::remove_file(&path).unwrap();
+    fs::rename(&original, &path).unwrap();
+    assert!(owner.wave(runtime(), Q, T).is_ok());
+    drop(first);
+}
+
+#[test]
+fn additional_wave_refuses_replaced_owner_lock() {
+    let f = Fixture::new();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).unwrap();
+    let path = f.0.join("owner.lock");
+    let original = f.0.join("original.lock");
+    fs::rename(&path, &original).unwrap();
+    fs::copy(&original, &path).unwrap();
+    assert!(matches!(
+        owner.wave(runtime(), P, S),
+        Err(AdmissionError::Storage(Error::Invalid))
+    ));
+    fs::remove_file(&path).unwrap();
+    fs::rename(&original, &path).unwrap();
+    assert!(owner.wave(runtime(), P, S).is_ok());
+}
