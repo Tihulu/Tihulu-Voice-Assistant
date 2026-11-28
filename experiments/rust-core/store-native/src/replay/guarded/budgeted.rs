@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Disposable v5 budget contract. All admitted token ceilings are burned,
 //! even after drain. No measured refund, actual process proof or activation.
-use super::{check_guard, GuardedReplayStore, Peer, Unresolved};
+use super::{check_guard, peers_for, GuardedReplayStore, Peer, Unresolved};
 use crate::replay::{check_integrity, check_replay, insert_wave, validate_wave, Digest, ReplayStore};
 use crate::{configure, schema_rows, version, Error, Id, Store};
 use jarvis_core::budget::Amount;
@@ -38,6 +38,15 @@ pub struct Usage {
     pub capacity: Budget,
     /// Memory/workers are unresolved; tokens are lifetime admitted ceilings.
     pub held_and_charged: Budget,
+}
+
+/// Owner-only discovery of unresolved reservations, never exit evidence.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Pending {
+    pub project: Id,
+    pub session: Id,
+    pub unresolved: Unresolved,
+    pub demand: Budget,
 }
 
 pub struct BudgetStore {
@@ -241,6 +250,57 @@ impl BudgetStore {
         insert_wave(&tx, project, session, label, attempt, peers)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// A bounded consistent recovery snapshot across all sessions.
+    /// Tokens of already drained waves remain charged in usage().
+    pub fn pending(&self) -> Result<Vec<Pending>, Error> {
+        let tx = self.guarded.store.db.unchecked_transaction()?;
+        if version(&tx)? != 5 {
+            return Err(Error::Schema);
+        }
+        let mut result = Vec::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT w.project_id,b.session_id,b.attempt,
+                        b.ram,b.vram,b.generated,b.prompt,b.workers
+                 FROM harness_budget_claim b JOIN harness_wave_replay w
+                 ON w.session_id=b.session_id AND w.attempt=b.attempt
+                 JOIN harness_recovery r
+                 ON r.session_id=b.session_id AND r.attempt=b.attempt
+                 WHERE r.state='unresolved' ORDER BY b.session_id,b.attempt LIMIT 11",
+            )?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let project: Id = row.get(0)?;
+                let session: Id = row.get(1)?;
+                let attempt: Digest = row.get(2)?;
+                let demand = Budget {
+                    amount: Amount {
+                        ram: u64::from(row.get::<_, u32>(3)?),
+                        vram: u64::from(row.get::<_, u32>(4)?),
+                        generated: u64::from(row.get::<_, u32>(5)?),
+                        prompt: u64::from(row.get::<_, u32>(6)?),
+                    },
+                    workers: u64::from(row.get::<_, u32>(7)?),
+                };
+                let peers = peers_for(&tx, session, attempt)?;
+                if !demand.valid() || peers.len() as u64 != demand.workers {
+                    return Err(Error::Schema);
+                }
+                result.push(Pending {
+                    project,
+                    session,
+                    unresolved: Unresolved { attempt, peers },
+                    demand,
+                });
+            }
+        }
+        if result.len() > 10 {
+            return Err(Error::Schema);
+        }
+        tx.commit()?;
+        Ok(result)
     }
 
     pub(crate) fn verify_scope(&self, project: Id, session: Id) -> Result<(), Error> {
