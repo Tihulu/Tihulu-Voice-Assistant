@@ -412,6 +412,13 @@ impl Adapter {
     // These methods are reachable through the exact bound wave only.
     // Stopping must remain possible even after policy revocation.
     pub(crate) fn cancellation(&mut self) -> Result<CancelPlan, Error> {
+        if self.phase == Phase::Cancelling {
+            return Ok(CancelPlan {
+                session_id: self.session.clone().ok_or(Error::Session)?,
+                send_cancel: false,
+                permission_id: None,
+            });
+        }
         if !matches!(self.phase, Phase::Prompting | Phase::Held) {
             return Err(Error::Phase);
         }

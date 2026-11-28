@@ -619,7 +619,9 @@ fn typed_permission_cancellation_preserves_exact_request_and_reservation() {
     assert!(plan.sends_cancel());
     assert_eq!(plan.cancelled_permission(), Some(5));
     assert_eq!(a.phase(), Phase::Cancelling);
-    assert!(w.cancel_acp_v1(&key, id(), &mut a).is_err());
+    let repeated = w.cancel_acp_v1(&key, id(), &mut a).unwrap();
+    assert!(!repeated.sends_cancel());
+    assert_eq!(repeated.cancelled_permission(), None);
     let later = w
         .cancel_pending_acp_permission(&key, id(), &mut a, "sess_1", 6)
         .unwrap();
@@ -795,4 +797,31 @@ fn foreign_cancellation_diagnostic_cannot_mutate_exact_adapter() {
         Err(harness_wave::Error::Foreign)
     );
     assert_eq!(a.phase(), Phase::Cancelling);
+}
+
+#[test]
+fn repeated_owner_cancel_never_replays_or_prevents_pending_reply() {
+    let m = manifest();
+    let mut a = ready(&m);
+    let (mut w, key, amount) = prepared_wave(&m, &a);
+    w.record_acp_v1(
+        &key,
+        &current(&m),
+        101,
+        &mut a,
+        ingress(Observation::PromptSent),
+    )
+    .unwrap();
+    assert!(w.cancel_acp_v1(&key, id(), &mut a).unwrap().sends_cancel());
+    for _ in 0..4 {
+        let plan = w.cancel_acp_v1(&key, id(), &mut a).unwrap();
+        assert!(!plan.sends_cancel());
+        assert_eq!(plan.cancelled_permission(), None);
+    }
+    let reply = w
+        .cancel_pending_acp_permission(&key, id(), &mut a, "sess_1", 9)
+        .unwrap();
+    assert_eq!(reply.cancelled_permission(), Some(9));
+    assert_eq!(w.snapshot().reserved, amount);
+    assert!(w.stopped());
 }
