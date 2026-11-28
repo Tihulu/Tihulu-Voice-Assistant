@@ -94,7 +94,7 @@ pub struct Pool {
     seen_scopes: BTreeSet<([u8; 32], [u8; 32])>,
     stopped: bool,
     policy: Option<PolicyStamp>,
-    last_heartbeat: Option<u64>,
+    last_observation: Option<u64>,
     limits: Limits,
 }
 
@@ -113,7 +113,7 @@ impl Pool {
             seen_scopes: BTreeSet::new(),
             stopped: false,
             policy: None,
-            last_heartbeat: None,
+            last_observation: None,
             limits,
         })
     }
@@ -178,11 +178,11 @@ impl Pool {
         if self.stopped {
             return Err(Error::Closed);
         }
-        if self.last_heartbeat.is_some_and(|last| now < last) {
+        if self.last_observation.is_some_and(|last| now < last) {
             self.stop();
             return Err(Error::ClockRegression);
         }
-        self.last_heartbeat = Some(now);
+        self.last_observation = Some(now);
         if stamp.generation == 0
             || self.policy.is_some_and(|old| {
                 stamp.generation < old.generation
@@ -205,6 +205,17 @@ impl Pool {
         first_error.map_or(Ok(()), Err)
     }
 
+    /// One monotonic timeline for successful owner operations across all
+    /// children. Refuse stale operation timestamps without touching state;
+    /// cleanup can retry with a fresh clock. Foreign/failed operations
+    /// must not advance the common watermark.
+    fn require_time(&self, now: u64) -> Result<(), Error> {
+        if self.last_observation.is_some_and(|last| now < last) {
+            return Err(Error::ClockRegression);
+        }
+        Ok(())
+    }
+
     fn require_policy(&self, stamp: PolicyStamp) -> Result<(), Error> {
         if self.stopped {
             return Err(Error::Closed);
@@ -221,9 +232,7 @@ impl Pool {
         if self.stopped {
             return Err(Error::Closed);
         }
-        if self.last_heartbeat.is_some_and(|last| spec.now < last) {
-            return Err(Error::ClockRegression);
-        }
+        self.require_time(spec.now)?;
         if self.rows.len() >= self.limits.sessions {
             return Err(Error::Limit);
         }
@@ -263,6 +272,7 @@ impl Pool {
                 wave,
             },
         );
+        self.last_observation = Some(spec.now);
         Ok(SessionKey {
             name: spec.name,
             identity,
@@ -318,6 +328,7 @@ impl Pool {
         if workers.iter().any(|w| w.plan.protocol() == Protocol::AcpV2) {
             return Err(Error::Unsupported);
         }
+        self.require_time(now)?;
         let candidate = workers.first().map(|first| first.current.policy);
         if let Some(stamp) = candidate {
             if stamp.generation == 0
@@ -336,6 +347,7 @@ impl Pool {
         if self.policy.is_none() {
             self.policy = candidate;
         }
+        self.last_observation = Some(now);
         Ok(keys)
     }
 
@@ -350,10 +362,13 @@ impl Pool {
     ) -> Result<(), Error> {
         self.row(key)?;
         self.require_policy(current.policy)?;
+        self.require_time(now)?;
         self.row_mut(key)?
             .wave
             .bind_acp_v1(worker, current, source, adapter, now)
-            .map_err(Error::Wave)
+            .map_err(Error::Wave)?;
+        self.last_observation = Some(now);
+        Ok(())
     }
 
     pub fn dispatch_acp_v1(
@@ -367,10 +382,13 @@ impl Pool {
     ) -> Result<(), Error> {
         self.row(key)?;
         self.require_policy(current.policy)?;
+        self.require_time(now)?;
         self.row_mut(key)?
             .wave
             .dispatch_acp_v1(worker, current, source, adapter, now)
-            .map_err(Error::Wave)
+            .map_err(Error::Wave)?;
+        self.last_observation = Some(now);
+        Ok(())
     }
 
     pub fn record_acp_v1(
@@ -384,10 +402,13 @@ impl Pool {
     ) -> Result<(), Error> {
         self.row(key)?;
         self.require_policy(current.policy)?;
+        self.require_time(now)?;
         self.row_mut(key)?
             .wave
             .record_acp_v1(worker, current, now, adapter, ingress)
-            .map_err(Error::Wave)
+            .map_err(Error::Wave)?;
+        self.last_observation = Some(now);
+        Ok(())
     }
 
     pub fn cancel_acp_v1(
@@ -440,10 +461,14 @@ impl Pool {
         source: Identity,
         measured: Option<(u64, u64)>,
     ) -> Result<ResultState, Error> {
-        self.row_mut(key)?
+        self.row(key)?;
+        self.require_time(now)?;
+        let result = self.row_mut(key)?
             .wave
             .settle_transport(worker, current, now, source, measured)
-            .map_err(Error::Wave)
+            .map_err(Error::Wave)?;
+        self.last_observation = Some(now);
+        Ok(result)
     }
 
     pub fn void_transport_unstarted(
@@ -479,10 +504,13 @@ impl Pool {
     ) -> Result<(), Error> {
         self.row(key)?;
         self.require_policy(current.policy)?;
+        self.require_time(now)?;
         self.row_mut(key)?
             .wave
             .dispatch(worker, current, now)
-            .map_err(Error::Wave)
+            .map_err(Error::Wave)?;
+        self.last_observation = Some(now);
+        Ok(())
     }
 
     pub fn record(
@@ -496,10 +524,13 @@ impl Pool {
     ) -> Result<(), Error> {
         self.row(key)?;
         self.require_policy(current.policy)?;
+        self.require_time(now)?;
         self.row_mut(key)?
             .wave
             .record(worker, current, now, sequence, event)
-            .map_err(Error::Wave)
+            .map_err(Error::Wave)?;
+        self.last_observation = Some(now);
+        Ok(())
     }
 
     pub fn settle(
@@ -510,10 +541,14 @@ impl Pool {
         now: u64,
         measured: Option<(u64, u64)>,
     ) -> Result<ResultState, Error> {
-        self.row_mut(key)?
+        self.row(key)?;
+        self.require_time(now)?;
+        let result = self.row_mut(key)?
             .wave
             .settle(worker, current, now, measured)
-            .map_err(Error::Wave)
+            .map_err(Error::Wave)?;
+        self.last_observation = Some(now);
+        Ok(result)
     }
 
     pub fn stop_session(&mut self, key: &SessionKey) -> Result<(), Error> {
