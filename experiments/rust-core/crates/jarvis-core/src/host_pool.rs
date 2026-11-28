@@ -2,10 +2,12 @@
 //! Synthetic single-owner budget partitions across sessions. No OS, durable
 //! owner, actual resource measurement or process-exit proof. The existing
 //! ledger owns all partitions, and each private wave owns its worker leases.
+use crate::acp_v1::{Adapter, CancelObservation, CancelPlan, Ingress};
 use crate::budget::{self, Amount, Demand, Lease, Ledger, Snapshot, MAX_WAVE};
-use crate::harness::Event;
+use crate::harness::{Event, Protocol};
 use crate::harness_wave::{self, Current, HarnessWave, ResultState, Worker, WorkerKey};
 use crate::session::{self, Session};
+use crate::synthetic_transport::Identity;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -21,6 +23,7 @@ pub enum Error {
     Duplicate,
     Limit,
     Closed,
+    Unsupported,
 }
 
 #[derive(Debug)]
@@ -149,6 +152,19 @@ impl Pool {
         workers: Vec<Worker<'_>>,
         now: u64,
     ) -> Result<Vec<WorkerKey>, Error> {
+        self.reserve_with_transport(key, attempt, workers, BTreeMap::new(), now)
+    }
+
+    /// Only the reviewed typed ACP v1 path is supported by this pool.
+    /// Do not expose the synthetic raw transport binding or frame ingress.
+    pub fn reserve_with_transport(
+        &mut self,
+        key: &SessionKey,
+        attempt: &str,
+        workers: Vec<Worker<'_>>,
+        planned: BTreeMap<String, Identity>,
+        now: u64,
+    ) -> Result<Vec<WorkerKey>, Error> {
         self.row(key)?;
         if self.stopped {
             return Err(Error::Closed);
@@ -156,9 +172,137 @@ impl Pool {
         if workers.len() > MAX_WAVE || self.worker_count() + workers.len() > MAX_WAVE {
             return Err(Error::Limit);
         }
+        if workers.iter().any(|w| w.plan.protocol() == Protocol::AcpV2) {
+            return Err(Error::Unsupported);
+        }
         self.row_mut(key)?
             .wave
-            .reserve(attempt, workers, now)
+            .reserve_with_transport(attempt, workers, planned, now)
+            .map_err(Error::Wave)
+    }
+
+    pub fn bind_acp_v1(
+        &mut self,
+        key: &SessionKey,
+        worker: &WorkerKey,
+        current: &Current<'_>,
+        source: Identity,
+        adapter: &Adapter,
+        now: u64,
+    ) -> Result<(), Error> {
+        self.row_mut(key)?
+            .wave
+            .bind_acp_v1(worker, current, source, adapter, now)
+            .map_err(Error::Wave)
+    }
+
+    pub fn dispatch_acp_v1(
+        &mut self,
+        key: &SessionKey,
+        worker: &WorkerKey,
+        current: &Current<'_>,
+        source: Identity,
+        adapter: &Adapter,
+        now: u64,
+    ) -> Result<(), Error> {
+        self.row_mut(key)?
+            .wave
+            .dispatch_acp_v1(worker, current, source, adapter, now)
+            .map_err(Error::Wave)
+    }
+
+    pub fn record_acp_v1(
+        &mut self,
+        key: &SessionKey,
+        worker: &WorkerKey,
+        current: &Current<'_>,
+        now: u64,
+        adapter: &mut Adapter,
+        ingress: Ingress<'_>,
+    ) -> Result<(), Error> {
+        self.row_mut(key)?
+            .wave
+            .record_acp_v1(worker, current, now, adapter, ingress)
+            .map_err(Error::Wave)
+    }
+
+    pub fn cancel_acp_v1(
+        &mut self,
+        key: &SessionKey,
+        worker: &WorkerKey,
+        source: Identity,
+        adapter: &mut Adapter,
+    ) -> Result<CancelPlan, Error> {
+        self.row_mut(key)?
+            .wave
+            .cancel_acp_v1(worker, source, adapter)
+            .map_err(Error::Wave)
+    }
+
+    pub fn cancel_pending_acp_permission(
+        &mut self,
+        key: &SessionKey,
+        worker: &WorkerKey,
+        source: Identity,
+        adapter: &mut Adapter,
+        session_id: &str,
+        rpc_id: u64,
+    ) -> Result<CancelPlan, Error> {
+        self.row_mut(key)?
+            .wave
+            .cancel_pending_acp_permission(worker, source, adapter, session_id, rpc_id)
+            .map_err(Error::Wave)
+    }
+
+    pub fn observe_acp_cancellation(
+        &mut self,
+        key: &SessionKey,
+        worker: &WorkerKey,
+        adapter: &mut Adapter,
+        ingress: Ingress<'_>,
+    ) -> Result<CancelObservation, Error> {
+        self.row_mut(key)?
+            .wave
+            .observe_acp_cancellation(worker, adapter, ingress)
+            .map_err(Error::Wave)
+    }
+
+    pub fn settle_transport(
+        &mut self,
+        key: &SessionKey,
+        worker: &WorkerKey,
+        current: &Current<'_>,
+        now: u64,
+        source: Identity,
+        measured: Option<(u64, u64)>,
+    ) -> Result<ResultState, Error> {
+        self.row_mut(key)?
+            .wave
+            .settle_transport(worker, current, now, source, measured)
+            .map_err(Error::Wave)
+    }
+
+    pub fn void_transport_unstarted(
+        &mut self,
+        key: &SessionKey,
+        worker: &WorkerKey,
+        source: Identity,
+    ) -> Result<(), Error> {
+        self.row_mut(key)?
+            .wave
+            .void_transport_unstarted(worker, source)
+            .map_err(Error::Wave)
+    }
+
+    pub fn disconnect_transport(
+        &mut self,
+        key: &SessionKey,
+        worker: &WorkerKey,
+        source: Identity,
+    ) -> Result<(), Error> {
+        self.row_mut(key)?
+            .wave
+            .disconnect_transport(worker, source)
             .map_err(Error::Wave)
     }
 
