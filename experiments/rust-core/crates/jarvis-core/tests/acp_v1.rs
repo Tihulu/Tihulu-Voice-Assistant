@@ -825,3 +825,77 @@ fn repeated_owner_cancel_never_replays_or_prevents_pending_reply() {
     assert_eq!(w.snapshot().reserved, amount);
     assert!(w.stopped());
 }
+
+#[test]
+fn cancellation_wire_lines_are_exact_and_repeated_stop_is_empty() {
+    let m = manifest();
+    let mut a = ready(&m);
+    let (mut w, key, amount) = prepared_wave(&m, &a);
+    w.record_acp_v1(
+        &key,
+        &current(&m),
+        101,
+        &mut a,
+        ingress(Observation::PromptSent),
+    )
+    .unwrap();
+    w.record_acp_v1(
+        &key,
+        &current(&m),
+        102,
+        &mut a,
+        ingress(Observation::PermissionRequest {
+            session_id: "sess_1",
+            rpc_id: 5,
+        }),
+    )
+    .unwrap();
+    let lines = w
+        .cancel_acp_v1(&key, id(), &mut a)
+        .unwrap()
+        .into_wire_lines()
+        .unwrap();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(
+        lines[0],
+        b"{\"jsonrpc\":\"2.0\",\"method\":\"session/cancel\",\"params\":{\"sessionId\":\"sess_1\"}}\n"
+    );
+    assert_eq!(
+        lines[1],
+        b"{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"outcome\":{\"outcome\":\"cancelled\"}}}\n"
+    );
+    assert!(w
+        .cancel_acp_v1(&key, id(), &mut a)
+        .unwrap()
+        .into_wire_lines()
+        .unwrap()
+        .is_empty());
+    assert_eq!(w.snapshot().reserved, amount);
+}
+
+#[test]
+fn cancellation_wire_keeps_maximum_numeric_id_without_option_selection() {
+    let m = manifest();
+    let mut a = ready(&m);
+    let (mut w, key, _) = prepared_wave(&m, &a);
+    w.record_acp_v1(
+        &key,
+        &current(&m),
+        101,
+        &mut a,
+        ingress(Observation::PromptSent),
+    )
+    .unwrap();
+    w.cancel_acp_v1(&key, id(), &mut a).unwrap();
+    let lines = w
+        .cancel_pending_acp_permission(&key, id(), &mut a, "sess_1", u64::MAX)
+        .unwrap()
+        .into_wire_lines()
+        .unwrap();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(
+        lines[0],
+        b"{\"jsonrpc\":\"2.0\",\"id\":18446744073709551615,\"result\":{\"outcome\":{\"outcome\":\"cancelled\"}}}\n"
+    );
+    assert!(w.stopped());
+}

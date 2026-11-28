@@ -105,6 +105,41 @@ impl CancelPlan {
     pub fn cancelled_permission(&self) -> Option<u64> {
         self.permission_id
     }
+
+    /// Consume this plan into bounded ACP JSON-RPC LF-delimited bytes.
+    /// The session token is validated again before interpolation; IDs are
+    /// unsigned integers. No generic serializer, user text or grant path.
+    /// The caller must not retry a possibly delivered write. No I/O here.
+    pub fn into_wire_lines(self) -> Result<Vec<Vec<u8>>, Error> {
+        if self.session_id.is_empty()
+            || self.session_id.len() > MAX_SESSION_ID
+            || !self
+                .session_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+        {
+            return Err(Error::Session);
+        }
+        let mut lines = Vec::with_capacity(2);
+        if self.send_cancel {
+            lines.push(
+                format!(
+                    "{{\"jsonrpc\":\"2.0\",\"method\":\"session/cancel\",\"params\":{{\"sessionId\":\"{}\"}}}}\n",
+                    self.session_id
+                )
+                .into_bytes(),
+            );
+        }
+        if let Some(id) = self.permission_id {
+            lines.push(
+                format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"outcome\":{{\"outcome\":\"cancelled\"}}}}}}\n"
+                )
+                .into_bytes(),
+            );
+        }
+        Ok(lines)
+    }
 }
 
 /// Already-decoded, bounded fixture observations. No raw content retained.
