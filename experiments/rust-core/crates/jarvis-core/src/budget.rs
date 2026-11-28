@@ -22,7 +22,7 @@ impl Amount {
             .into_iter()
             .all(|n| n <= MAX_DIM)
     }
-    fn add(self, b: Self) -> Option<Self> {
+    pub(crate) fn add(self, b: Self) -> Option<Self> {
         Some(Self {
             ram: self.ram.checked_add(b.ram)?,
             vram: self.vram.checked_add(b.vram)?,

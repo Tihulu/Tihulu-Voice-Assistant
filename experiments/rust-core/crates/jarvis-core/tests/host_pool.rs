@@ -3,7 +3,7 @@ use jarvis_core::acp_v1::{Adapter, Ingress, Observation, StopReason};
 use jarvis_core::budget::{self, Amount, Demand};
 use jarvis_core::harness::{self, Capability, Event, Kind, Manifest, Protocol, Route};
 use jarvis_core::harness_wave::{Current, PolicyStamp, ResultState, Worker};
-use jarvis_core::host_pool::{Error, Pool, Spec};
+use jarvis_core::host_pool::{Error, Limits, Pool, Spec};
 use jarvis_core::synthetic_transport::Identity;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -464,4 +464,108 @@ fn heartbeat_regression_stops_pool_without_releasing_partitions() {
     assert!(p.stopped());
     assert_eq!(p.session_snapshot(&a).unwrap().capacity, cap);
     assert_eq!(p.snapshot().reserved, cap);
+}
+
+#[test]
+fn configurable_agent_and_session_limits_apply_across_partitions() {
+    let cap = amount(16, 8, 16, 112);
+    let limits = Limits {
+        sessions: 2,
+        workers: 1,
+    };
+    let mut p = Pool::with_limits(amount(48, 24, 48, 336), limits).unwrap();
+    let a = p.admit(spec("a", 2, cap)).unwrap();
+    let b = p.admit(spec("b", 3, cap)).unwrap();
+    assert_eq!(p.admit(spec("c", 4, cap)).unwrap_err(), Error::Limit);
+    let m = manifest();
+    p.reserve(&a, "one", vec![worker("x", &m, cap)], 100)
+        .unwrap();
+    assert!(matches!(
+        p.reserve(&b, "one", vec![worker("x", &m, cap)], 100),
+        Err(Error::Limit)
+    ));
+    assert_eq!(p.usage().unwrap().limits, limits);
+    assert_eq!(p.usage().unwrap().workers, 1);
+}
+
+#[test]
+fn invalid_limit_change_never_mutates_or_stops() {
+    let cap = amount(16, 8, 16, 112);
+    let mut p = Pool::new(cap).unwrap();
+    let before = p.usage().unwrap();
+    for limits in [
+        Limits {
+            sessions: 0,
+            workers: 1,
+        },
+        Limits {
+            sessions: 1,
+            workers: 11,
+        },
+    ] {
+        assert_eq!(p.set_limits(limits), Err(Error::InvalidLimits));
+        assert_eq!(p.usage().unwrap(), before);
+        assert!(!p.stopped());
+    }
+}
+
+#[test]
+fn lowering_worker_limit_never_releases_prepared_or_running_resources() {
+    let cap = amount(16, 8, 16, 112);
+    let mut p = Pool::new(amount(32, 16, 32, 224)).unwrap();
+    let a = p.admit(spec("a", 2, cap)).unwrap();
+    let b = p.admit(spec("b", 3, cap)).unwrap();
+    let m = manifest();
+    let ka = p
+        .reserve(&a, "one", vec![worker("x", &m, cap)], 100)
+        .unwrap();
+    let kb = p
+        .reserve(&b, "one", vec![worker("x", &m, cap)], 100)
+        .unwrap();
+    p.dispatch(&a, &ka[0], &current(&m), 100).unwrap();
+    p.set_limits(Limits {
+        sessions: 2,
+        workers: 1,
+    })
+    .unwrap();
+    assert!(p.stopped());
+    assert_eq!(p.usage().unwrap().workers, 2);
+    assert_eq!(
+        p.usage().unwrap().worker_reserved,
+        amount(32, 16, 32, 224)
+    );
+    assert_eq!(p.retire(&a), Err(Error::Busy));
+    p.void_unstarted(&b, &kb[0]).unwrap();
+    p.retire(&b).unwrap();
+    assert_eq!(p.usage().unwrap().worker_reserved, cap);
+}
+
+#[test]
+fn usage_distinguishes_partition_worker_reservation_and_cumulative_charge() {
+    let cap = amount(16, 8, 16, 112);
+    let mut p = Pool::new(amount(32, 16, 32, 224)).unwrap();
+    let a = p.admit(spec("a", 2, cap)).unwrap();
+    let b = p.admit(spec("b", 3, cap)).unwrap();
+    let m = manifest();
+    let ka = p
+        .reserve(&a, "one", vec![worker("x", &m, cap)], 100)
+        .unwrap();
+    p.dispatch(&a, &ka[0], &current(&m), 100).unwrap();
+    p.record(&a, &ka[0], &current(&m), 101, 1, Event::Started)
+        .unwrap();
+    p.record(&a, &ka[0], &current(&m), 102, 2, Event::ReportedDone)
+        .unwrap();
+    p.settle(&a, &ka[0], &current(&m), 103, Some((2, 3)))
+        .unwrap();
+    let before = p.usage().unwrap();
+    assert_eq!(before.allocated, amount(32, 16, 32, 224));
+    assert_eq!(before.worker_reserved, Amount::default());
+    assert_eq!(before.charged, amount(0, 0, 2, 3));
+    assert_eq!(before.retired_charges, Amount::default());
+    p.retire(&a).unwrap();
+    let after = p.usage().unwrap();
+    assert_eq!(after.charged, before.charged);
+    assert_eq!(after.retired_charges, before.charged);
+    assert_eq!(after.allocated, cap);
+    assert_eq!(p.session_snapshot(&b).unwrap().capacity, cap);
 }
