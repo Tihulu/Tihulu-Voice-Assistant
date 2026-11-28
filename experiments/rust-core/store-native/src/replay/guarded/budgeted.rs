@@ -2,7 +2,9 @@
 //! Disposable v5 budget contract. All admitted token ceilings are burned,
 //! even after drain. No measured refund, actual process proof or activation.
 use super::{check_guard, peers_for, GuardedReplayStore, Peer, Unresolved};
-use crate::replay::{check_integrity, check_replay, insert_wave, validate_wave, Digest, ReplayStore};
+use crate::replay::{
+    check_integrity, check_replay, insert_wave, validate_wave, Digest, ReplayStore,
+};
 use crate::{configure, schema_rows, version, Error, Id, Store};
 use jarvis_core::budget::Amount;
 use rusqlite::{params, Connection, TransactionBehavior};

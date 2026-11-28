@@ -144,7 +144,12 @@ impl GuardedWave {
         project: Id,
         session_id: Id,
     ) -> Result<Self, AdmissionError> {
-        Self::with_store(AdmissionStore::Budgeted(store), session, project, session_id)
+        Self::with_store(
+            AdmissionStore::Budgeted(store),
+            session,
+            project,
+            session_id,
+        )
     }
 
     fn with_store(
@@ -236,14 +241,10 @@ impl GuardedWave {
             .reserve_with_transport(label, workers, planned, now)
             .map_err(AdmissionError::Wave)?;
         let demand = self.wave.snapshot().reserved;
-        if let Err(error) = self.store.claim_wave(
-            self.project,
-            self.session,
-            label,
-            attempt,
-            &peers,
-            demand,
-        ) {
+        if let Err(error) =
+            self.store
+                .claim_wave(self.project, self.session, label, attempt, &peers, demand)
+        {
             self.wave.stop();
             for (key, identity) in keys.iter().zip(identities) {
                 self.wave
