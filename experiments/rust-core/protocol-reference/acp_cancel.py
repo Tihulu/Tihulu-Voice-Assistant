@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from acp_json import Refused, decode, refuse, token
 
 MAX_PERMISSION_REPLIES = 32
+MAX_CANCEL_UPDATES = 64
+MAX_CANCEL_BYTES = 262144
 
 
 @dataclass(frozen=True)
@@ -30,6 +32,8 @@ class Conversation:
         self._phase = "initializing"
         self._session = None
         self._replied = set()
+        self._cancel_updates = 0
+        self._cancel_bytes = 0
 
     @property
     def phase(self):
@@ -87,7 +91,14 @@ class Conversation:
                 if msg.session != self._session:
                     refuse()
                 if msg.kind == "text":
-                    return Decision("progress" if self._phase == "prompting" else "discard")
+                    if self._phase == "prompting":
+                        return Decision("progress")
+                    if (self._cancel_updates >= MAX_CANCEL_UPDATES
+                            or msg.text_bytes > MAX_CANCEL_BYTES - self._cancel_bytes):
+                        refuse()
+                    self._cancel_updates += 1
+                    self._cancel_bytes += msg.text_bytes
+                    return Decision("discard")
                 # Each distinct pending request gets one cancelled response.
                 # A duplicate or overflow closes without replaying a reply.
                 if msg.rpc_id in self._replied or len(self._replied) >= MAX_PERMISSION_REPLIES:

@@ -14,6 +14,8 @@ pub const PROMPT_ID: u64 = 2;
 pub const MAX_SESSION_ID: usize = 256;
 pub const MAX_UPDATE_BYTES: usize = 16_384;
 pub const MAX_PERMISSION_REPLIES: usize = 32;
+pub const MAX_CANCEL_UPDATES: usize = 64;
+pub const MAX_CANCEL_BYTES: usize = 262_144;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {
@@ -153,6 +155,8 @@ pub struct Adapter {
     sequence: u64,
     pending_permission: Option<u64>,
     replied: BTreeSet<u64>,
+    cancel_updates: usize,
+    cancel_bytes: usize,
 }
 
 impl Adapter {
@@ -202,6 +206,8 @@ impl Adapter {
             sequence: 0,
             pending_permission: None,
             replied: BTreeSet::new(),
+            cancel_updates: 0,
+            cancel_bytes: 0,
         })
     }
 
@@ -507,9 +513,14 @@ impl Adapter {
                 if self.session.as_deref() != Some(session_id) {
                     return self.fail(Error::Session);
                 }
-                if bytes > MAX_UPDATE_BYTES {
+                if bytes > MAX_UPDATE_BYTES
+                    || self.cancel_updates >= MAX_CANCEL_UPDATES
+                    || bytes > MAX_CANCEL_BYTES - self.cancel_bytes
+                {
                     return self.fail(Error::Limit);
                 }
+                self.cancel_updates += 1;
+                self.cancel_bytes += bytes;
                 Ok(CancelObservation::DiscardedProgress)
             }
             Observation::Result { rpc_id, reason } => {

@@ -2,8 +2,9 @@
 import json
 import unittest
 
-from acp_cancel import MAX_PERMISSION_REPLIES, Conversation, Decision
-from acp_json import Refused
+from acp_cancel import (MAX_CANCEL_BYTES, MAX_CANCEL_UPDATES, MAX_PERMISSION_REPLIES,
+                        Conversation, Decision)
+from acp_json import MAX_TEXT, Refused
 from test_acp_permission import request, wire
 from test_acp_json import result, update
 
@@ -160,6 +161,29 @@ class CancellationReference(unittest.TestCase):
         self.assertEqual(c.eof(s), Decision("transport_closed"))
         with self.assertRaises(Refused):
             c.receive(s, result(2, {"stopReason": "end_turn"}))
+
+    def test_late_update_count_is_bounded_even_for_empty_text(self):
+        c, s = ready()
+        c.cancel(s)
+        for _ in range(MAX_CANCEL_UPDATES):
+            self.assertEqual(c.receive(s, update("")), Decision("discard"))
+        with self.assertRaises(Refused):
+            c.receive(s, update(""))
+        self.assertEqual(c.phase, "closed")
+
+    def test_late_update_byte_budget_and_exact_boundary(self):
+        for overflow in (False, True):
+            c, s = ready()
+            c.cancel(s)
+            for _ in range(MAX_CANCEL_BYTES // MAX_TEXT):
+                self.assertEqual(c.receive(s, update("x" * MAX_TEXT)), Decision("discard"))
+            if overflow:
+                with self.assertRaises(Refused):
+                    c.receive(s, update("x"))
+                self.assertEqual(c.phase, "closed")
+            else:
+                self.assertEqual(c.receive(s, result(2, {"stopReason": "cancelled"})),
+                                 Decision("reported_failure"))
 
     def test_normal_end_turn_is_only_report(self):
         c, s = ready()
