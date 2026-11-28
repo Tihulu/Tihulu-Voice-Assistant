@@ -125,11 +125,11 @@ fn read_policy(db: &Connection) -> Result<PolicyStamp, Error> {
 }
 
 fn read_stop(db: &Connection) -> Result<bool, Error> {
-    Ok(db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM harness_owner_stop)",
-        [],
-        |r| r.get(0),
-    )?)
+    Ok(
+        db.query_row("SELECT EXISTS(SELECT 1 FROM harness_owner_stop)", [], |r| {
+            r.get(0)
+        })?,
+    )
 }
 
 fn reference_v4() -> Result<GuardedReplayStore, Error> {
