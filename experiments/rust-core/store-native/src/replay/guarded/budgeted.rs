@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Disposable v5 budget contract. All admitted token ceilings are burned,
+//! Disposable v6 budget and policy contract. All admitted token ceilings are burned,
 //! even after drain. No measured refund, actual process proof or activation.
 use super::{check_guard, peers_for, GuardedReplayStore, Peer, Unresolved};
 use crate::replay::{
@@ -7,10 +7,17 @@ use crate::replay::{
 };
 use crate::{configure, schema_rows, version, Error, Id, Store};
 use jarvis_core::budget::Amount;
+use jarvis_core::harness_wave::PolicyStamp;
 use rusqlite::{params, Connection, TransactionBehavior};
 
 const MIGRATION: &str = include_str!("../../../../store/005_harness_budget.sql");
+const POLICY_MIGRATION: &str = include_str!("../../../../store/006_harness_policy.sql");
+const VERSION: i64 = 6;
 const MAX_DIM: u64 = 1_048_576;
+const DEFAULT_POLICY: PolicyStamp = PolicyStamp {
+    generation: 1,
+    local_only: true,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Budget {
@@ -49,6 +56,7 @@ pub struct Pending {
     pub session: Id,
     pub unresolved: Unresolved,
     pub demand: Budget,
+    pub policy: PolicyStamp,
 }
 
 pub struct BudgetStore {
@@ -96,6 +104,22 @@ fn usage(db: &Connection) -> Result<Usage, Error> {
     Ok(Usage {
         capacity,
         held_and_charged,
+    })
+}
+
+fn read_policy(db: &Connection) -> Result<PolicyStamp, Error> {
+    let (generation, local_only): (i64, bool) = db.query_row(
+        "SELECT generation,local_only FROM harness_policy_epoch ORDER BY generation DESC LIMIT 1",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let generation = u64::try_from(generation).map_err(|_| Error::Schema)?;
+    if generation == 0 {
+        return Err(Error::Schema);
+    }
+    Ok(PolicyStamp {
+        generation,
+        local_only,
     })
 }
 
@@ -147,7 +171,12 @@ impl BudgetStore {
                 sql_int(capacity.workers)?
             ],
         )?;
-        if version(&tx)? != 5 {
+        let body = POLICY_MIGRATION
+            .split_once("BEGIN IMMEDIATE;\n")
+            .and_then(|(_, body)| body.strip_suffix("COMMIT;\n"))
+            .ok_or(Error::Schema)?;
+        tx.execute_batch(body)?;
+        if version(&tx)? != VERSION || read_policy(&tx)? != DEFAULT_POLICY {
             return Err(Error::Schema);
         }
         usage(&tx)?;
@@ -156,7 +185,7 @@ impl BudgetStore {
             guarded: GuardedReplayStore {
                 store: ReplayStore {
                     db,
-                    schema_version: 5,
+                    schema_version: VERSION,
                 },
             },
         })
@@ -178,7 +207,7 @@ impl BudgetStore {
             },
         )?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Deferred)?;
-        if version(&tx)? != 5 || schema_rows(&tx)? != schema_rows(&expected.guarded.store.db)? {
+        if version(&tx)? != VERSION || schema_rows(&tx)? != schema_rows(&expected.guarded.store.db)? {
             return Err(Error::Schema);
         }
         check_integrity(&tx)?;
@@ -190,6 +219,13 @@ impl BudgetStore {
                 ON w.session_id=b.session_id AND w.attempt=b.attempt
                 WHERE b.workers IS NULL OR b.workers<>w.peer_count
                 UNION ALL SELECT count(*) FROM harness_budget_claim HAVING count(*)>1024
+                UNION ALL SELECT count(*) FROM harness_policy_epoch HAVING count(*)>1024
+                UNION ALL SELECT 1 FROM harness_budget_claim b LEFT JOIN harness_policy_claim p
+                ON b.session_id=p.session_id AND b.attempt=p.attempt WHERE p.generation IS NULL
+                UNION ALL SELECT 1 FROM harness_policy_claim p JOIN harness_recovery r
+                ON p.session_id=r.session_id AND p.attempt=r.attempt
+                WHERE r.state='unresolved'
+                AND p.generation<>(SELECT max(generation) FROM harness_policy_epoch)
              )",
             [],
             |r| r.get(0),
@@ -197,13 +233,14 @@ impl BudgetStore {
         if invalid {
             return Err(Error::Schema);
         }
+        read_policy(&tx)?;
         usage(&tx)?;
         tx.commit()?;
         Ok(Self {
             guarded: GuardedReplayStore {
                 store: ReplayStore {
                     db,
-                    schema_version: 5,
+                    schema_version: VERSION,
                 },
             },
         })
@@ -211,7 +248,7 @@ impl BudgetStore {
 
     pub fn usage(&self) -> Result<Usage, Error> {
         let tx = self.guarded.store.db.unchecked_transaction()?;
-        if version(&tx)? != 5 {
+        if version(&tx)? != VERSION {
             return Err(Error::Schema);
         }
         let result = usage(&tx)?;
@@ -219,8 +256,50 @@ impl BudgetStore {
         Ok(result)
     }
 
-    /// Claims and replay/recovery rows share one immediate transaction.
-    /// No execution ticket escapes; caller-supplied demand is synthetic.
+    pub fn policy(&self) -> Result<PolicyStamp, Error> {
+        let tx = self.guarded.store.db.unchecked_transaction()?;
+        if version(&tx)? != VERSION {
+            return Err(Error::Schema);
+        }
+        let stamp = read_policy(&tx)?;
+        tx.commit()?;
+        Ok(stamp)
+    }
+
+    /// Admission-only epoch changes, not a live revocation mechanism.
+    /// The cooperating owner additionally refuses while any wrapper lives.
+    pub(crate) fn advance_policy(&mut self, stamp: PolicyStamp) -> Result<(), Error> {
+        let generation = sql_int(stamp.generation)?;
+        let tx = self
+            .guarded
+            .store
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if version(&tx)? != VERSION {
+            return Err(Error::Schema);
+        }
+        if stamp.generation <= read_policy(&tx)?.generation {
+            return Err(Error::Conflict);
+        }
+        let busy: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM harness_recovery WHERE state='unresolved')",
+            [],
+            |r| r.get(0),
+        )?;
+        if busy {
+            return Err(Error::Busy);
+        }
+        tx.execute(
+            "INSERT INTO harness_policy_epoch VALUES(?1,?2)",
+            params![generation, stamp.local_only],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Trusted legacy fixture helper: explicitly uses initial local-only
+    /// policy and therefore refuses after an epoch change.
+    /// No execution ticket escapes.
     pub fn claim_wave(
         &mut self,
         project: Id,
@@ -229,6 +308,29 @@ impl BudgetStore {
         attempt: Digest,
         peers: &[Peer],
         demand: Amount,
+    ) -> Result<(), Error> {
+        self.claim_wave_with_policy(
+            project,
+            session,
+            label,
+            attempt,
+            peers,
+            demand,
+            DEFAULT_POLICY,
+        )
+    }
+
+    /// Policy, budget, replay and recovery share one immediate transaction.
+    #[allow(clippy::too_many_arguments)]
+    pub fn claim_wave_with_policy(
+        &mut self,
+        project: Id,
+        session: Id,
+        label: &str,
+        attempt: Digest,
+        peers: &[Peer],
+        demand: Amount,
+        stamp: PolicyStamp,
     ) -> Result<(), Error> {
         validate_wave(label, attempt, peers)?;
         let budget = Budget {
@@ -243,9 +345,21 @@ impl BudgetStore {
             .store
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if version(&tx)? != 5 {
+        if version(&tx)? != VERSION {
             return Err(Error::Schema);
         }
+        if stamp != read_policy(&tx)? {
+            return Err(Error::Conflict);
+        }
+        tx.execute(
+            "INSERT INTO harness_policy_claim VALUES(?1,?2,?3,?4)",
+            params![
+                session.as_slice(),
+                attempt.as_slice(),
+                sql_int(stamp.generation)?,
+                stamp.local_only
+            ],
+        )?;
         tx.execute(
             "INSERT INTO harness_budget_claim VALUES (?1,?2,?3,?4,?5,?6,?7)",
             params![
@@ -267,15 +381,17 @@ impl BudgetStore {
     /// Tokens of already drained waves remain charged in usage().
     pub fn pending(&self) -> Result<Vec<Pending>, Error> {
         let tx = self.guarded.store.db.unchecked_transaction()?;
-        if version(&tx)? != 5 {
+        if version(&tx)? != VERSION {
             return Err(Error::Schema);
         }
         let mut result = Vec::new();
         {
             let mut stmt = tx.prepare(
                 "SELECT w.project_id,b.session_id,b.attempt,
-                        b.ram,b.vram,b.generated,b.prompt,b.workers
-                 FROM harness_budget_claim b JOIN harness_wave_replay w
+                        b.ram,b.vram,b.generated,b.prompt,b.workers,p.generation,p.local_only
+                 FROM harness_budget_claim b JOIN harness_policy_claim p
+                 ON b.session_id=p.session_id AND b.attempt=p.attempt
+                 JOIN harness_wave_replay w
                  ON w.session_id=b.session_id AND w.attempt=b.attempt
                  JOIN harness_recovery r
                  ON r.session_id=b.session_id AND r.attempt=b.attempt
@@ -304,6 +420,11 @@ impl BudgetStore {
                     session,
                     unresolved: Unresolved { attempt, peers },
                     demand,
+                    policy: PolicyStamp {
+                        generation: u64::try_from(row.get::<_, i64>(8)?)
+                            .map_err(|_| Error::Schema)?,
+                        local_only: row.get(9)?,
+                    },
                 });
             }
         }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Cooperating Linux owner for one private v5 fixture database. One advisory
+//! Cooperating Linux owner for one private v6 fixture database. One advisory
 //! file lock survives until the last owned wave drops. Not a host-wide lock,
 //! hostile-filesystem sandbox, authorization or process-exit proof.
 use super::guarded::budgeted::{Budget, BudgetStore, Pending, Usage};
@@ -8,6 +8,7 @@ use super::{Digest, ReplayStore};
 use crate::admission::{AdmissionError, GuardedWave};
 use crate::exclusive::{open_fixture_db, open_locked};
 use crate::{Error, Id, Store};
+use jarvis_core::harness_wave::PolicyStamp;
 use jarvis_core::session::Session;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -73,6 +74,19 @@ impl BudgetOwner {
 
     pub fn usage(&self) -> Result<Usage, Error> {
         self.store.usage()
+    }
+
+    pub fn policy(&self) -> Result<PolicyStamp, Error> {
+        self.store.policy()
+    }
+
+    /// Only between fully drained waves and after all wrappers are dropped.
+    /// This never grants an effect or replaces immediate runtime stop.
+    pub fn advance_policy(&mut self, stamp: PolicyStamp) -> Result<(), Error> {
+        if Arc::strong_count(&self.lock) != 1 {
+            return Err(Error::Busy);
+        }
+        self.store.advance_policy(stamp)
     }
 
     pub fn pending(&self) -> Result<Vec<Pending>, Error> {
