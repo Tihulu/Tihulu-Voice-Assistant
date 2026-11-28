@@ -2,8 +2,8 @@
 use jarvis_core::budget::{Amount, Demand};
 use jarvis_core::harness::{self, Capability, Kind, Manifest, Protocol, Route};
 use jarvis_core::harness_wave::{Current, PolicyStamp, Worker};
-use jarvis_core::synthetic_transport::Identity;
 use jarvis_core::session::Session;
+use jarvis_core::synthetic_transport::Identity;
 use jarvis_store_fixture::admission::{project_scope, session_scope, AdmissionError, GuardedWave};
 use jarvis_store_fixture::replay::{guarded::GuardedReplayStore, ReplayStore};
 use jarvis_store_fixture::{Error, Store};
