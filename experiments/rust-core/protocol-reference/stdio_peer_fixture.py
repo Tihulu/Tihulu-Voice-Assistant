@@ -45,7 +45,6 @@ def main(mode):
         return
     if mode == "session_alive":
         os.close(1)
-        os.close(2)
         time.sleep(60)
         return
     emit(response(1, {"sessionId": "fixture_1"}), mode == "fragment")
