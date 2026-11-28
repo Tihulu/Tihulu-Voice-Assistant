@@ -566,3 +566,19 @@ fn usage_distinguishes_partition_worker_reservation_and_cumulative_charge() {
     assert_eq!(after.allocated, cap);
     assert_eq!(p.session_snapshot(&b).unwrap().capacity, cap);
 }
+
+#[test]
+fn failed_initial_admission_does_not_pin_global_policy() {
+    let cap = amount(16, 8, 16, 112);
+    let mut p = Pool::new(amount(32, 16, 32, 224)).unwrap();
+    let a = p.admit(spec("a", 2, cap)).unwrap();
+    let b = p.admit(spec("b", 3, cap)).unwrap();
+    let m = manifest();
+    let oversized = worker("x", &m, amount(17, 8, 16, 112));
+    assert!(p.reserve(&a, "one", vec![oversized], 100).is_err());
+    assert_eq!(p.session_snapshot(&a).unwrap().reserved, Amount::default());
+    let mut next = worker("x", &m, cap);
+    next.current.policy.generation = 2;
+    assert!(p.reserve(&b, "one", vec![next], 100).is_ok());
+    assert_eq!(p.worker_count(), 1);
+}

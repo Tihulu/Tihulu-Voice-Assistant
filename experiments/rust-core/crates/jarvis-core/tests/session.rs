@@ -116,10 +116,8 @@ fn shrink_before_dispatch_stops_without_losing_reservation() {
     let mut s = session();
     let rows = s.reserve_wave("one", &[demand("a")], 100).unwrap();
     s.resize_memory(8, 8).unwrap();
-    assert_eq!(
-        s.dispatch(&rows[0], 101),
-        Err(Error::Budget(budget::Error::Exhausted))
-    );
+    assert!(s.stopped());
+    assert_eq!(s.dispatch(&rows[0], 101), Err(Error::Closed));
     assert_eq!(s.snapshot().reserved, amount(16, 8, 16, 112));
     s.void_unstarted(&rows[0]).unwrap();
     assert!(s.drained());
@@ -146,4 +144,33 @@ fn prepared_handle_cannot_settle_and_manual_stop_drains() {
     s.stop();
     s.void_unstarted(&rows[0]).unwrap();
     assert!(s.drained());
+}
+
+#[test]
+fn shrink_running_session_suppresses_late_publication_and_retains_memory() {
+    let mut s = session();
+    let rows = s.reserve_wave("one", &[demand("a")], 100).unwrap();
+    s.dispatch(&rows[0], 100).unwrap();
+    s.resize_memory(32, 4).unwrap();
+    assert!(s.stopped());
+    assert_eq!(s.snapshot().reserved, amount(16, 8, 16, 112));
+    assert_eq!(
+        s.settle_reaped(&rows[0], 101, Some((2, 3))),
+        Ok(Terminal::Drained)
+    );
+    assert_eq!(s.snapshot().spent, amount(0, 0, 2, 3));
+    assert!(s.drained());
+}
+
+#[test]
+fn valid_resize_within_reservation_does_not_stop_session() {
+    let mut s = session();
+    let rows = s.reserve_wave("one", &[demand("a")], 100).unwrap();
+    s.resize_memory(16, 8).unwrap();
+    assert!(!s.stopped());
+    s.dispatch(&rows[0], 101).unwrap();
+    assert_eq!(
+        s.settle_reaped(&rows[0], 102, Some((2, 3))),
+        Ok(Terminal::Measured)
+    );
 }
