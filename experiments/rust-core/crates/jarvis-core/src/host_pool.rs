@@ -16,6 +16,41 @@ use std::sync::Arc;
 pub const MAX_SESSIONS: usize = 10;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Limits {
+    pub sessions: usize,
+    pub workers: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            sessions: MAX_SESSIONS,
+            workers: MAX_WAVE,
+        }
+    }
+}
+
+impl Limits {
+    fn valid(self) -> bool {
+        (1..=MAX_SESSIONS).contains(&self.sessions) && (1..=MAX_WAVE).contains(&self.workers)
+    }
+}
+
+/// Synthetic accounting, not host telemetry. Partitions include their
+/// children's spent token amounts; do not add charged to allocated.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Usage {
+    pub capacity: Amount,
+    pub allocated: Amount,
+    pub worker_reserved: Amount,
+    pub charged: Amount,
+    pub retired_charges: Amount,
+    pub sessions: usize,
+    pub workers: usize,
+    pub limits: Limits,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     Budget(budget::Error),
     Session(session::Error),
@@ -28,6 +63,7 @@ pub enum Error {
     Unsupported,
     PolicyDrift,
     ClockRegression,
+    InvalidLimits,
 }
 
 #[derive(Debug)]
@@ -59,10 +95,18 @@ pub struct Pool {
     stopped: bool,
     policy: Option<PolicyStamp>,
     last_heartbeat: Option<u64>,
+    limits: Limits,
 }
 
 impl Pool {
     pub fn new(capacity: Amount) -> Result<Self, Error> {
+        Self::with_limits(capacity, Limits::default())
+    }
+
+    pub fn with_limits(capacity: Amount, limits: Limits) -> Result<Self, Error> {
+        if !limits.valid() {
+            return Err(Error::InvalidLimits);
+        }
         Ok(Self {
             ledger: Ledger::new(capacity).map_err(Error::Budget)?,
             rows: BTreeMap::new(),
@@ -70,11 +114,53 @@ impl Pool {
             stopped: false,
             policy: None,
             last_heartbeat: None,
+            limits,
         })
     }
 
     pub fn snapshot(&self) -> Snapshot {
         self.ledger.snapshot()
+    }
+
+    pub fn usage(&self) -> Result<Usage, Error> {
+        let parent = self.snapshot();
+        let mut worker_reserved = Amount::default();
+        let mut charged = parent.spent;
+        for row in self.rows.values() {
+            let child = row.wave.snapshot();
+            worker_reserved = worker_reserved
+                .add(child.reserved)
+                .ok_or(Error::Budget(budget::Error::Invalid))?;
+            charged = charged
+                .add(child.spent)
+                .ok_or(Error::Budget(budget::Error::Invalid))?;
+        }
+        Ok(Usage {
+            capacity: parent.capacity,
+            allocated: parent.reserved,
+            worker_reserved,
+            charged,
+            retired_charges: parent.spent,
+            sessions: self.rows.len(),
+            workers: self.worker_count(),
+            limits: self.limits,
+        })
+    }
+
+    /// Lowering a limit below live usage stops all children, retaining their
+    /// exact reservations. Invalid settings have no side effects.
+    pub fn set_limits(&mut self, limits: Limits) -> Result<(), Error> {
+        if !limits.valid() {
+            return Err(Error::InvalidLimits);
+        }
+        if self.stopped {
+            return Err(Error::Closed);
+        }
+        self.limits = limits;
+        if self.rows.len() > limits.sessions || self.worker_count() > limits.workers {
+            self.stop();
+        }
+        Ok(())
     }
 
     pub fn stopped(&self) -> bool {
@@ -138,7 +224,7 @@ impl Pool {
         if self.last_heartbeat.is_some_and(|last| spec.now < last) {
             return Err(Error::ClockRegression);
         }
-        if self.rows.len() >= MAX_SESSIONS {
+        if self.rows.len() >= self.limits.sessions {
             return Err(Error::Limit);
         }
         let scope = (spec.project, spec.session);
@@ -224,7 +310,9 @@ impl Pool {
         if self.stopped {
             return Err(Error::Closed);
         }
-        if workers.len() > MAX_WAVE || self.worker_count() + workers.len() > MAX_WAVE {
+        if workers.len() > self.limits.workers
+            || self.worker_count() + workers.len() > self.limits.workers
+        {
             return Err(Error::Limit);
         }
         if workers.iter().any(|w| w.plan.protocol() == Protocol::AcpV2) {
