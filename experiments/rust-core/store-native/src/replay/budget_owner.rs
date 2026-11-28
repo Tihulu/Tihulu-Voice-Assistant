@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Cooperating Linux owner for one private v6 fixture database. One advisory
+//! Cooperating Linux owner for one private v7 fixture database. One advisory
 //! file lock survives until the last owned wave drops. Not a host-wide lock,
 //! hostile-filesystem sandbox, authorization or process-exit proof.
 use super::guarded::budgeted::{Budget, BudgetStore, Pending, Usage};
@@ -13,13 +13,14 @@ use jarvis_core::session::Session;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 pub struct BudgetOwner {
     store: BudgetStore,
     directory: PathBuf,
     lock: Arc<File>,
     live_scopes: BTreeMap<Id, Weak<()>>,
+    stop_gate: Arc<Mutex<bool>>,
 }
 
 impl BudgetOwner {
@@ -58,22 +59,38 @@ impl BudgetOwner {
             directory,
             lock: Arc::new(lock),
             live_scopes: BTreeMap::new(),
+            stop_gate: Arc::new(Mutex::new(false)),
         })
     }
 
     pub fn reopen(directory: &Path) -> Result<Self, Error> {
         let (db, directory, lock) = open_locked(directory, false)?;
         let store = BudgetStore::reopen(db)?;
+        let stopped = store.stopped()?;
         Ok(Self {
             store,
             directory,
             lock: Arc::new(lock),
             live_scopes: BTreeMap::new(),
+            stop_gate: Arc::new(Mutex::new(stopped)),
         })
     }
 
     pub fn usage(&self) -> Result<Usage, Error> {
         self.store.usage()
+    }
+
+    /// One-way stop for this disposable database. A failed durable write
+    /// leaves the current owner gate closed, but is NOT restart proof.
+    pub fn stop_all(&mut self) -> Result<(), Error> {
+        let mut stopped = self.stop_gate.lock().map_err(|_| Error::Conflict)?;
+        *stopped = true;
+        self.store.stop_all()
+    }
+
+    pub fn stopped(&self) -> Result<bool, Error> {
+        let stopped = self.stop_gate.lock().map_err(|_| Error::Conflict)?;
+        Ok(*stopped || self.store.stopped()?)
     }
 
     pub fn policy(&self) -> Result<PolicyStamp, Error> {
@@ -83,6 +100,10 @@ impl BudgetOwner {
     /// Only between fully drained waves and after all wrappers are dropped.
     /// This never grants an effect or replaces immediate runtime stop.
     pub fn advance_policy(&mut self, stamp: PolicyStamp) -> Result<(), Error> {
+        let stopped = self.stop_gate.lock().map_err(|_| Error::Conflict)?;
+        if *stopped {
+            return Err(Error::Conflict);
+        }
         if Arc::strong_count(&self.lock) != 1 {
             return Err(Error::Busy);
         }
@@ -102,6 +123,9 @@ impl BudgetOwner {
         project: Id,
         session: Id,
     ) -> Result<GuardedWave, AdmissionError> {
+        if self.stopped().map_err(AdmissionError::Storage)? {
+            return Err(AdmissionError::OwnerStopped);
+        }
         self.live_scopes
             .retain(|_, scope| scope.strong_count() != 0);
         if self.live_scopes.len() >= 10 || self.live_scopes.contains_key(&session) {
@@ -112,7 +136,7 @@ impl BudgetOwner {
         let wave = GuardedWave::new_budgeted(store, runtime, project, session)?;
         let scope = Arc::new(());
         self.live_scopes.insert(session, Arc::downgrade(&scope));
-        Ok(wave.retain_shared_lock(self.lock.clone(), scope))
+        Ok(wave.retain_shared_lock(self.lock.clone(), scope, self.stop_gate.clone()))
     }
 
     /// Recovery cannot release live owned waves behind their back.

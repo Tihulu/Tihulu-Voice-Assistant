@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Disposable v6 budget and policy contract. All admitted token ceilings are burned,
+//! Disposable v7 budget, policy and stop contract. All admitted token ceilings are burned,
 //! even after drain. No measured refund, actual process proof or activation.
 use super::{check_guard, peers_for, GuardedReplayStore, Peer, Unresolved};
 use crate::replay::{
@@ -12,7 +12,8 @@ use rusqlite::{params, Connection, TransactionBehavior};
 
 const MIGRATION: &str = include_str!("../../../../store/005_harness_budget.sql");
 const POLICY_MIGRATION: &str = include_str!("../../../../store/006_harness_policy.sql");
-const VERSION: i64 = 6;
+const STOP_MIGRATION: &str = include_str!("../../../../store/007_harness_stop.sql");
+const VERSION: i64 = 7;
 const MAX_DIM: u64 = 1_048_576;
 const DEFAULT_POLICY: PolicyStamp = PolicyStamp {
     generation: 1,
@@ -123,6 +124,14 @@ fn read_policy(db: &Connection) -> Result<PolicyStamp, Error> {
     })
 }
 
+fn read_stop(db: &Connection) -> Result<bool, Error> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM harness_owner_stop)",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 fn reference_v4() -> Result<GuardedReplayStore, Error> {
     let v1 = Store::initialize(Connection::open_in_memory()?)?;
     let v2 = ReplayStore::upgrade_fixture(v1.db)?;
@@ -172,6 +181,11 @@ impl BudgetStore {
             ],
         )?;
         let body = POLICY_MIGRATION
+            .split_once("BEGIN IMMEDIATE;\n")
+            .and_then(|(_, body)| body.strip_suffix("COMMIT;\n"))
+            .ok_or(Error::Schema)?;
+        tx.execute_batch(body)?;
+        let body = STOP_MIGRATION
             .split_once("BEGIN IMMEDIATE;\n")
             .and_then(|(_, body)| body.strip_suffix("COMMIT;\n"))
             .ok_or(Error::Schema)?;
@@ -257,6 +271,32 @@ impl BudgetStore {
         Ok(result)
     }
 
+    pub fn stopped(&self) -> Result<bool, Error> {
+        let tx = self.guarded.store.db.unchecked_transaction()?;
+        if version(&tx)? != VERSION {
+            return Err(Error::Schema);
+        }
+        let stopped = read_stop(&tx)?;
+        tx.commit()?;
+        Ok(stopped)
+    }
+
+    pub(crate) fn stop_all(&mut self) -> Result<(), Error> {
+        let tx = self
+            .guarded
+            .store
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if version(&tx)? != VERSION {
+            return Err(Error::Schema);
+        }
+        if !read_stop(&tx)? {
+            tx.execute("INSERT INTO harness_owner_stop VALUES(1)", [])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn policy(&self) -> Result<PolicyStamp, Error> {
         let tx = self.guarded.store.db.unchecked_transaction()?;
         if version(&tx)? != VERSION {
@@ -278,6 +318,9 @@ impl BudgetStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         if version(&tx)? != VERSION {
             return Err(Error::Schema);
+        }
+        if read_stop(&tx)? {
+            return Err(Error::Conflict);
         }
         if stamp.generation <= read_policy(&tx)?.generation {
             return Err(Error::Conflict);
@@ -349,7 +392,7 @@ impl BudgetStore {
         if version(&tx)? != VERSION {
             return Err(Error::Schema);
         }
-        if stamp != read_policy(&tx)? {
+        if read_stop(&tx)? || stamp != read_policy(&tx)? {
             return Err(Error::Conflict);
         }
         tx.execute(
