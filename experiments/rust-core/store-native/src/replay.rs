@@ -57,6 +57,56 @@ fn valid_digest(id: &Digest) -> bool {
     *id != [0; 32]
 }
 
+fn validate_wave(label: &str, attempt: Digest, peers: &[(Digest, Digest)]) -> Result<(), Error> {
+    if label.is_empty()
+        || label.len() > 128
+        || !label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+        || !valid_digest(&attempt)
+        || peers.is_empty()
+        || peers.len() > 10
+        || peers
+            .iter()
+            .any(|(worker, connection)| !valid_digest(worker) || !valid_digest(connection))
+    {
+        return Err(Error::Invalid);
+    }
+    Ok(())
+}
+
+fn insert_wave(
+    tx: &Connection,
+    project: Id,
+    session: Id,
+    label: &str,
+    attempt: Digest,
+    peers: &[(Digest, Digest)],
+) -> Result<(), Error> {
+    tx.execute(
+        "INSERT INTO harness_wave_replay VALUES (?1,?2,?3,?4,?5)",
+        params![
+            session.as_slice(),
+            project.as_slice(),
+            label,
+            attempt.as_slice(),
+            peers.len() as i64
+        ],
+    )?;
+    for (worker, connection) in peers {
+        tx.execute(
+            "INSERT INTO harness_connection_replay VALUES (?1,?2,?3,?4)",
+            params![
+                session.as_slice(),
+                attempt.as_slice(),
+                worker.as_slice(),
+                connection.as_slice()
+            ],
+        )?;
+    }
+    Ok(())
+}
+
 impl ReplayStore {
     /// Explicit upgrade of a trusted, disposable, idle v1 fixture.
     /// Schema validation, idle check and migration share one writer transaction.
@@ -108,44 +158,11 @@ impl ReplayStore {
         attempt: Digest,
         peers: &[(Digest, Digest)],
     ) -> Result<(), Error> {
-        if label.is_empty()
-            || label.len() > 128
-            || !label
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-            || !valid_digest(&attempt)
-            || peers.is_empty()
-            || peers.len() > 10
-            || peers
-                .iter()
-                .any(|(worker, connection)| !valid_digest(worker) || !valid_digest(connection))
-        {
-            return Err(Error::Invalid);
-        }
+        validate_wave(label, attempt, peers)?;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute(
-            "INSERT INTO harness_wave_replay VALUES (?1,?2,?3,?4,?5)",
-            params![
-                session.as_slice(),
-                project.as_slice(),
-                label,
-                attempt.as_slice(),
-                peers.len() as i64
-            ],
-        )?;
-        for (worker, connection) in peers {
-            tx.execute(
-                "INSERT INTO harness_connection_replay VALUES (?1,?2,?3,?4)",
-                params![
-                    session.as_slice(),
-                    attempt.as_slice(),
-                    worker.as_slice(),
-                    connection.as_slice()
-                ],
-            )?;
-        }
+        insert_wave(&tx, project, session, label, attempt, peers)?;
         tx.commit()?;
         Ok(())
     }

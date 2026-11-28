@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Native disposable v3 fixture. The persisted recovery barrier is not
 //! a process handle, lease, authentication token or permission grant.
+pub mod budgeted;
+
 use super::{check_integrity, check_replay, valid_digest, Digest, ReplayStore};
 use crate::{configure, schema_rows, version, Error, Id, Store};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};

@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Disposable v5 budget contract. All admitted token ceilings are burned,
+//! even after drain. No measured refund, actual process proof or activation.
+use super::{check_guard, GuardedReplayStore, Peer};
+use crate::replay::{check_integrity, check_replay, insert_wave, validate_wave, Digest, ReplayStore};
+use crate::{configure, schema_rows, version, Error, Id, Store};
+use jarvis_core::budget::Amount;
+use rusqlite::{params, Connection, TransactionBehavior};
+
+const MIGRATION: &str = include_str!("../../../../store/005_harness_budget.sql");
+const MAX_DIM: u64 = 1_048_576;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Budget {
+    pub amount: Amount,
+    pub workers: u64,
+}
+
+impl Budget {
+    fn valid(self) -> bool {
+        self.amount.ram > 0
+            && self.amount.generated > 0
+            && self.amount.prompt > 0
+            && [
+                self.amount.ram,
+                self.amount.vram,
+                self.amount.generated,
+                self.amount.prompt,
+            ]
+            .into_iter()
+            .all(|n| n <= MAX_DIM)
+            && (1..=10).contains(&self.workers)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Usage {
+    pub capacity: Budget,
+    /// Memory/workers are unresolved; tokens are lifetime admitted ceilings.
+    pub held_and_charged: Budget,
+}
+
+pub struct BudgetStore {
+    guarded: GuardedReplayStore,
+}
+
+fn read_budget(db: &Connection, query: &str) -> Result<Budget, Error> {
+    Ok(db.query_row(query, [], |r| {
+        Ok(Budget {
+            amount: Amount {
+                ram: r.get(0)?,
+                vram: r.get(1)?,
+                generated: r.get(2)?,
+                prompt: r.get(3)?,
+            },
+            workers: r.get(4)?,
+        })
+    })?)
+}
+
+fn usage(db: &Connection) -> Result<Usage, Error> {
+    let capacity = read_budget(
+        db,
+        "SELECT ram,vram,generated,prompt,workers FROM harness_budget_config",
+    )?;
+    let held_and_charged = read_budget(
+        db,
+        "SELECT ram,vram,generated,prompt,workers FROM harness_budget_totals",
+    )?;
+    let a = held_and_charged.amount;
+    let b = capacity.amount;
+    if !capacity.valid()
+        || a.ram > b.ram
+        || a.vram > b.vram
+        || a.generated > b.generated
+        || a.prompt > b.prompt
+        || held_and_charged.workers > capacity.workers
+    {
+        return Err(Error::Schema);
+    }
+    Ok(Usage {
+        capacity,
+        held_and_charged,
+    })
+}
+
+fn reference_v4() -> Result<GuardedReplayStore, Error> {
+    let v1 = Store::initialize(Connection::open_in_memory()?)?;
+    let v2 = ReplayStore::upgrade_fixture(v1.db)?;
+    let v3 = GuardedReplayStore::upgrade_fixture(v2.db)?;
+    GuardedReplayStore::upgrade_serial_fixture(v3.store.db)
+}
+
+impl BudgetStore {
+    /// No previous harness history: old fixtures did not record token
+    /// ceilings. Never silently reset those unknown charges.
+    pub fn upgrade_fixture(mut db: Connection, capacity: Budget) -> Result<Self, Error> {
+        if !capacity.valid() {
+            return Err(Error::Invalid);
+        }
+        configure(&db)?;
+        let expected = reference_v4()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if version(&tx)? != 4 || schema_rows(&tx)? != schema_rows(&expected.store.db)? {
+            return Err(Error::Schema);
+        }
+        check_integrity(&tx)?;
+        check_replay(&tx)?;
+        check_guard(&tx)?;
+        let busy: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM harness_wave_replay
+             UNION ALL SELECT 1 FROM turns WHERE state IN ('pending','cancelled'))",
+            [],
+            |r| r.get(0),
+        )?;
+        if busy {
+            return Err(Error::Busy);
+        }
+        let body = MIGRATION
+            .split_once("BEGIN IMMEDIATE;\n")
+            .and_then(|(_, body)| body.strip_suffix("COMMIT;\n"))
+            .ok_or(Error::Schema)?;
+        tx.execute_batch(body)?;
+        let a = capacity.amount;
+        tx.execute(
+            "INSERT INTO harness_budget_config VALUES (1,?1,?2,?3,?4,?5)",
+            params![a.ram, a.vram, a.generated, a.prompt, capacity.workers],
+        )?;
+        if version(&tx)? != 5 {
+            return Err(Error::Schema);
+        }
+        usage(&tx)?;
+        tx.commit()?;
+        Ok(Self {
+            guarded: GuardedReplayStore {
+                store: ReplayStore { db },
+            },
+        })
+    }
+
+    pub fn reopen(mut db: Connection) -> Result<Self, Error> {
+        configure(&db)?;
+        let v4 = reference_v4()?;
+        let expected = Self::upgrade_fixture(
+            v4.store.db,
+            Budget {
+                amount: Amount {
+                    ram: 1,
+                    vram: 0,
+                    generated: 1,
+                    prompt: 1,
+                },
+                workers: 1,
+            },
+        )?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        if version(&tx)? != 5 || schema_rows(&tx)? != schema_rows(&expected.guarded.store.db)? {
+            return Err(Error::Schema);
+        }
+        check_integrity(&tx)?;
+        check_replay(&tx)?;
+        check_guard(&tx)?;
+        let invalid: bool = tx.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM harness_wave_replay w LEFT JOIN harness_budget_claim b
+                ON w.session_id=b.session_id AND w.attempt=b.attempt
+                WHERE b.workers IS NULL OR b.workers<>w.peer_count
+                UNION ALL SELECT count(*) FROM harness_budget_claim HAVING count(*)>1024
+             )",
+            [],
+            |r| r.get(0),
+        )?;
+        if invalid {
+            return Err(Error::Schema);
+        }
+        usage(&tx)?;
+        tx.commit()?;
+        Ok(Self {
+            guarded: GuardedReplayStore {
+                store: ReplayStore { db },
+            },
+        })
+    }
+
+    pub fn usage(&self) -> Result<Usage, Error> {
+        let tx = self.guarded.store.db.unchecked_transaction()?;
+        let result = usage(&tx)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    /// Claims and replay/recovery rows share one immediate transaction.
+    /// No execution ticket escapes; caller-supplied demand is synthetic.
+    pub fn claim_wave(
+        &mut self,
+        project: Id,
+        session: Id,
+        label: &str,
+        attempt: Digest,
+        peers: &[Peer],
+        demand: Amount,
+    ) -> Result<(), Error> {
+        validate_wave(label, attempt, peers)?;
+        let budget = Budget {
+            amount: demand,
+            workers: peers.len() as u64,
+        };
+        if !budget.valid() {
+            return Err(Error::Invalid);
+        }
+        let tx = self
+            .guarded
+            .store
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if version(&tx)? != 5 {
+            return Err(Error::Schema);
+        }
+        tx.execute(
+            "INSERT INTO harness_budget_claim VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            params![
+                session.as_slice(),
+                attempt.as_slice(),
+                demand.ram,
+                demand.vram,
+                demand.generated,
+                demand.prompt,
+                budget.workers
+            ],
+        )?;
+        insert_wave(&tx, project, session, label, attempt, peers)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn observe_drained(
+        &mut self,
+        session: Id,
+        attempt: Digest,
+        peers: &[Peer],
+    ) -> Result<(), Error> {
+        self.guarded.observe_drained(session, attempt, peers)
+    }
+}
