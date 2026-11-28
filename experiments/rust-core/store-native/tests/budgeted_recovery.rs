@@ -87,7 +87,9 @@ fn simultaneous_sessions_share_durable_capacity_and_restart_preserves_charge() {
     let mut second = BudgetStore::reopen(f.db()).unwrap();
     let demand = amount(16, 8, 16, 112);
     first.claim_wave(P, S, "one", A, &[(W, C)], demand).unwrap();
-    second.claim_wave(Q, T, "two", B, &[(X, Y)], demand).unwrap();
+    second
+        .claim_wave(Q, T, "two", B, &[(X, Y)], demand)
+        .unwrap();
     assert_eq!(second.usage().unwrap().held_and_charged, cap());
     drop(first);
     drop(second);
@@ -323,12 +325,7 @@ fn dropping_budgeted_wave_preserves_pending_memory_and_token_ceiling() {
     assert_eq!(reopened.usage().unwrap().held_and_charged.amount, demand);
     assert_eq!(reopened.unresolved(S).unwrap().unwrap().attempt, A);
     assert!(matches!(
-        GuardedWave::new_budgeted(
-            reopened,
-            Session::new(demand, 100, 100, 20).unwrap(),
-            P,
-            S
-        ),
+        GuardedWave::new_budgeted(reopened, Session::new(demand, 100, 100, 20).unwrap(), P, S),
         Err(AdmissionError::Busy)
     ));
 }
@@ -372,9 +369,7 @@ fn every_budget_dimension_and_invalid_integer_bound_are_enforced() {
         amount(u64::MAX, 0, 1, 1),
         amount(0, 0, 1, 1),
     ] {
-        assert!(store
-            .claim_wave(P, S, "one", A, &[(W, C)], demand)
-            .is_err());
+        assert!(store.claim_wave(P, S, "one", A, &[(W, C)], demand).is_err());
         assert!(store.pending().unwrap().is_empty());
     }
     assert!(store
