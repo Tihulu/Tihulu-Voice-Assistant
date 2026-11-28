@@ -268,7 +268,12 @@ fn durable_policy_refuses_contradictory_session_and_survives_restart() {
     let mut wrong = worker(&m);
     wrong.current.policy.local_only = false;
     assert!(matches!(
-        b.prepare("two", vec![wrong], BTreeMap::from([("a".into(), other)]), 100),
+        b.prepare(
+            "two",
+            vec![wrong],
+            BTreeMap::from([("a".into(), other)]),
+            100
+        ),
         Err(AdmissionError::Storage(Error::Conflict))
     ));
     assert_eq!(b.snapshot().reserved, Amount::default());

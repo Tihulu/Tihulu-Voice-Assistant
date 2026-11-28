@@ -18,7 +18,8 @@ from acp_cancel import Conversation, line
 from acp_json import MAX_LINE, Refused
 
 MODES = frozenset(("normal", "fragment", "permission", "bad_cancel", "partial",
-                   "timeout", "eof_alive", "flood", "stderr_flood", "trailing", "nonzero"))
+                   "timeout", "eof_alive", "flood", "stderr_flood", "trailing", "nonzero",
+                   "terminal_alive", "message_flood", "total_flood"))
 MAX_STDOUT = 512 * 1024
 MAX_STDERR = 16 * 1024
 MAX_MESSAGES = 128
@@ -208,6 +209,16 @@ class StdioReference(unittest.TestCase):
     def test_terminal_report_is_not_success_on_nonzero_exit_or_trailing_data(self):
         self.check("nonzero", "nonzero", "reported_done")
         self.check("trailing", "protocol_or_io", "reported_done")
+
+    def test_terminal_report_and_both_closed_pipes_do_not_prove_exit(self):
+        result = self.check("terminal_alive", "timeout", "reported_done", seconds=2.0)
+        self.assertLess(result.returncode, 0)
+
+    def test_valid_message_flood_has_count_limit(self):
+        self.check("message_flood", "message_limit")
+
+    def test_valid_large_message_flood_has_total_byte_limit(self):
+        self.check("total_flood", "stdout_limit")
 
     def test_no_arbitrary_fixture_commands(self):
         with self.assertRaises(ValueError):
