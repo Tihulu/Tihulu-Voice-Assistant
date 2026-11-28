@@ -529,3 +529,52 @@ fn additional_wave_refuses_replaced_owner_lock() {
     fs::rename(&original, &path).unwrap();
     assert!(owner.wave(runtime(), P, S).is_ok());
 }
+
+#[test]
+fn owner_sidecar_preflight_rejects_reads_and_writes_before_sqlite() {
+    let f = Fixture::new();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).unwrap();
+    let target = f.0.join("outside-marker");
+    fs::write(&target, b"untouched").unwrap();
+    let sidecar = f.0.join("fixture.sqlite-journal");
+    symlink(&target, &sidecar).unwrap();
+    assert!(matches!(owner.usage(), Err(Error::Invalid)));
+    assert!(matches!(owner.policy(), Err(Error::Invalid)));
+    assert!(matches!(owner.pending(), Err(Error::Invalid)));
+    assert!(matches!(owner.stopped(), Err(Error::Invalid)));
+    assert_eq!(
+        owner.advance_policy(PolicyStamp {
+            generation: 2,
+            local_only: true,
+        }),
+        Err(Error::Invalid)
+    );
+    let id = identity(P, S, 7);
+    assert_eq!(
+        owner.observe_drained(S, id.attempt, &[(id.worker, id.connection)]),
+        Err(Error::Invalid)
+    );
+    assert_eq!(owner.stop_all(), Err(Error::Invalid));
+    assert!(owner.stopped().unwrap());
+    assert_eq!(fs::read(&target).unwrap(), b"untouched");
+    fs::remove_file(&sidecar).unwrap();
+    owner.stop_all().unwrap();
+    drop(owner);
+    assert!(BudgetOwner::reopen(&f.0).unwrap().stopped().unwrap());
+}
+
+#[test]
+fn replaced_database_refuses_owner_inspection_before_sqlite() {
+    let f = Fixture::new();
+    let owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).unwrap();
+    let path = f.0.join("fixture.sqlite");
+    let original = f.0.join("original.sqlite");
+    fs::rename(&path, &original).unwrap();
+    fs::copy(&original, &path).unwrap();
+    assert!(matches!(owner.usage(), Err(Error::Invalid)));
+    assert!(matches!(owner.policy(), Err(Error::Invalid)));
+    assert!(matches!(owner.pending(), Err(Error::Invalid)));
+    fs::remove_file(&path).unwrap();
+    fs::rename(&original, &path).unwrap();
+    assert!(owner.usage().is_ok());
+}

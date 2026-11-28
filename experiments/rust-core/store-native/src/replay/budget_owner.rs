@@ -6,7 +6,7 @@ use super::guarded::budgeted::{Budget, BudgetStore, Pending, Usage};
 use super::guarded::{GuardedReplayStore, Peer};
 use super::{Digest, ReplayStore};
 use crate::admission::{AdmissionError, GuardedWave};
-use crate::exclusive::{open_fixture_db, open_locked};
+use crate::exclusive::{check_fixture_sidecars, open_fixture_db, open_locked};
 use crate::{Error, Id, Store};
 use jarvis_core::harness_wave::PolicyStamp;
 use jarvis_core::session::Session;
@@ -91,6 +91,7 @@ impl BudgetOwner {
     }
 
     pub fn usage(&self) -> Result<Usage, Error> {
+        self.check_path_identity()?;
         self.store.usage()
     }
 
@@ -99,15 +100,21 @@ impl BudgetOwner {
     pub fn stop_all(&mut self) -> Result<(), Error> {
         let mut stopped = self.stop_gate.lock().map_err(|_| Error::Conflict)?;
         *stopped = true;
+        self.check_path_identity()?;
         self.store.stop_all()
     }
 
     pub fn stopped(&self) -> Result<bool, Error> {
         let stopped = self.stop_gate.lock().map_err(|_| Error::Conflict)?;
-        Ok(*stopped || self.store.stopped()?)
+        if *stopped {
+            return Ok(true);
+        }
+        self.check_path_identity()?;
+        self.store.stopped()
     }
 
     pub fn policy(&self) -> Result<PolicyStamp, Error> {
+        self.check_path_identity()?;
         self.store.policy()
     }
 
@@ -121,14 +128,17 @@ impl BudgetOwner {
         if Arc::strong_count(&self.lock) != 1 {
             return Err(Error::Busy);
         }
+        self.check_path_identity()?;
         self.store.advance_policy(stamp)
     }
 
     pub fn pending(&self) -> Result<Vec<Pending>, Error> {
+        self.check_path_identity()?;
         self.store.pending()
     }
 
     fn check_path_identity(&self) -> Result<(), Error> {
+        check_fixture_sidecars(&self.directory)?;
         let lock_meta = self.lock.metadata().map_err(|_| Error::Database)?;
         if private_identity(&self.directory.join("owner.lock"))?
             != (lock_meta.dev(), lock_meta.ino())
@@ -187,6 +197,7 @@ impl BudgetOwner {
         if Arc::strong_count(&self.lock) != 1 {
             return Err(Error::Busy);
         }
+        self.check_path_identity()?;
         self.store.observe_drained(session, attempt, peers)
     }
 }

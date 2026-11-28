@@ -66,11 +66,9 @@ pub(crate) fn open_locked(
     Ok((db, directory, lock))
 }
 
-/// The caller must retain the existing exclusive owner lock throughout
-/// connection lifetime. Only the trusted, stable private directory is allowed.
-pub(crate) fn open_fixture_db(directory: &Path, initialize: bool) -> Result<Connection, Error> {
+/// Metadata-only check before accessing a private fixture connection.
+pub(crate) fn check_fixture_sidecars(directory: &Path) -> Result<(), Error> {
     private_dir(directory)?;
-    let db_path = directory.join("fixture.sqlite");
     for name in [
         "fixture.sqlite-wal",
         "fixture.sqlite-shm",
@@ -83,6 +81,14 @@ pub(crate) fn open_fixture_db(directory: &Path, initialize: bool) -> Result<Conn
             Err(_) => return Err(Error::Database),
         }
     }
+    Ok(())
+}
+
+/// The caller must retain the existing exclusive owner lock throughout
+/// connection lifetime. Only the trusted, stable private directory is allowed.
+pub(crate) fn open_fixture_db(directory: &Path, initialize: bool) -> Result<Connection, Error> {
+    check_fixture_sidecars(directory)?;
+    let db_path = directory.join("fixture.sqlite");
     if initialize {
         OpenOptions::new()
             .write(true)
