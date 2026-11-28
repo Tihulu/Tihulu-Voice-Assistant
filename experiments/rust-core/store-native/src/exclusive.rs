@@ -62,6 +62,14 @@ pub(crate) fn open_locked(
         Err(TryLockError::WouldBlock) => return Err(Error::Busy),
         Err(TryLockError::Error(_)) => return Err(Error::Database),
     }
+    let db = open_fixture_db(&directory, initialize)?;
+    Ok((db, directory, lock))
+}
+
+/// The caller must retain the existing exclusive owner lock throughout
+/// connection lifetime. Only the trusted, stable private directory is allowed.
+pub(crate) fn open_fixture_db(directory: &Path, initialize: bool) -> Result<Connection, Error> {
+    private_dir(directory)?;
     let db_path = directory.join("fixture.sqlite");
     for name in [
         "fixture.sqlite-wal",
@@ -84,8 +92,10 @@ pub(crate) fn open_locked(
             .map_err(|_| Error::Database)?;
     }
     private_file(&db_path)?;
-    let db = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    Ok((db, directory, lock))
+    Ok(Connection::open_with_flags(
+        &db_path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )?)
 }
 
 impl ExclusiveStore {

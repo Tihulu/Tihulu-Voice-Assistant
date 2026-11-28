@@ -106,7 +106,7 @@ pub struct GuardedWave {
     active: Option<Active>,
     // Drop the store and wave before releasing the cooperating owner lock.
     #[cfg(target_os = "linux")]
-    _owner_lock: Option<std::fs::File>,
+    _owner_lock: Option<std::sync::Arc<std::fs::File>>,
 }
 
 /// Explicit injective mapping from existing 16-byte DB namespaces to
@@ -187,6 +187,12 @@ impl GuardedWave {
 
     #[cfg(target_os = "linux")]
     pub(crate) fn retain_lock(mut self, lock: std::fs::File) -> Self {
+        self._owner_lock = Some(std::sync::Arc::new(lock));
+        self
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn retain_shared_lock(mut self, lock: std::sync::Arc<std::fs::File>) -> Self {
         self._owner_lock = Some(lock);
         self
     }

@@ -2,6 +2,8 @@
 //! Disposable native v2 denial-history adapter. No active grants, effects,
 //! process evidence, canonical digest generation, or runtime owner authority.
 #[cfg(target_os = "linux")]
+pub mod budget_owner;
+#[cfg(target_os = "linux")]
 pub mod exclusive;
 pub mod guarded;
 

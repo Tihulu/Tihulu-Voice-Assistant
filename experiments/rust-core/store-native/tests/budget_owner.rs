@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#![cfg(target_os = "linux")]
+use jarvis_core::budget::{Amount, Demand};
+use jarvis_core::harness::{self, Capability, Kind, Manifest, Protocol, Route};
+use jarvis_core::harness_wave::{Current, PolicyStamp, Worker};
+use jarvis_core::session::Session;
+use jarvis_core::synthetic_transport::Identity;
+use jarvis_store_fixture::admission::{project_scope, session_scope, AdmissionError};
+use jarvis_store_fixture::replay::budget_owner::BudgetOwner;
+use jarvis_store_fixture::replay::exclusive::ExclusiveReplay;
+use jarvis_store_fixture::replay::guarded::budgeted::Budget;
+use jarvis_store_fixture::Error;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const P: [u8; 16] = [1; 16];
+const Q: [u8; 16] = [2; 16];
+const S: [u8; 16] = [3; 16];
+const T: [u8; 16] = [4; 16];
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "jarvis-budget-owner-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn demand() -> Amount {
+    Amount {
+        ram: 16,
+        vram: 8,
+        generated: 16,
+        prompt: 112,
+    }
+}
+
+fn capacity() -> Budget {
+    Budget {
+        amount: Amount {
+            ram: 32,
+            vram: 16,
+            generated: 32,
+            prompt: 224,
+        },
+        workers: 2,
+    }
+}
+
+fn runtime() -> Session {
+    Session::new(demand(), 100, 100, 20).unwrap()
+}
+
+fn manifest() -> Manifest {
+    Manifest {
+        kind: Kind::OpenCode,
+        protocol: Protocol::AcpV1,
+        pin: [1; 32],
+        supported: BTreeSet::from([Capability::Chat, Capability::Cancel]),
+        route: Route::Local,
+    }
+}
+
+fn worker(m: &Manifest) -> Worker<'_> {
+    Worker {
+        demand: Demand {
+            worker: "a".into(),
+            amount: demand(),
+        },
+        plan: harness::negotiate(m, m, &m.supported, &m.supported, true).unwrap(),
+        current: Current {
+            manifest: m,
+            allowed: &m.supported,
+            policy: PolicyStamp {
+                generation: 1,
+                local_only: true,
+            },
+        },
+    }
+}
+
+fn identity(project: [u8; 16], session: [u8; 16], attempt: u8) -> Identity {
+    Identity {
+        project: project_scope(project),
+        session: session_scope(session),
+        attempt: [attempt; 32],
+        worker: [5; 32],
+        connection: [6; 32],
+    }
+}
+
+#[test]
+fn one_owner_multiple_waves_and_lock_survives_owner_drop() {
+    let f = Fixture::new();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S), (Q, T)]).unwrap();
+    let mut a = owner.wave(runtime(), P, S).unwrap();
+    let mut b = owner.wave(runtime(), Q, T).unwrap();
+    let m = manifest();
+    let first = identity(P, S, 7);
+    let second = identity(Q, T, 8);
+    a.prepare(
+        "one",
+        vec![worker(&m)],
+        BTreeMap::from([("a".into(), first)]),
+        100,
+    )
+    .unwrap();
+    b.prepare(
+        "two",
+        vec![worker(&m)],
+        BTreeMap::from([("a".into(), second)]),
+        100,
+    )
+    .unwrap();
+    assert_eq!(owner.usage().unwrap().held_and_charged, capacity());
+    assert_eq!(owner.pending().unwrap().len(), 2);
+    assert_eq!(
+        owner.observe_drained(S, first.attempt, &[(first.worker, first.connection)]),
+        Err(Error::Busy)
+    );
+    assert!(matches!(BudgetOwner::reopen(&f.0), Err(Error::Busy)));
+    assert!(matches!(
+        ExclusiveReplay::reopen_serial(&f.0),
+        Err(Error::Busy)
+    ));
+    drop(owner);
+    drop(a);
+    assert!(matches!(BudgetOwner::reopen(&f.0), Err(Error::Busy)));
+    drop(b);
+    let mut recovered = BudgetOwner::reopen(&f.0).unwrap();
+    assert_eq!(recovered.pending().unwrap().len(), 2);
+    recovered
+        .observe_drained(S, first.attempt, &[(first.worker, first.connection)])
+        .unwrap();
+    assert_eq!(recovered.pending().unwrap().len(), 1);
+    assert_eq!(
+        recovered.usage().unwrap().held_and_charged.amount.generated,
+        32
+    );
+}
+
+#[test]
+fn idle_wrappers_are_bounded_and_wrong_scope_denied() {
+    let f = Fixture::new();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).unwrap();
+    assert!(matches!(
+        owner.wave(runtime(), Q, S),
+        Err(AdmissionError::Storage(Error::Conflict))
+    ));
+    let mut waves = Vec::new();
+    for _ in 0..10 {
+        waves.push(owner.wave(runtime(), P, S).unwrap());
+    }
+    assert!(matches!(
+        owner.wave(runtime(), P, S),
+        Err(AdmissionError::Busy)
+    ));
+    waves.pop();
+    assert!(owner.wave(runtime(), P, S).is_ok());
+}
+
+#[test]
+fn invalid_scope_set_does_not_create_fixture() {
+    let f = Fixture::new();
+    assert!(matches!(
+        BudgetOwner::initialize(&f.0, capacity(), &[(P, S), (Q, S)]),
+        Err(Error::Invalid)
+    ));
+    assert!(!f.0.join("fixture.sqlite").exists());
+}

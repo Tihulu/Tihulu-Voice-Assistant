@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Cooperating Linux owner for one private v5 fixture database. One advisory
+//! file lock survives until the last owned wave drops. Not a host-wide lock,
+//! hostile-filesystem sandbox, authorization or process-exit proof.
+use super::guarded::budgeted::{Budget, BudgetStore, Pending, Usage};
+use super::guarded::{GuardedReplayStore, Peer};
+use super::{Digest, ReplayStore};
+use crate::admission::{AdmissionError, GuardedWave};
+use crate::exclusive::{open_fixture_db, open_locked};
+use crate::{Error, Id, Store};
+use jarvis_core::session::Session;
+use std::collections::BTreeSet;
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+pub struct BudgetOwner {
+    store: BudgetStore,
+    directory: PathBuf,
+    lock: Arc<File>,
+}
+
+impl BudgetOwner {
+    /// Create a fresh disposable fixture with 1–10 explicit session scopes.
+    /// Never overwrite an existing database or migrate production data.
+    pub fn initialize(
+        directory: &Path,
+        capacity: Budget,
+        scopes: &[(Id, Id)],
+    ) -> Result<Self, Error> {
+        if scopes.is_empty() || scopes.len() > 10 {
+            return Err(Error::Invalid);
+        }
+        let mut sessions = BTreeSet::new();
+        if scopes
+            .iter()
+            .any(|(p, s)| *p == [0; 16] || *s == [0; 16] || !sessions.insert(*s))
+        {
+            return Err(Error::Invalid);
+        }
+        let (db, directory, lock) = open_locked(directory, true)?;
+        let v1 = Store::initialize(db)?;
+        let mut projects = BTreeSet::new();
+        for &(project, session) in scopes {
+            if projects.insert(project) {
+                v1.project(project, "Fixture")?;
+            }
+            v1.session(session, Some(project))?;
+        }
+        let v2 = ReplayStore::upgrade_fixture(v1.db)?;
+        let v3 = GuardedReplayStore::upgrade_fixture(v2.db)?;
+        let v4 = GuardedReplayStore::upgrade_serial_fixture(v3.store.db)?;
+        let store = BudgetStore::upgrade_fixture(v4.store.db, capacity)?;
+        Ok(Self {
+            store,
+            directory,
+            lock: Arc::new(lock),
+        })
+    }
+
+    pub fn reopen(directory: &Path) -> Result<Self, Error> {
+        let (db, directory, lock) = open_locked(directory, false)?;
+        let store = BudgetStore::reopen(db)?;
+        Ok(Self {
+            store,
+            directory,
+            lock: Arc::new(lock),
+        })
+    }
+
+    pub fn usage(&self) -> Result<Usage, Error> {
+        self.store.usage()
+    }
+
+    pub fn pending(&self) -> Result<Vec<Pending>, Error> {
+        self.store.pending()
+    }
+
+    /// Open another private wave connection under the SAME lock. SQLite
+    /// admits the actual work atomically under one global database budget.
+    /// Idle wrappers are bounded too, and no raw connection escapes.
+    pub fn wave(
+        &mut self,
+        runtime: Session,
+        project: Id,
+        session: Id,
+    ) -> Result<GuardedWave, AdmissionError> {
+        if Arc::strong_count(&self.lock) > 10 {
+            return Err(AdmissionError::Busy);
+        }
+        let db = open_fixture_db(&self.directory, false).map_err(AdmissionError::Storage)?;
+        let store = BudgetStore::reopen(db).map_err(AdmissionError::Storage)?;
+        GuardedWave::new_budgeted(store, runtime, project, session)
+            .map(|wave| wave.retain_shared_lock(self.lock.clone()))
+    }
+
+    /// Recovery cannot release live owned waves behind their back.
+    /// Once every wrapper is gone the trusted owner must independently
+    /// establish exact process cleanup before supplying this observation.
+    pub fn observe_drained(
+        &mut self,
+        session: Id,
+        attempt: Digest,
+        peers: &[Peer],
+    ) -> Result<(), Error> {
+        if Arc::strong_count(&self.lock) != 1 {
+            return Err(Error::Busy);
+        }
+        self.store.observe_drained(session, attempt, peers)
+    }
+}
