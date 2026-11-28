@@ -36,6 +36,19 @@ impl ExclusiveReplay {
         Ok(Self { store, lock })
     }
 
+    /// Upgrade an idle trusted v3 fixture under the same directory lock.
+    pub fn upgrade_serial_fixture(directory: &Path) -> Result<Self, Error> {
+        let (db, _, lock) = open_locked(directory, false)?;
+        let store = GuardedReplayStore::upgrade_serial_fixture(db)?;
+        Ok(Self { store, lock })
+    }
+
+    pub fn reopen_serial(directory: &Path) -> Result<Self, Error> {
+        let (db, _, lock) = open_locked(directory, false)?;
+        let store = GuardedReplayStore::reopen_serial(db)?;
+        Ok(Self { store, lock })
+    }
+
     pub fn unresolved(&self, session: Id) -> Result<Option<Unresolved>, Error> {
         self.store.unresolved(session)
     }

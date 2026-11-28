@@ -73,6 +73,9 @@ impl GuardedWave {
         if project == [0; 16] || session_id == [0; 16] {
             return Err(AdmissionError::Invalid);
         }
+        store
+            .verify_scope(project, session_id)
+            .map_err(AdmissionError::Storage)?;
         if store
             .unresolved(session_id)
             .map_err(AdmissionError::Storage)?
