@@ -9,15 +9,16 @@ use crate::admission::{AdmissionError, GuardedWave};
 use crate::exclusive::{open_fixture_db, open_locked};
 use crate::{Error, Id, Store};
 use jarvis_core::session::Session;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 pub struct BudgetOwner {
     store: BudgetStore,
     directory: PathBuf,
     lock: Arc<File>,
+    live_scopes: BTreeMap<Id, Weak<()>>,
 }
 
 impl BudgetOwner {
@@ -55,6 +56,7 @@ impl BudgetOwner {
             store,
             directory,
             lock: Arc::new(lock),
+            live_scopes: BTreeMap::new(),
         })
     }
 
@@ -65,6 +67,7 @@ impl BudgetOwner {
             store,
             directory,
             lock: Arc::new(lock),
+            live_scopes: BTreeMap::new(),
         })
     }
 
@@ -85,13 +88,16 @@ impl BudgetOwner {
         project: Id,
         session: Id,
     ) -> Result<GuardedWave, AdmissionError> {
-        if Arc::strong_count(&self.lock) > 10 {
+        self.live_scopes.retain(|_, scope| scope.strong_count() != 0);
+        if self.live_scopes.len() >= 10 || self.live_scopes.contains_key(&session) {
             return Err(AdmissionError::Busy);
         }
         let db = open_fixture_db(&self.directory, false).map_err(AdmissionError::Storage)?;
         let store = BudgetStore::reopen(db).map_err(AdmissionError::Storage)?;
-        GuardedWave::new_budgeted(store, runtime, project, session)
-            .map(|wave| wave.retain_shared_lock(self.lock.clone()))
+        let wave = GuardedWave::new_budgeted(store, runtime, project, session)?;
+        let scope = Arc::new(());
+        self.live_scopes.insert(session, Arc::downgrade(&scope));
+        Ok(wave.retain_shared_lock(self.lock.clone(), scope))
     }
 
     /// Recovery cannot release live owned waves behind their back.

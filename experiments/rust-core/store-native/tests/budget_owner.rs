@@ -158,21 +158,22 @@ fn one_owner_multiple_waves_and_lock_survives_owner_drop() {
 #[test]
 fn idle_wrappers_are_bounded_and_wrong_scope_denied() {
     let f = Fixture::new();
-    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).unwrap();
+    let scopes: Vec<_> = (10..20).map(|id| (P, [id; 16])).collect();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &scopes).unwrap();
     assert!(matches!(
-        owner.wave(runtime(), Q, S),
+        owner.wave(runtime(), Q, scopes[0].1),
         Err(AdmissionError::Storage(Error::Conflict))
     ));
     let mut waves = Vec::new();
-    for _ in 0..10 {
-        waves.push(owner.wave(runtime(), P, S).unwrap());
+    for &(project, session) in &scopes {
+        waves.push(owner.wave(runtime(), project, session).unwrap());
     }
     assert!(matches!(
-        owner.wave(runtime(), P, S),
+        owner.wave(runtime(), P, scopes[9].1),
         Err(AdmissionError::Busy)
     ));
     waves.pop();
-    assert!(owner.wave(runtime(), P, S).is_ok());
+    assert!(owner.wave(runtime(), P, scopes[9].1).is_ok());
 }
 
 #[test]
@@ -220,5 +221,27 @@ fn opening_additional_wave_rechecks_private_database_aliases() {
         Err(AdmissionError::Storage(Error::Invalid))
     ));
     fs::remove_file(alias).unwrap();
+    assert!(owner.wave(runtime(), P, S).is_ok());
+}
+
+#[test]
+fn one_live_runtime_per_session_even_before_durable_admission() {
+    let f = Fixture::new();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S), (Q, T)]).unwrap();
+    let a = owner.wave(runtime(), P, S).unwrap();
+    assert!(matches!(
+        owner.wave(runtime(), P, S),
+        Err(AdmissionError::Busy)
+    ));
+    let b = owner.wave(runtime(), Q, T).unwrap();
+    assert!(owner.pending().unwrap().is_empty());
+    drop(a);
+    let replacement = owner.wave(runtime(), P, S).unwrap();
+    assert!(matches!(
+        owner.wave(runtime(), P, S),
+        Err(AdmissionError::Busy)
+    ));
+    drop(replacement);
+    drop(b);
     assert!(owner.wave(runtime(), P, S).is_ok());
 }
