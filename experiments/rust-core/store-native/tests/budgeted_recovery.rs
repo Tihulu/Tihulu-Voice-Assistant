@@ -509,3 +509,38 @@ fn stale_v1_store_cannot_mutate_or_read_newer_harness_schema() {
         .unwrap();
     assert_eq!(sessions, 1);
 }
+
+#[test]
+fn staged_policy_claim_blocks_epoch_change_before_recovery_barrier() {
+    let f = Fixture::new();
+    let mut store = f.budgeted(cap());
+    let db = f.db();
+    db.execute_batch("PRAGMA foreign_keys=ON; BEGIN IMMEDIATE;")
+        .unwrap();
+    db.execute(
+        "INSERT INTO harness_policy_claim VALUES (?1,?2,1,1)",
+        rusqlite::params![S.as_slice(), A.as_slice()],
+    )
+    .unwrap();
+    assert!(db
+        .execute("INSERT INTO harness_policy_epoch VALUES(2,0)", [])
+        .is_err());
+    db.execute(
+        "INSERT INTO harness_budget_claim VALUES (?1,?2,16,8,16,112,1)",
+        rusqlite::params![S.as_slice(), A.as_slice()],
+    )
+    .unwrap();
+    assert!(db
+        .execute("INSERT INTO harness_policy_epoch VALUES(2,0)", [])
+        .is_err());
+    db.execute_batch("ROLLBACK;").unwrap();
+    assert_eq!(store.policy().unwrap().generation, 1);
+    assert_eq!(
+        store.usage().unwrap().held_and_charged.amount,
+        Amount::default()
+    );
+    store
+        .claim_wave(P, S, "one", A, &[(W, C)], amount(16, 8, 16, 112))
+        .unwrap();
+    assert_eq!(store.pending().unwrap()[0].policy.generation, 1);
+}
