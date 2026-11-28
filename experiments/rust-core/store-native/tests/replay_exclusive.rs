@@ -132,3 +132,29 @@ fn v3_reuses_sidecar_and_database_alias_refusal() {
     fs::remove_file(alias).unwrap();
     assert!(ExclusiveReplay::reopen(&f.0).is_ok());
 }
+
+#[test]
+fn serial_upgrade_and_reopen_use_same_exclusive_owner_lock() {
+    let f = Fixture::new();
+    let owner = ExclusiveReplay::initialize(&f.0, P, S).unwrap();
+    assert!(matches!(
+        ExclusiveReplay::upgrade_serial_fixture(&f.0),
+        Err(Error::Busy)
+    ));
+    drop(owner);
+    let serial = ExclusiveReplay::upgrade_serial_fixture(&f.0).unwrap();
+    assert!(serial.serial_pending().unwrap().is_none());
+    assert!(matches!(
+        ExclusiveReplay::reopen_serial(&f.0),
+        Err(Error::Busy)
+    ));
+    let session = Session::new(amount(), 100, 100, 20).unwrap();
+    let wave = serial.into_wave(session, P, S).unwrap();
+    assert!(matches!(
+        ExclusiveReplay::reopen_serial(&f.0),
+        Err(Error::Busy)
+    ));
+    drop(wave);
+    assert!(matches!(ExclusiveReplay::reopen(&f.0), Err(Error::Schema)));
+    assert!(ExclusiveReplay::reopen_serial(&f.0).is_ok());
+}

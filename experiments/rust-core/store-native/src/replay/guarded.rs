@@ -16,6 +16,15 @@ pub struct Unresolved {
     pub peers: Vec<Peer>,
 }
 
+/// Owner-only recovery lookup across the serial fixture database. No
+/// permission or process evidence is conveyed by these stored identities.
+#[derive(Debug, Eq, PartialEq)]
+pub struct SerialPending {
+    pub project: Id,
+    pub session: Id,
+    pub unresolved: Unresolved,
+}
+
 pub struct GuardedReplayStore {
     pub(super) store: ReplayStore,
 }
@@ -210,6 +219,39 @@ impl GuardedReplayStore {
     ) -> Result<(), Error> {
         self.store
             .burn_approval(session, attempt, worker, request, action)
+    }
+
+    /// Discover the single outstanding wave after restart without guessing
+    /// a session. Only available on the exact serial fixture schema.
+    pub fn serial_pending(&self) -> Result<Option<SerialPending>, Error> {
+        let tx = self.store.db.unchecked_transaction()?;
+        if version(&tx)? != 4 {
+            return Err(Error::Schema);
+        }
+        let row: Option<(Id, Id, Digest)> = tx
+            .query_row(
+                "SELECT w.project_id,r.session_id,r.attempt
+                 FROM harness_recovery r JOIN harness_wave_replay w
+                 ON r.session_id=w.session_id AND r.attempt=w.attempt
+                 WHERE r.state='unresolved'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let result = row
+            .map(|(project, session, attempt)| {
+                Ok::<_, Error>(SerialPending {
+                    project,
+                    session,
+                    unresolved: Unresolved {
+                        attempt,
+                        peers: peers_for(&tx, session, attempt)?,
+                    },
+                })
+            })
+            .transpose()?;
+        tx.commit()?;
+        Ok(result)
     }
 
     pub fn unresolved(&self, session: Id) -> Result<Option<Unresolved>, Error> {

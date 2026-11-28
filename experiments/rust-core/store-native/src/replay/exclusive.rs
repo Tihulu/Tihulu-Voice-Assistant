@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Linux cooperating private-directory owner for disposable v3 fixtures.
 //! Same lock and path checks as v1. Not a hostile-filesystem sandbox.
-use super::guarded::{GuardedReplayStore, Peer, Unresolved};
+use super::guarded::{GuardedReplayStore, Peer, SerialPending, Unresolved};
 use super::{Digest, ReplayStore};
 use crate::admission::{AdmissionError, GuardedWave};
 use crate::exclusive::open_locked;
@@ -47,6 +47,10 @@ impl ExclusiveReplay {
         let (db, _, lock) = open_locked(directory, false)?;
         let store = GuardedReplayStore::reopen_serial(db)?;
         Ok(Self { store, lock })
+    }
+
+    pub fn serial_pending(&self) -> Result<Option<SerialPending>, Error> {
+        self.store.serial_pending()
     }
 
     pub fn unresolved(&self, session: Id) -> Result<Option<Unresolved>, Error> {

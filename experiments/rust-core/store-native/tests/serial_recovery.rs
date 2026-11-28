@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use jarvis_core::budget::Amount;
+use jarvis_core::budget::{Amount, Demand};
+use jarvis_core::harness::{self, Capability, Kind, Manifest, Protocol, Route};
+use jarvis_core::harness_wave::{Current, PolicyStamp, Worker};
+use jarvis_core::synthetic_transport::Identity;
 use jarvis_core::session::Session;
-use jarvis_store_fixture::admission::{AdmissionError, GuardedWave};
+use jarvis_store_fixture::admission::{project_scope, session_scope, AdmissionError, GuardedWave};
 use jarvis_store_fixture::replay::{guarded::GuardedReplayStore, ReplayStore};
 use jarvis_store_fixture::{Error, Store};
 use rusqlite::Connection;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -141,4 +145,111 @@ fn missing_serial_index_rejected_even_with_version_four() {
         GuardedReplayStore::reopen_serial(f.db()),
         Err(Error::Schema)
     ));
+}
+
+fn capacity() -> Amount {
+    Amount {
+        ram: 16,
+        vram: 8,
+        generated: 16,
+        prompt: 112,
+    }
+}
+
+fn manifest() -> Manifest {
+    Manifest {
+        kind: Kind::OpenCode,
+        protocol: Protocol::AcpV1,
+        pin: [1; 32],
+        supported: BTreeSet::from([Capability::Chat, Capability::Cancel]),
+        route: Route::Local,
+    }
+}
+
+fn worker(m: &Manifest) -> Worker<'_> {
+    Worker {
+        demand: Demand {
+            worker: "a".into(),
+            amount: capacity(),
+        },
+        plan: harness::negotiate(m, m, &m.supported, &m.supported, true).unwrap(),
+        current: Current {
+            manifest: m,
+            allowed: &m.supported,
+            policy: PolicyStamp {
+                generation: 1,
+                local_only: true,
+            },
+        },
+    }
+}
+
+fn identity(project: [u8; 16], session: [u8; 16], attempt: [u8; 32]) -> Identity {
+    Identity {
+        project: project_scope(project),
+        session: session_scope(session),
+        attempt,
+        worker: W,
+        connection: C,
+    }
+}
+
+#[test]
+fn serial_wave_rejects_competing_session_before_keys_escape() {
+    let f = Fixture::new();
+    let first_store = f.serial();
+    let second_store = GuardedReplayStore::reopen_serial(f.db()).unwrap();
+    let mut first = GuardedWave::new(
+        first_store,
+        Session::new(capacity(), 100, 100, 20).unwrap(),
+        P,
+        S,
+    )
+    .unwrap();
+    let mut second = GuardedWave::new(
+        second_store,
+        Session::new(capacity(), 100, 100, 20).unwrap(),
+        Q,
+        T,
+    )
+    .unwrap();
+    let m = manifest();
+    let id = identity(P, S, A);
+    let other = identity(Q, T, B);
+    let keys = first
+        .prepare(
+            "one",
+            vec![worker(&m)],
+            BTreeMap::from([("a".into(), id)]),
+            100,
+        )
+        .unwrap();
+    assert!(matches!(
+        second.prepare(
+            "two",
+            vec![worker(&m)],
+            BTreeMap::from([("a".into(), other)]),
+            100
+        ),
+        Err(AdmissionError::Storage(_))
+    ));
+    assert!(second.stopped());
+    assert_eq!(second.snapshot().reserved, Amount::default());
+    assert_eq!(first.snapshot().reserved, capacity());
+    let monitor = GuardedReplayStore::reopen_serial(f.db()).unwrap();
+    let pending = monitor.serial_pending().unwrap().unwrap();
+    assert_eq!((pending.project, pending.session), (P, S));
+    assert_eq!(pending.unresolved.attempt, A);
+    assert_eq!(pending.unresolved.peers, vec![(W, C)]);
+    first.stop();
+    first.void_unstarted(&keys[0], id).unwrap();
+    first.finish().unwrap();
+    assert!(monitor.serial_pending().unwrap().is_none());
+}
+
+#[test]
+fn global_recovery_lookup_is_not_available_on_v3() {
+    let f = Fixture::new();
+    let old = GuardedReplayStore::reopen(f.db()).unwrap();
+    assert_eq!(old.serial_pending(), Err(Error::Schema));
 }
