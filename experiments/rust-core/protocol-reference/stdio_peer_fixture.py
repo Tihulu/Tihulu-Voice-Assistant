@@ -34,9 +34,19 @@ def main(mode):
     if mode == "bad_init":
         emit(response(0, {"protocolVersion": 2}))
         return
+    if mode == "init_alive":
+        time.sleep(60)
+        return
     emit(response(0, {"protocolVersion": 1}), mode == "fragment")
     expect({"jsonrpc": "2.0", "id": 1, "method": "session/new",
             "params": {"cwd": os.getcwd(), "mcpServers": []}})
+    if mode == "bad_session":
+        emit(response(1, {"sessionId": "foreign_fixture"}))
+        return
+    if mode == "session_alive":
+        os.close(1)
+        time.sleep(60)
+        return
     emit(response(1, {"sessionId": "fixture_1"}), mode == "fragment")
     expect({"jsonrpc": "2.0", "id": 2, "method": "session/prompt",
             "params": {"sessionId": "fixture_1", "prompt": [{"type": "text", "text": "fixture"}]}})

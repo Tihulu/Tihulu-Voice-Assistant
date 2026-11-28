@@ -456,6 +456,10 @@ fn run_with_capacity(mode: &'static str, timeout: Duration, capacity: Amount) ->
             | "terminal_alive"
             | "early_eof"
             | "bad_init"
+            | "init_alive"
+            | "bad_session"
+            | "session_alive"
+            | "missing_executable"
     ) {
         return Err(Fault::InvalidMode);
     }
@@ -463,7 +467,14 @@ fn run_with_capacity(mode: &'static str, timeout: Duration, capacity: Amount) ->
     runtime.reserve()?;
     let directory = Directory::new();
     let deadline = Instant::now() + timeout;
-    let child = Command::new("/usr/bin/python3")
+    // The sole alternate executable is a known-absent path inside the
+    // fresh fixture directory, used only to test failed spawn cleanup.
+    let executable = if mode == "missing_executable" {
+        directory.0.join("absent-fixture")
+    } else {
+        PathBuf::from("/usr/bin/python3")
+    };
+    let child = Command::new(executable)
         .args(["-I", "-S", "-u", "-c", PEER, mode])
         .current_dir(&directory.0)
         .env_clear()
@@ -570,7 +581,23 @@ fn native_preflight_refuses_unknown_mode_and_insufficient_capacity() {
 
 #[test]
 fn native_pre_prompt_failure_drains_child_and_voids_reservation() {
-    for (mode, expected) in [("early_eof", Fault::EarlyEof), ("bad_init", Fault::Wire)] {
+    for (mode, expected) in [
+        ("early_eof", Fault::EarlyEof),
+        ("bad_init", Fault::Wire),
+        ("bad_session", Fault::Wire),
+        ("missing_executable", Fault::Io),
+    ] {
         assert_eq!(run(mode, Duration::from_secs(5)), Err(expected), "{mode}");
+    }
+}
+
+#[test]
+fn native_pre_prompt_live_child_is_reaped_on_handshake_failure() {
+    for mode in ["init_alive", "session_alive"] {
+        assert_eq!(
+            run(mode, Duration::from_secs(1)),
+            Err(Fault::Timeout),
+            "{mode}"
+        );
     }
 }
