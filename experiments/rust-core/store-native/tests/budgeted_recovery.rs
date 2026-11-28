@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use jarvis_core::budget::Amount;
+use jarvis_store_fixture::replay::guarded::budgeted::{Budget, BudgetStore};
+use jarvis_store_fixture::replay::{guarded::GuardedReplayStore, ReplayStore};
+use jarvis_store_fixture::{Error, Store};
+use rusqlite::Connection;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const P: [u8; 16] = [1; 16];
+const Q: [u8; 16] = [2; 16];
+const S: [u8; 16] = [3; 16];
+const T: [u8; 16] = [4; 16];
+const A: [u8; 32] = [1; 32];
+const B: [u8; 32] = [2; 32];
+const W: [u8; 32] = [3; 32];
+const C: [u8; 32] = [4; 32];
+const X: [u8; 32] = [5; 32];
+const Y: [u8; 32] = [6; 32];
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "jarvis-budget-recovery-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        let f = Self(path);
+        let v1 = Store::initialize(f.db()).unwrap();
+        v1.project(P, "One").unwrap();
+        v1.project(Q, "Two").unwrap();
+        v1.session(S, Some(P)).unwrap();
+        v1.session(T, Some(Q)).unwrap();
+        drop(v1);
+        drop(ReplayStore::upgrade_fixture(f.db()).unwrap());
+        drop(GuardedReplayStore::upgrade_fixture(f.db()).unwrap());
+        drop(GuardedReplayStore::upgrade_serial_fixture(f.db()).unwrap());
+        f
+    }
+
+    fn db(&self) -> Connection {
+        Connection::open(self.0.join("fixture.sqlite")).unwrap()
+    }
+
+    fn budgeted(&self, cap: Budget) -> BudgetStore {
+        BudgetStore::upgrade_fixture(self.db(), cap).unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn amount(ram: u64, vram: u64, generated: u64, prompt: u64) -> Amount {
+    Amount {
+        ram,
+        vram,
+        generated,
+        prompt,
+    }
+}
+
+fn cap() -> Budget {
+    Budget {
+        amount: amount(32, 16, 32, 224),
+        workers: 2,
+    }
+}
+
+#[test]
+fn simultaneous_sessions_share_durable_capacity_and_restart_preserves_charge() {
+    let f = Fixture::new();
+    let mut first = f.budgeted(cap());
+    let mut second = BudgetStore::reopen(f.db()).unwrap();
+    let demand = amount(16, 8, 16, 112);
+    first.claim_wave(P, S, "one", A, &[(W, C)], demand).unwrap();
+    second.claim_wave(Q, T, "two", B, &[(X, Y)], demand).unwrap();
+    assert_eq!(second.usage().unwrap().held_and_charged, cap());
+    drop(first);
+    drop(second);
+    let mut reopened = BudgetStore::reopen(f.db()).unwrap();
+    assert_eq!(reopened.usage().unwrap().held_and_charged, cap());
+    assert!(reopened.observe_drained(S, A, &[(W, Y)]).is_err());
+    reopened.observe_drained(S, A, &[(W, C)]).unwrap();
+    assert_eq!(
+        reopened.usage().unwrap().held_and_charged,
+        Budget {
+            amount: amount(16, 8, 32, 224),
+            workers: 1,
+        }
+    );
+    assert!(reopened
+        .claim_wave(P, S, "three", [9; 32], &[(X, Y)], demand)
+        .is_err());
+}
+
+#[test]
+fn overcommit_competing_writers_have_one_winner() {
+    let f = Fixture::new();
+    let first = f.budgeted(cap());
+    let second = BudgetStore::reopen(f.db()).unwrap();
+    let demand = amount(24, 12, 16, 112);
+    let barrier = std::sync::Barrier::new(2);
+    let winners = std::thread::scope(|scope| {
+        let a = scope.spawn(|| {
+            let mut first = first;
+            barrier.wait();
+            first.claim_wave(P, S, "one", A, &[(W, C)], demand).is_ok()
+        });
+        let b = scope.spawn(|| {
+            let mut second = second;
+            barrier.wait();
+            second.claim_wave(Q, T, "two", B, &[(X, Y)], demand).is_ok()
+        });
+        usize::from(a.join().unwrap()) + usize::from(b.join().unwrap())
+    });
+    assert_eq!(winners, 1);
+    assert_eq!(
+        BudgetStore::reopen(f.db())
+            .unwrap()
+            .usage()
+            .unwrap()
+            .held_and_charged,
+        Budget {
+            amount: demand,
+            workers: 1,
+        }
+    );
+}
+
+#[test]
+fn failed_peer_insertion_rolls_back_all_budget_and_history() {
+    let f = Fixture::new();
+    let mut store = f.budgeted(cap());
+    let demand = amount(16, 8, 16, 112);
+    assert!(store
+        .claim_wave(P, S, "one", A, &[(W, C), (X, C)], demand)
+        .is_err());
+    assert_eq!(
+        store.usage().unwrap().held_and_charged.amount,
+        Amount::default()
+    );
+    store.claim_wave(P, S, "one", A, &[(W, C)], demand).unwrap();
+}
+
+#[test]
+fn previous_history_cannot_reset_unknown_token_usage() {
+    let f = Fixture::new();
+    let mut old = GuardedReplayStore::reopen_serial(f.db()).unwrap();
+    old.claim_wave(P, S, "one", A, &[(W, C)]).unwrap();
+    old.observe_drained(S, A, &[(W, C)]).unwrap();
+    drop(old);
+    assert!(matches!(
+        BudgetStore::upgrade_fixture(f.db(), cap()),
+        Err(Error::Busy)
+    ));
+    assert!(GuardedReplayStore::reopen_serial(f.db()).is_ok());
+}
+
+#[test]
+fn old_adapter_and_direct_replacement_cannot_bypass_budget() {
+    let f = Fixture::new();
+    let mut old = GuardedReplayStore::reopen_serial(f.db()).unwrap();
+    let mut store = f.budgeted(cap());
+    assert!(old.claim_wave(P, S, "one", A, &[(W, C)]).is_err());
+    store
+        .claim_wave(P, S, "one", A, &[(W, C)], amount(16, 8, 16, 112))
+        .unwrap();
+    let db = f.db();
+    for sql in [
+        "UPDATE harness_budget_config SET ram=999",
+        "DELETE FROM harness_budget_claim",
+        "UPDATE harness_budget_claim SET generated=0",
+        "INSERT OR REPLACE INTO harness_budget_config VALUES(1,999,16,32,224,2)",
+    ] {
+        assert!(db.execute(sql, []).is_err(), "{sql}");
+    }
+    assert!(matches!(
+        GuardedReplayStore::reopen_serial(f.db()),
+        Err(Error::Schema)
+    ));
+    assert!(BudgetStore::reopen(f.db()).is_ok());
+}
