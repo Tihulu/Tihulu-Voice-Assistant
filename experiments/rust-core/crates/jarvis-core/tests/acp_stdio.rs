@@ -359,6 +359,7 @@ fn exchange(
     mut stdin: ChildStdin,
     directory: &Directory,
     runtime: &mut Runtime,
+    mode: &str,
 ) -> Result<(), Fault> {
     let mut sent = 0;
     write_fixed(
@@ -388,6 +389,22 @@ fn exchange(
         b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"fixture_1\",\"prompt\":[{\"type\":\"text\",\"text\":\"fixture\"}]}}\n",
         &mut sent,
     )?;
+    // Only two fixed fixture messages are accepted here, not general JSON.
+    // Let the existing cumulative reader caps reject otherwise valid updates.
+    if matches!(mode, "message_flood" | "total_flood") {
+        let bytes = if mode == "message_flood" { 0 } else { 16_384 };
+        let expected = TEXT.replace(
+            "\"text\":\"fixture\"",
+            &format!("\"text\":\"{}\"", "x".repeat(bytes)),
+        );
+        loop {
+            reader.expected(&expected)?;
+            runtime.record(Observation::Update {
+                session_id: "fixture_1",
+                update: Update::Text { bytes },
+            })?;
+        }
+    }
     let first = reader.next()?.ok_or(Fault::EarlyEof)?;
     guard(first.as_bytes()).map_err(|_| Fault::Wire)?;
     match first.as_str() {
@@ -425,11 +442,14 @@ fn exchange(
 
 fn wait_until(child: &mut Child, deadline: Instant) -> Result<ExitStatus, Fault> {
     loop {
-        if let Some(status) = child.try_wait().map_err(|_| Fault::Io)? {
-            return Ok(status);
-        }
         if Instant::now() >= deadline {
             return Err(Fault::Timeout);
+        }
+        if let Some(status) = child.try_wait().map_err(|_| Fault::Io)? {
+            if Instant::now() >= deadline {
+                return Err(Fault::Timeout);
+            }
+            return Ok(status);
         }
         thread::sleep(Duration::from_millis(5));
     }
@@ -460,13 +480,18 @@ fn run_with_capacity(mode: &'static str, timeout: Duration, capacity: Amount) ->
             | "bad_session"
             | "session_alive"
             | "missing_executable"
+            | "message_flood"
+            | "total_flood"
     ) {
         return Err(Fault::InvalidMode);
     }
+    if timeout.is_zero() {
+        return Err(Fault::Timeout);
+    }
+    let deadline = Instant::now() + timeout;
     let mut runtime = Runtime::new(capacity);
     runtime.reserve()?;
     let directory = Directory::new();
-    let deadline = Instant::now() + timeout;
     // The sole alternate executable is a known-absent path inside the
     // fresh fixture directory, used only to test failed spawn cleanup.
     let executable = if mode == "missing_executable" {
@@ -474,6 +499,10 @@ fn run_with_capacity(mode: &'static str, timeout: Duration, capacity: Amount) ->
     } else {
         PathBuf::from("/usr/bin/python3")
     };
+    if Instant::now() >= deadline {
+        runtime.finish_after_exit();
+        return Err(Fault::Timeout);
+    }
     let child = Command::new(executable)
         .args(["-I", "-S", "-u", "-c", PEER, mode])
         .current_dir(&directory.0)
@@ -508,7 +537,7 @@ fn run_with_capacity(mode: &'static str, timeout: Duration, capacity: Amount) ->
         eof_out: false,
         eof_err: false,
     };
-    let result = exchange(&mut reader, stdin, &directory, &mut runtime).and_then(|()| {
+    let result = exchange(&mut reader, stdin, &directory, &mut runtime, mode).and_then(|()| {
         let status = wait_until(&mut owned.0, deadline)?;
         if status.success() {
             Ok(())
@@ -600,4 +629,37 @@ fn native_pre_prompt_live_child_is_reaped_on_handshake_failure() {
             "{mode}"
         );
     }
+}
+
+#[test]
+fn native_valid_update_floods_reach_cumulative_reader_caps() {
+    for mode in ["message_flood", "total_flood"] {
+        assert_eq!(
+            run(mode, Duration::from_secs(5)),
+            Err(Fault::Limit),
+            "{mode}"
+        );
+    }
+}
+
+#[test]
+fn native_expired_deadline_cannot_become_success() {
+    assert_eq!(run("normal", Duration::ZERO), Err(Fault::Timeout));
+    let directory = Directory::new();
+    let mut child = Owned(
+        Command::new("/usr/bin/python3")
+            .args(["-I", "-S", "-u", "-c", PEER, "normal"])
+            .current_dir(&directory.0)
+            .env_clear()
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    child.0.wait().unwrap();
+    assert_eq!(
+        wait_until(&mut child.0, Instant::now()),
+        Err(Fault::Timeout)
+    );
 }
