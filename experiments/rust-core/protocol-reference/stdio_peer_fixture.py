@@ -29,6 +29,11 @@ def response(ident, result):
 def main(mode):
     expect({"jsonrpc": "2.0", "id": 0, "method": "initialize",
             "params": {"protocolVersion": 1, "clientCapabilities": {}}})
+    if mode == "early_eof":
+        return
+    if mode == "bad_init":
+        emit(response(0, {"protocolVersion": 2}))
+        return
     emit(response(0, {"protocolVersion": 1}), mode == "fragment")
     expect({"jsonrpc": "2.0", "id": 1, "method": "session/new",
             "params": {"cwd": os.getcwd(), "mcpServers": []}})

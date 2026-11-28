@@ -42,6 +42,7 @@ enum Fault {
     Limit,
     State,
     Nonzero,
+    InvalidMode,
 }
 
 struct Directory(PathBuf);
@@ -195,6 +196,7 @@ struct Runtime {
     manifest: Manifest,
     wave: HarnessWave,
     key: Option<WorkerKey>,
+    dispatched: bool,
     adapter: Adapter,
 }
 
@@ -210,7 +212,7 @@ fn current(m: &Manifest) -> Current<'_> {
 }
 
 impl Runtime {
-    fn new() -> Self {
+    fn new(capacity: Amount) -> Self {
         let manifest = Manifest {
             kind: Kind::OpenCode,
             protocol: Protocol::AcpV1,
@@ -226,7 +228,7 @@ impl Runtime {
         )
         .unwrap();
         let wave = HarnessWave::new_scoped(
-            Session::new(amount(), 100, 100, 20).unwrap(),
+            Session::new(capacity, 100, 100, 20).unwrap(),
             identity().project,
             identity().session,
         )
@@ -235,15 +237,15 @@ impl Runtime {
             manifest,
             wave,
             key: None,
+            dispatched: false,
             adapter,
         }
     }
 
-    fn start(&mut self) -> Result<(), Fault> {
+    // Reserve the exact synthetic worker before creating the OS child.
+    // A reservation is not OS process authority or measured resource usage.
+    fn reserve(&mut self) -> Result<(), Fault> {
         let m = &self.manifest;
-        self.adapter
-            .session_created(identity(), &current(m), 1, "fixture_1")
-            .map_err(|_| Fault::State)?;
         let worker = Worker {
             demand: Demand {
                 worker: "a".into(),
@@ -261,15 +263,43 @@ impl Runtime {
                 100,
             )
             .map_err(|_| Fault::State)?;
-        let key = keys.pop().ok_or(Fault::State)?;
+        self.key = Some(keys.pop().ok_or(Fault::State)?);
+        Ok(())
+    }
+
+    fn start(&mut self) -> Result<(), Fault> {
+        let m = &self.manifest;
+        self.adapter
+            .session_created(identity(), &current(m), 1, "fixture_1")
+            .map_err(|_| Fault::State)?;
+        let key = self.key.as_ref().ok_or(Fault::State)?;
         self.wave
-            .bind_acp_v1(&key, &current(m), identity(), &self.adapter, 100)
+            .bind_acp_v1(key, &current(m), identity(), &self.adapter, 100)
             .map_err(|_| Fault::State)?;
         self.wave
-            .dispatch_acp_v1(&key, &current(m), identity(), &self.adapter, 100)
+            .dispatch_acp_v1(key, &current(m), identity(), &self.adapter, 100)
             .map_err(|_| Fault::State)?;
-        self.key = Some(key);
+        self.dispatched = true;
         self.record(Observation::PromptSent)
+    }
+
+    // Only called after exact direct child wait, or a failed spawn.
+    // Never dispatched refers to the synthetic prompt, not the handshake
+    // process. The fixture makes no claim about handshake resource usage.
+    fn finish_after_exit(&mut self) {
+        let key = self.key.take().expect("reserved before spawn");
+        assert_eq!(self.wave.snapshot().reserved, amount());
+        if self.dispatched {
+            assert_eq!(
+                self.wave
+                    .settle_transport(&key, &current(&self.manifest), 102, identity(), None),
+                Ok(ResultState::NoPublication)
+            );
+        } else {
+            self.wave.stop();
+            self.wave.void_transport_unstarted(&key, identity()).unwrap();
+        }
+        assert_eq!(self.wave.snapshot().reserved, Amount::default());
     }
 
     fn record(&mut self, observation: Observation<'_>) -> Result<(), Fault> {
@@ -404,19 +434,49 @@ fn wait_until(child: &mut Child, deadline: Instant) -> Result<ExitStatus, Fault>
 }
 
 fn run(mode: &'static str, timeout: Duration) -> Result<(), Fault> {
+    run_with_capacity(mode, timeout, amount())
+}
+
+fn run_with_capacity(mode: &'static str, timeout: Duration, capacity: Amount) -> Result<(), Fault> {
+    if !matches!(
+        mode,
+        "normal"
+            | "fragment"
+            | "permission"
+            | "bad_cancel"
+            | "partial"
+            | "trailing"
+            | "nonzero"
+            | "flood"
+            | "stderr_flood"
+            | "timeout"
+            | "eof_alive"
+            | "terminal_alive"
+            | "early_eof"
+            | "bad_init"
+    ) {
+        return Err(Fault::InvalidMode);
+    }
+    let mut runtime = Runtime::new(capacity);
+    runtime.reserve()?;
     let directory = Directory::new();
-    let mut owned = Owned(
-        Command::new("/usr/bin/python3")
-            .args(["-I", "-S", "-u", "-c", PEER, mode])
-            .current_dir(&directory.0)
-            .env_clear()
-            .env("LC_ALL", "C")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
+    let deadline = Instant::now() + timeout;
+    let child = Command::new("/usr/bin/python3")
+        .args(["-I", "-S", "-u", "-c", PEER, mode])
+        .current_dir(&directory.0)
+        .env_clear()
+        .env("LC_ALL", "C")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut owned = match child {
+        Ok(child) => Owned(child),
+        Err(_) => {
+            runtime.finish_after_exit();
+            return Err(Fault::Io);
+        }
+    };
     let stdin = owned.0.stdin.take().unwrap();
     let stdout = owned.0.stdout.take().unwrap();
     let stderr = owned.0.stderr.take().unwrap();
@@ -424,7 +484,6 @@ fn run(mode: &'static str, timeout: Duration) -> Result<(), Fault> {
     let copy = tx.clone();
     let out_thread = thread::spawn(move || read_pipe(stdout, true, copy));
     let err_thread = thread::spawn(move || read_pipe(stderr, false, tx));
-    let deadline = Instant::now() + timeout;
     let mut reader = Reader {
         rx,
         framing: Decoder::default(),
@@ -436,7 +495,6 @@ fn run(mode: &'static str, timeout: Duration) -> Result<(), Fault> {
         eof_out: false,
         eof_err: false,
     };
-    let mut runtime = Runtime::new();
     let result = exchange(&mut reader, stdin, &directory, &mut runtime).and_then(|()| {
         let status = wait_until(&mut owned.0, deadline)?;
         if status.success() {
@@ -458,16 +516,7 @@ fn run(mode: &'static str, timeout: Duration) -> Result<(), Fault> {
     drop(reader);
     out_thread.join().unwrap();
     err_thread.join().unwrap();
-    if let Some(key) = runtime.key {
-        assert_eq!(runtime.wave.snapshot().reserved, amount());
-        assert_eq!(
-            runtime
-                .wave
-                .settle_transport(&key, &current(&runtime.manifest), 102, identity(), None),
-            Ok(ResultState::NoPublication)
-        );
-        assert_eq!(runtime.wave.snapshot().reserved, Amount::default());
-    }
+    runtime.finish_after_exit();
     result
 }
 
@@ -500,5 +549,26 @@ fn actual_native_pipes_do_not_treat_eof_or_terminal_as_exit() {
             Err(Fault::Timeout),
             "{mode}"
         );
+    }
+}
+
+#[test]
+fn native_preflight_refuses_unknown_mode_and_insufficient_capacity() {
+    assert_eq!(
+        run("unrecognized", Duration::from_secs(5)),
+        Err(Fault::InvalidMode)
+    );
+    let mut capacity = amount();
+    capacity.ram -= 1;
+    assert_eq!(
+        run_with_capacity("normal", Duration::from_secs(5), capacity),
+        Err(Fault::State)
+    );
+}
+
+#[test]
+fn native_pre_prompt_failure_drains_child_and_voids_reservation() {
+    for (mode, expected) in [("early_eof", Fault::EarlyEof), ("bad_init", Fault::Wire)] {
+        assert_eq!(run(mode, Duration::from_secs(5)), Err(expected), "{mode}");
     }
 }
