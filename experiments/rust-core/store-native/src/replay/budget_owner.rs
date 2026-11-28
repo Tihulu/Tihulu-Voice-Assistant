@@ -132,8 +132,7 @@ impl BudgetOwner {
         let lock_meta = self.lock.metadata().map_err(|_| Error::Database)?;
         if private_identity(&self.directory.join("owner.lock"))?
             != (lock_meta.dev(), lock_meta.ino())
-            || private_identity(&self.directory.join("fixture.sqlite"))?
-                != self.database_identity
+            || private_identity(&self.directory.join("fixture.sqlite"))? != self.database_identity
         {
             return Err(Error::Invalid);
         }
@@ -163,7 +162,8 @@ impl BudgetOwner {
         if self.live_scopes.len() >= 10 || self.live_scopes.contains_key(&session) {
             return Err(AdmissionError::Busy);
         }
-        self.check_path_identity().map_err(AdmissionError::Storage)?;
+        self.check_path_identity()
+            .map_err(AdmissionError::Storage)?;
         let db = open_fixture_db(&self.directory, false).map_err(AdmissionError::Storage)?;
         let store = BudgetStore::reopen(db).map_err(AdmissionError::Storage)?;
         if store.stopped().map_err(AdmissionError::Storage)? {
