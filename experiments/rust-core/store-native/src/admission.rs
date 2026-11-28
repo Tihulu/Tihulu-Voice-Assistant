@@ -229,9 +229,10 @@ impl GuardedWave {
 
     pub fn stopped(&self) -> bool {
         self.wave.stopped()
-            || self.stop_gate.as_ref().is_some_and(|gate| {
-                gate.lock().map(|stopped| *stopped).unwrap_or(true)
-            })
+            || self
+                .stop_gate
+                .as_ref()
+                .is_some_and(|gate| gate.lock().map(|stopped| *stopped).unwrap_or(true))
     }
 
     // The cooperating owner and all of its wrappers serialize effect

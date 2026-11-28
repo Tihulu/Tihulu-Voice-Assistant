@@ -356,10 +356,7 @@ fn durable_owner_stop_blocks_all_prepared_sessions_and_survives_reopen() {
     let mut owner = BudgetOwner::reopen(&f.0).unwrap();
     assert!(owner.stopped().unwrap());
     assert!(owner.pending().unwrap().is_empty());
-    assert_eq!(
-        owner.usage().unwrap().held_and_charged.amount.generated,
-        32
-    );
+    assert_eq!(owner.usage().unwrap().held_and_charged.amount.generated, 32);
     assert!(matches!(
         owner.wave(runtime(), P, S),
         Err(AdmissionError::OwnerStopped)
@@ -460,8 +457,39 @@ fn owner_stop_suppresses_reported_success_but_allows_exact_cleanup() {
     assert_eq!(owner.pending().unwrap().len(), 1);
     wave.finish().unwrap();
     assert!(owner.pending().unwrap().is_empty());
+    assert_eq!(owner.usage().unwrap().held_and_charged.amount.generated, 16);
+}
+
+#[test]
+fn failed_durable_stop_write_closes_current_gate_and_can_be_retried() {
+    let f = Fixture::new();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).unwrap();
+    let mut wave = owner.wave(runtime(), P, S).unwrap();
+    let m = manifest();
+    let id = identity(P, S, 7);
+    let keys = wave
+        .prepare(
+            "one",
+            vec![worker(&m)],
+            BTreeMap::from([("a".into(), id)]),
+            100,
+        )
+        .unwrap();
+    let blocker = rusqlite::Connection::open(f.0.join("fixture.sqlite")).unwrap();
+    blocker.execute_batch("BEGIN IMMEDIATE;").unwrap();
+    assert_eq!(owner.stop_all(), Err(Error::Database));
+    assert!(owner.stopped().unwrap());
+    assert!(wave.stopped());
     assert_eq!(
-        owner.usage().unwrap().held_and_charged.amount.generated,
-        16
+        wave.bind(&keys[0], &worker(&m).current, id, 101),
+        Err(AdmissionError::OwnerStopped)
     );
+    assert_eq!(wave.snapshot().reserved, demand());
+    blocker.execute_batch("ROLLBACK;").unwrap();
+    owner.stop_all().unwrap();
+    wave.void_unstarted(&keys[0], id).unwrap();
+    wave.finish().unwrap();
+    drop(wave);
+    drop(owner);
+    assert!(BudgetOwner::reopen(&f.0).unwrap().stopped().unwrap());
 }
