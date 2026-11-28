@@ -970,3 +970,102 @@ fn shared_python_rust_cancellation_wire_vectors_match() {
         ]
     );
 }
+
+#[test]
+fn cancellation_late_update_count_is_bounded_even_for_empty_chunks() {
+    let m = manifest();
+    let mut a = ready(&m);
+    let (mut w, key, amount) = prepared_wave(&m, &a);
+    w.record_acp_v1(
+        &key,
+        &current(&m),
+        101,
+        &mut a,
+        ingress(Observation::PromptSent),
+    )
+    .unwrap();
+    w.cancel_acp_v1(&key, id(), &mut a).unwrap();
+    for _ in 0..jarvis_core::acp_v1::MAX_CANCEL_UPDATES {
+        assert_eq!(
+            w.observe_acp_cancellation(
+                &key,
+                &mut a,
+                ingress(Observation::Update {
+                    session_id: "sess_1",
+                    update: Update::Text { bytes: 0 },
+                }),
+            ),
+            Ok(CancelObservation::DiscardedProgress)
+        );
+    }
+    assert!(w
+        .observe_acp_cancellation(
+            &key,
+            &mut a,
+            ingress(Observation::Update {
+                session_id: "sess_1",
+                update: Update::Text { bytes: 0 },
+            }),
+        )
+        .is_err());
+    assert_eq!(a.phase(), Phase::Closed);
+    assert_eq!(w.snapshot().reserved, amount);
+}
+
+#[test]
+fn cancellation_byte_budget_allows_exact_boundary_but_never_overflow() {
+    let m = manifest();
+    for overflow in [false, true] {
+        let mut a = ready(&m);
+        let (mut w, key, amount) = prepared_wave(&m, &a);
+        w.record_acp_v1(
+            &key,
+            &current(&m),
+            101,
+            &mut a,
+            ingress(Observation::PromptSent),
+        )
+        .unwrap();
+        w.cancel_acp_v1(&key, id(), &mut a).unwrap();
+        let max = jarvis_core::acp_v1::MAX_UPDATE_BYTES;
+        for _ in 0..jarvis_core::acp_v1::MAX_CANCEL_BYTES / max {
+            assert_eq!(
+                w.observe_acp_cancellation(
+                    &key,
+                    &mut a,
+                    ingress(Observation::Update {
+                        session_id: "sess_1",
+                        update: Update::Text { bytes: max },
+                    }),
+                ),
+                Ok(CancelObservation::DiscardedProgress)
+            );
+        }
+        if overflow {
+            assert!(w
+                .observe_acp_cancellation(
+                    &key,
+                    &mut a,
+                    ingress(Observation::Update {
+                        session_id: "sess_1",
+                        update: Update::Text { bytes: 1 },
+                    }),
+                )
+                .is_err());
+            assert_eq!(a.phase(), Phase::Closed);
+        } else {
+            assert_eq!(
+                w.observe_acp_cancellation(
+                    &key,
+                    &mut a,
+                    ingress(Observation::Result {
+                        rpc_id: 2,
+                        reason: StopReason::Cancelled,
+                    }),
+                ),
+                Ok(CancelObservation::ReportedCancelled)
+            );
+        }
+        assert_eq!(w.snapshot().reserved, amount);
+    }
+}
