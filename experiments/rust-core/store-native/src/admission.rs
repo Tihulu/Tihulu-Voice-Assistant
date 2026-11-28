@@ -14,6 +14,7 @@ use jarvis_core::harness_wave::{
 use jarvis_core::session::Session;
 use jarvis_core::synthetic_transport::Identity;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AdmissionError {
@@ -22,6 +23,7 @@ pub enum AdmissionError {
     Review(approval_broker::Error),
     Invalid,
     Busy,
+    OwnerStopped,
 }
 
 struct Review {
@@ -108,6 +110,7 @@ pub struct GuardedWave {
     project: Id,
     session: Id,
     active: Option<Active>,
+    stop_gate: Option<Arc<Mutex<bool>>>,
     // Drop the store and wave before releasing the cooperating owner lock.
     #[cfg(target_os = "linux")]
     _owner_lock: Option<std::sync::Arc<std::fs::File>>,
@@ -186,6 +189,7 @@ impl GuardedWave {
             project,
             session: session_id,
             active: None,
+            stop_gate: None,
             #[cfg(target_os = "linux")]
             _owner_lock: None,
             #[cfg(target_os = "linux")]
@@ -204,9 +208,11 @@ impl GuardedWave {
         mut self,
         lock: std::sync::Arc<std::fs::File>,
         scope: std::sync::Arc<()>,
+        stop_gate: Arc<Mutex<bool>>,
     ) -> Self {
         self._owner_lock = Some(lock);
         self._scope_owner = Some(scope);
+        self.stop_gate = Some(stop_gate);
         self
     }
 
@@ -223,6 +229,43 @@ impl GuardedWave {
 
     pub fn stopped(&self) -> bool {
         self.wave.stopped()
+            || self.stop_gate.as_ref().is_some_and(|gate| {
+                gate.lock().map(|stopped| *stopped).unwrap_or(true)
+            })
+    }
+
+    // The cooperating owner and all of its wrappers serialize effect
+    // boundaries with the same gate. No OS effect is performed here.
+    // Direct trusted fixture connections also recheck persisted stop.
+    fn check_owner<'a>(
+        &mut self,
+        gate: &'a Option<Arc<Mutex<bool>>>,
+    ) -> Result<Option<MutexGuard<'a, bool>>, AdmissionError> {
+        let guard = match gate.as_ref().map(|g| g.lock()).transpose() {
+            Ok(guard) => guard,
+            Err(_) => {
+                self.wave.stop();
+                return Err(AdmissionError::OwnerStopped);
+            }
+        };
+        if guard.as_ref().is_some_and(|stopped| **stopped) {
+            self.wave.stop();
+            return Err(AdmissionError::OwnerStopped);
+        }
+        if let AdmissionStore::Budgeted(store) = &self.store {
+            match store.stopped() {
+                Ok(false) => {}
+                Ok(true) => {
+                    self.wave.stop();
+                    return Err(AdmissionError::OwnerStopped);
+                }
+                Err(error) => {
+                    self.wave.stop();
+                    return Err(AdmissionError::Storage(error));
+                }
+            }
+        }
+        Ok(guard)
     }
 
     /// All workers in this fixture use preplanned transport identities.
@@ -235,6 +278,8 @@ impl GuardedWave {
         planned: BTreeMap<String, Identity>,
         now: u64,
     ) -> Result<Vec<WorkerKey>, AdmissionError> {
+        let gate = self.stop_gate.clone();
+        let _guard = self.check_owner(&gate)?;
         if self.active.is_some() {
             return Err(AdmissionError::Busy);
         }
@@ -332,6 +377,8 @@ impl GuardedWave {
         request: &Request,
         now: u64,
     ) -> Result<(), AdmissionError> {
+        let gate = self.stop_gate.clone();
+        let _guard = self.check_owner(&gate)?;
         self.wave
             .check_denied_review(key, current, source)
             .map_err(AdmissionError::Wave)?;
@@ -379,6 +426,8 @@ impl GuardedWave {
         source: Identity,
         now: u64,
     ) -> Result<(), AdmissionError> {
+        let gate = self.stop_gate.clone();
+        let _guard = self.check_owner(&gate)?;
         self.wave
             .bind_transport(key, current, source, now)
             .map_err(AdmissionError::Wave)
@@ -393,6 +442,8 @@ impl GuardedWave {
         adapter: &Adapter,
         now: u64,
     ) -> Result<(), AdmissionError> {
+        let gate = self.stop_gate.clone();
+        let _guard = self.check_owner(&gate)?;
         if self.active.is_none() {
             return Err(AdmissionError::Invalid);
         }
@@ -409,6 +460,8 @@ impl GuardedWave {
         adapter: &mut Adapter,
         ingress: Ingress<'_>,
     ) -> Result<(), AdmissionError> {
+        let gate = self.stop_gate.clone();
+        let _guard = self.check_owner(&gate)?;
         if self.active.is_none() {
             return Err(AdmissionError::Invalid);
         }
@@ -467,6 +520,8 @@ impl GuardedWave {
         current: &Current<'_>,
         now: u64,
     ) -> Result<(), AdmissionError> {
+        let gate = self.stop_gate.clone();
+        let _guard = self.check_owner(&gate)?;
         if self.active.is_none() {
             return Err(AdmissionError::Invalid);
         }
@@ -483,6 +538,8 @@ impl GuardedWave {
         adapter: &Adapter,
         now: u64,
     ) -> Result<(), AdmissionError> {
+        let gate = self.stop_gate.clone();
+        let _guard = self.check_owner(&gate)?;
         if self.active.is_none() {
             return Err(AdmissionError::Invalid);
         }
@@ -499,12 +556,16 @@ impl GuardedWave {
         source: Identity,
         bytes: &[u8],
     ) -> Result<(), AdmissionError> {
+        let gate = self.stop_gate.clone();
+        let _guard = self.check_owner(&gate)?;
         self.wave
             .record_chunk(key, current, now, source, bytes)
             .map_err(AdmissionError::Wave)
     }
 
     pub fn tick(&mut self, now: u64, policy: PolicyStamp) -> Result<(), AdmissionError> {
+        let gate = self.stop_gate.clone();
+        let _guard = self.check_owner(&gate)?;
         self.wave.tick(now, policy).map_err(AdmissionError::Wave)
     }
 
@@ -532,6 +593,8 @@ impl GuardedWave {
         source: Identity,
         measured: Option<(u64, u64)>,
     ) -> Result<ResultState, AdmissionError> {
+        let gate = self.stop_gate.clone();
+        let _guard = self.check_owner(&gate).ok().flatten();
         self.wave
             .settle_transport(key, current, now, source, measured)
             .map_err(AdmissionError::Wave)

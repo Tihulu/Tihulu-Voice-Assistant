@@ -306,3 +306,95 @@ fn durable_policy_refuses_contradictory_session_and_survives_restart() {
     .unwrap();
     assert_eq!(owner.pending().unwrap()[0].policy, next);
 }
+
+#[test]
+fn durable_owner_stop_blocks_all_prepared_sessions_and_survives_reopen() {
+    let f = Fixture::new();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S), (Q, T)]).unwrap();
+    let mut a = owner.wave(runtime(), P, S).unwrap();
+    let mut b = owner.wave(runtime(), Q, T).unwrap();
+    let m = manifest();
+    let id = identity(P, S, 7);
+    let other = identity(Q, T, 8);
+    let ka = a
+        .prepare(
+            "one",
+            vec![worker(&m)],
+            BTreeMap::from([("a".into(), id)]),
+            100,
+        )
+        .unwrap();
+    let kb = b
+        .prepare(
+            "two",
+            vec![worker(&m)],
+            BTreeMap::from([("a".into(), other)]),
+            100,
+        )
+        .unwrap();
+    owner.stop_all().unwrap();
+    owner.stop_all().unwrap();
+    assert!(owner.stopped().unwrap());
+    assert!(a.stopped() && b.stopped());
+    assert_eq!(
+        a.bind(&ka[0], &worker(&m).current, id, 101),
+        Err(AdmissionError::OwnerStopped)
+    );
+    assert_eq!(
+        b.tick(101, worker(&m).current.policy),
+        Err(AdmissionError::OwnerStopped)
+    );
+    assert_eq!(owner.usage().unwrap().held_and_charged, capacity());
+    a.void_unstarted(&ka[0], id).unwrap();
+    a.finish().unwrap();
+    b.void_unstarted(&kb[0], other).unwrap();
+    b.finish().unwrap();
+    drop(a);
+    drop(b);
+    drop(owner);
+    let mut owner = BudgetOwner::reopen(&f.0).unwrap();
+    assert!(owner.stopped().unwrap());
+    assert!(owner.pending().unwrap().is_empty());
+    assert_eq!(
+        owner.usage().unwrap().held_and_charged.amount.generated,
+        32
+    );
+    assert!(matches!(
+        owner.wave(runtime(), P, S),
+        Err(AdmissionError::OwnerStopped)
+    ));
+    assert_eq!(
+        owner.advance_policy(PolicyStamp {
+            generation: 2,
+            local_only: true,
+        }),
+        Err(Error::Conflict)
+    );
+}
+
+#[test]
+fn durable_stop_refuses_new_claim_even_through_raw_fixture_adapter() {
+    let f = Fixture::new();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).unwrap();
+    owner.stop_all().unwrap();
+    let db = rusqlite::Connection::open(f.0.join("fixture.sqlite")).unwrap();
+    assert!(db.execute("DELETE FROM harness_owner_stop", []).is_err());
+    assert!(db
+        .execute("INSERT OR REPLACE INTO harness_owner_stop VALUES(1)", [])
+        .is_err());
+    let mut store =
+        jarvis_store_fixture::replay::guarded::budgeted::BudgetStore::reopen(db).unwrap();
+    let id = identity(P, S, 7);
+    assert_eq!(
+        store.claim_wave(
+            P,
+            S,
+            "one",
+            id.attempt,
+            &[(id.worker, id.connection)],
+            demand()
+        ),
+        Err(Error::Conflict)
+    );
+    assert!(store.pending().unwrap().is_empty());
+}
