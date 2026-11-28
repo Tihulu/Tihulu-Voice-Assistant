@@ -88,7 +88,8 @@ impl BudgetOwner {
         project: Id,
         session: Id,
     ) -> Result<GuardedWave, AdmissionError> {
-        self.live_scopes.retain(|_, scope| scope.strong_count() != 0);
+        self.live_scopes
+            .retain(|_, scope| scope.strong_count() != 0);
         if self.live_scopes.len() >= 10 || self.live_scopes.contains_key(&session) {
             return Err(AdmissionError::Busy);
         }

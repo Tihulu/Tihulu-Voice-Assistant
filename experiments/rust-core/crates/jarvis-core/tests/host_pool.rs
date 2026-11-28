@@ -105,8 +105,10 @@ fn concurrent_workers_keep_partition_until_exact_retirement() {
     p.retire(&a).unwrap();
     assert_eq!(p.snapshot().reserved, cap);
     assert_eq!(p.snapshot().spent, amount(0, 0, 8, 14));
+    let mut later = spec("c", 4, cap);
+    later.now = 103;
     assert_eq!(
-        p.admit(spec("c", 4, cap)).unwrap_err(),
+        p.admit(later).unwrap_err(),
         Error::Budget(budget::Error::Exhausted)
     );
     assert_eq!(p.session_snapshot(&b).unwrap().reserved, cap);
@@ -581,4 +583,84 @@ fn failed_initial_admission_does_not_pin_global_policy() {
     next.current.policy.generation = 2;
     assert!(p.reserve(&b, "one", vec![next], 100).is_ok());
     assert_eq!(p.worker_count(), 1);
+}
+
+#[test]
+fn successful_operations_share_one_clock_across_sessions() {
+    let cap = amount(16, 8, 16, 112);
+    let mut p = Pool::new(amount(32, 16, 32, 224)).unwrap();
+    let a = p.admit(spec("a", 2, cap)).unwrap();
+    let b = p.admit(spec("b", 3, cap)).unwrap();
+    let m = manifest();
+    let ka = p
+        .reserve(&a, "one", vec![worker("x", &m, cap)], 100)
+        .unwrap();
+    let kb = p
+        .reserve(&b, "one", vec![worker("x", &m, cap)], 100)
+        .unwrap();
+    p.dispatch(&a, &ka[0], &current(&m), 101).unwrap();
+    assert_eq!(
+        p.dispatch(&b, &kb[0], &current(&m), 100),
+        Err(Error::ClockRegression)
+    );
+    assert_eq!(p.snapshot().reserved, amount(32, 16, 32, 224));
+    p.dispatch(&b, &kb[0], &current(&m), 102).unwrap();
+    p.record(&a, &ka[0], &current(&m), 103, 1, Event::Started)
+        .unwrap();
+    assert_eq!(
+        p.record(&b, &kb[0], &current(&m), 102, 1, Event::Started),
+        Err(Error::ClockRegression)
+    );
+    p.record(&b, &kb[0], &current(&m), 103, 1, Event::Started)
+        .unwrap();
+    assert!(!p.stopped());
+}
+
+#[test]
+fn stale_cleanup_retains_resources_and_fresh_observation_can_drain() {
+    let cap = amount(16, 8, 16, 112);
+    let mut p = Pool::new(amount(32, 16, 32, 224)).unwrap();
+    let a = p.admit(spec("a", 2, cap)).unwrap();
+    let b = p.admit(spec("b", 3, cap)).unwrap();
+    let m = manifest();
+    let ka = p
+        .reserve(&a, "one", vec![worker("x", &m, cap)], 100)
+        .unwrap();
+    let kb = p
+        .reserve(&b, "one", vec![worker("x", &m, cap)], 100)
+        .unwrap();
+    p.dispatch(&a, &ka[0], &current(&m), 100).unwrap();
+    p.stop_session(&a).unwrap();
+    p.dispatch(&b, &kb[0], &current(&m), 105).unwrap();
+    assert_eq!(
+        p.settle(&a, &ka[0], &current(&m), 104, None),
+        Err(Error::ClockRegression)
+    );
+    assert_eq!(p.retire(&a), Err(Error::Busy));
+    assert_eq!(
+        p.settle(&a, &ka[0], &current(&m), 105, None),
+        Ok(ResultState::NoPublication)
+    );
+    p.retire(&a).unwrap();
+    assert_eq!(p.snapshot().reserved, cap);
+}
+
+#[test]
+fn foreign_worker_and_failed_operation_do_not_advance_shared_clock() {
+    let cap = amount(16, 8, 16, 112);
+    let mut p = Pool::new(amount(32, 16, 32, 224)).unwrap();
+    let a = p.admit(spec("a", 2, cap)).unwrap();
+    let b = p.admit(spec("b", 3, cap)).unwrap();
+    let m = manifest();
+    let ka = p
+        .reserve(&a, "one", vec![worker("x", &m, cap)], 100)
+        .unwrap();
+    let kb = p
+        .reserve(&b, "one", vec![worker("x", &m, cap)], 100)
+        .unwrap();
+    assert!(p.dispatch(&a, &kb[0], &current(&m), 999).is_err());
+    p.dispatch(&a, &ka[0], &current(&m), 101).unwrap();
+    assert!(p.dispatch(&a, &ka[0], &current(&m), 999).is_err());
+    p.dispatch(&b, &kb[0], &current(&m), 101).unwrap();
+    assert!(!p.stopped());
 }
