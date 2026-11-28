@@ -332,3 +332,87 @@ fn dropping_budgeted_wave_preserves_pending_memory_and_token_ceiling() {
         Err(AdmissionError::Busy)
     ));
 }
+
+#[test]
+fn restart_discovers_all_unresolved_scopes_and_keeps_drained_charges() {
+    let f = Fixture::new();
+    let mut store = f.budgeted(cap());
+    let demand = amount(16, 8, 16, 112);
+    store.claim_wave(P, S, "one", A, &[(W, C)], demand).unwrap();
+    store.claim_wave(Q, T, "two", B, &[(X, Y)], demand).unwrap();
+    drop(store);
+    let mut store = BudgetStore::reopen(f.db()).unwrap();
+    let pending = store.pending().unwrap();
+    assert_eq!(pending.len(), 2);
+    assert_eq!((pending[0].project, pending[0].session), (P, S));
+    assert_eq!(pending[0].unresolved.attempt, A);
+    assert_eq!(pending[0].unresolved.peers, vec![(W, C)]);
+    assert_eq!(pending[0].demand.amount, demand);
+    assert_eq!((pending[1].project, pending[1].session), (Q, T));
+    assert_eq!(pending[1].unresolved.attempt, B);
+    store.observe_drained(T, B, &[(X, Y)]).unwrap();
+    let pending = store.pending().unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].session, S);
+    assert_eq!(
+        store.usage().unwrap().held_and_charged.amount,
+        amount(16, 8, 32, 224)
+    );
+}
+
+#[test]
+fn every_budget_dimension_and_invalid_integer_bound_are_enforced() {
+    let f = Fixture::new();
+    let mut store = f.budgeted(cap());
+    for demand in [
+        amount(33, 8, 16, 112),
+        amount(16, 17, 16, 112),
+        amount(16, 8, 33, 112),
+        amount(16, 8, 16, 225),
+        amount(u64::MAX, 0, 1, 1),
+        amount(0, 0, 1, 1),
+    ] {
+        assert!(store
+            .claim_wave(P, S, "one", A, &[(W, C)], demand)
+            .is_err());
+        assert!(store.pending().unwrap().is_empty());
+    }
+    assert!(store
+        .claim_wave(
+            P,
+            S,
+            "one",
+            A,
+            &[(W, C), (X, Y), (B, A)],
+            amount(16, 8, 16, 112)
+        )
+        .is_err());
+    assert_eq!(
+        store.usage().unwrap().held_and_charged.amount,
+        Amount::default()
+    );
+    store
+        .claim_wave(P, S, "one", A, &[(W, C)], amount(32, 16, 32, 224))
+        .unwrap();
+}
+
+#[test]
+fn orphan_claim_cannot_commit_with_foreign_keys_enabled() {
+    let f = Fixture::new();
+    drop(f.budgeted(cap()));
+    let db = f.db();
+    db.execute_batch("PRAGMA foreign_keys=ON; BEGIN IMMEDIATE;")
+        .unwrap();
+    db.execute(
+        "INSERT INTO harness_budget_claim VALUES (?1,?2,16,8,16,112,1)",
+        rusqlite::params![S.as_slice(), A.as_slice()],
+    )
+    .unwrap();
+    assert!(db.execute_batch("COMMIT;").is_err());
+    db.execute_batch("ROLLBACK;").unwrap();
+    assert!(BudgetStore::reopen(f.db())
+        .unwrap()
+        .pending()
+        .unwrap()
+        .is_empty());
+}
