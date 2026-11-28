@@ -209,11 +209,7 @@ impl Pool {
         Ok(())
     }
 
-    pub fn void_unstarted(
-        &mut self,
-        key: &SessionKey,
-        worker: &WorkerKey,
-    ) -> Result<(), Error> {
+    pub fn void_unstarted(&mut self, key: &SessionKey, worker: &WorkerKey) -> Result<(), Error> {
         self.row_mut(key)?
             .wave
             .void_unstarted(worker)
@@ -248,7 +244,9 @@ impl Pool {
     /// Conservative shrink: stop all children if their fixed partitions
     /// no longer fit. Never release a partition from a capacity observation.
     pub fn resize_memory(&mut self, ram: u64, vram: u64) -> Result<(), Error> {
-        self.ledger.resize_memory(ram, vram).map_err(Error::Budget)?;
+        self.ledger
+            .resize_memory(ram, vram)
+            .map_err(Error::Budget)?;
         let snapshot = self.snapshot();
         if snapshot.reserved.ram > ram || snapshot.reserved.vram > vram {
             self.stop();
