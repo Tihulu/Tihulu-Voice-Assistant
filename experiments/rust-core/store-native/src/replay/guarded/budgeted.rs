@@ -44,16 +44,20 @@ pub struct BudgetStore {
     guarded: GuardedReplayStore,
 }
 
+fn sql_int(value: u64) -> Result<i64, Error> {
+    i64::try_from(value).map_err(|_| Error::Invalid)
+}
+
 fn read_budget(db: &Connection, query: &str) -> Result<Budget, Error> {
     Ok(db.query_row(query, [], |r| {
         Ok(Budget {
             amount: Amount {
-                ram: r.get(0)?,
-                vram: r.get(1)?,
-                generated: r.get(2)?,
-                prompt: r.get(3)?,
+                ram: u64::from(r.get::<_, u32>(0)?),
+                vram: u64::from(r.get::<_, u32>(1)?),
+                generated: u64::from(r.get::<_, u32>(2)?),
+                prompt: u64::from(r.get::<_, u32>(3)?),
             },
-            workers: r.get(4)?,
+            workers: u64::from(r.get::<_, u32>(4)?),
         })
     })?)
 }
@@ -124,7 +128,13 @@ impl BudgetStore {
         let a = capacity.amount;
         tx.execute(
             "INSERT INTO harness_budget_config VALUES (1,?1,?2,?3,?4,?5)",
-            params![a.ram, a.vram, a.generated, a.prompt, capacity.workers],
+            params![
+                sql_int(a.ram)?,
+                sql_int(a.vram)?,
+                sql_int(a.generated)?,
+                sql_int(a.prompt)?,
+                sql_int(capacity.workers)?
+            ],
         )?;
         if version(&tx)? != 5 {
             return Err(Error::Schema);
@@ -221,11 +231,11 @@ impl BudgetStore {
             params![
                 session.as_slice(),
                 attempt.as_slice(),
-                demand.ram,
-                demand.vram,
-                demand.generated,
-                demand.prompt,
-                budget.workers
+                sql_int(demand.ram)?,
+                sql_int(demand.vram)?,
+                sql_int(demand.generated)?,
+                sql_int(demand.prompt)?,
+                sql_int(budget.workers)?
             ],
         )?;
         insert_wave(&tx, project, session, label, attempt, peers)?;
