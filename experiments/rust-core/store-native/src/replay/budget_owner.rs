@@ -28,7 +28,7 @@ impl BudgetOwner {
         capacity: Budget,
         scopes: &[(Id, Id)],
     ) -> Result<Self, Error> {
-        if scopes.is_empty() || scopes.len() > 10 {
+        if !capacity.valid() || scopes.is_empty() || scopes.len() > 10 {
             return Err(Error::Invalid);
         }
         let mut sessions = BTreeSet::new();

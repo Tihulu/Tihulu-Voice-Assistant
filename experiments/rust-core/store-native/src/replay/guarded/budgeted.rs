@@ -19,7 +19,7 @@ pub struct Budget {
 }
 
 impl Budget {
-    fn valid(self) -> bool {
+    pub(crate) fn valid(self) -> bool {
         self.amount.ram > 0
             && self.amount.generated > 0
             && self.amount.prompt > 0
