@@ -123,6 +123,10 @@ impl HarnessWave {
     }
 
     /// No prepared or dispatched rows remain; unlike drained, idle need not be stopped.
+    pub(crate) fn worker_count(&self) -> usize {
+        self.rows.len()
+    }
+
     pub fn idle(&self) -> bool {
         self.rows.is_empty() && self.session.snapshot().reserved == Amount::default()
     }

@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Synthetic single-owner budget partitions across sessions. No OS, durable
+//! owner, actual resource measurement or process-exit proof. The existing
+//! ledger owns all partitions, and each private wave owns its worker leases.
+use crate::budget::{self, Amount, Demand, Lease, Ledger, Snapshot, MAX_WAVE};
+use crate::harness::Event;
+use crate::harness_wave::{self, Current, HarnessWave, ResultState, Worker, WorkerKey};
+use crate::session::{self, Session};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+pub const MAX_SESSIONS: usize = 10;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Budget(budget::Error),
+    Session(session::Error),
+    Wave(harness_wave::Error),
+    Foreign,
+    Busy,
+    Duplicate,
+    Limit,
+    Closed,
+}
+
+#[derive(Debug)]
+pub struct SessionKey {
+    name: String,
+    identity: Arc<()>,
+}
+
+pub struct Spec {
+    pub name: String,
+    pub project: [u8; 32],
+    pub session: [u8; 32],
+    pub capacity: Amount,
+    pub now: u64,
+    pub total_ns: u64,
+    pub worker_ns: u64,
+}
+
+struct Row {
+    identity: Arc<()>,
+    lease: Lease,
+    wave: HarnessWave,
+}
+
+pub struct Pool {
+    ledger: Ledger,
+    rows: BTreeMap<String, Row>,
+    seen_scopes: BTreeSet<([u8; 32], [u8; 32])>,
+    stopped: bool,
+}
+
+impl Pool {
+    pub fn new(capacity: Amount) -> Result<Self, Error> {
+        Ok(Self {
+            ledger: Ledger::new(capacity).map_err(Error::Budget)?,
+            rows: BTreeMap::new(),
+            seen_scopes: BTreeSet::new(),
+            stopped: false,
+        })
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        self.ledger.snapshot()
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.stopped
+    }
+
+    pub fn worker_count(&self) -> usize {
+        self.rows.values().map(|row| row.wave.worker_count()).sum()
+    }
+
+    /// Partition the full per-session ceiling, not just current usage.
+    /// The parent ledger's spent tokens survive retirement of child waves.
+    pub fn admit(&mut self, spec: Spec) -> Result<SessionKey, Error> {
+        if self.stopped {
+            return Err(Error::Closed);
+        }
+        if self.rows.len() >= MAX_SESSIONS {
+            return Err(Error::Limit);
+        }
+        let scope = (spec.project, spec.session);
+        if self.seen_scopes.contains(&scope) || self.rows.contains_key(&spec.name) {
+            return Err(Error::Duplicate);
+        }
+        let runtime = Session::new(spec.capacity, spec.now, spec.total_ns, spec.worker_ns)
+            .map_err(Error::Session)?;
+        let wave =
+            HarnessWave::new_scoped(runtime, spec.project, spec.session).map_err(Error::Wave)?;
+        let mut leases = self
+            .ledger
+            .reserve_wave(
+                &spec.name,
+                &[Demand {
+                    worker: spec.name.clone(),
+                    amount: spec.capacity,
+                }],
+            )
+            .map_err(Error::Budget)?;
+        let lease = leases.pop().ok_or(Error::Budget(budget::Error::Invalid))?;
+        // Dispatch here marks the partition in the accounting ledger, not
+        // an actual agent. Only the child wave can dispatch worker leases.
+        if let Err(error) = self.ledger.dispatch(&lease) {
+            self.stop();
+            self.ledger.void_unstarted(&lease).map_err(Error::Budget)?;
+            return Err(Error::Budget(error));
+        }
+        let identity = Arc::new(());
+        self.seen_scopes.insert(scope);
+        self.rows.insert(
+            spec.name.clone(),
+            Row {
+                identity: identity.clone(),
+                lease,
+                wave,
+            },
+        );
+        Ok(SessionKey {
+            name: spec.name,
+            identity,
+        })
+    }
+
+    fn row(&self, key: &SessionKey) -> Result<&Row, Error> {
+        let row = self.rows.get(&key.name).ok_or(Error::Foreign)?;
+        if !Arc::ptr_eq(&row.identity, &key.identity) {
+            return Err(Error::Foreign);
+        }
+        Ok(row)
+    }
+
+    fn row_mut(&mut self, key: &SessionKey) -> Result<&mut Row, Error> {
+        self.row(key)?;
+        self.rows.get_mut(&key.name).ok_or(Error::Foreign)
+    }
+
+    pub fn session_snapshot(&self, key: &SessionKey) -> Result<Snapshot, Error> {
+        Ok(self.row(key)?.wave.snapshot())
+    }
+
+    pub fn reserve(
+        &mut self,
+        key: &SessionKey,
+        attempt: &str,
+        workers: Vec<Worker<'_>>,
+        now: u64,
+    ) -> Result<Vec<WorkerKey>, Error> {
+        self.row(key)?;
+        if self.stopped {
+            return Err(Error::Closed);
+        }
+        if workers.len() > MAX_WAVE || self.worker_count() + workers.len() > MAX_WAVE {
+            return Err(Error::Limit);
+        }
+        self.row_mut(key)?
+            .wave
+            .reserve(attempt, workers, now)
+            .map_err(Error::Wave)
+    }
+
+    pub fn dispatch(
+        &mut self,
+        key: &SessionKey,
+        worker: &WorkerKey,
+        current: &Current<'_>,
+        now: u64,
+    ) -> Result<(), Error> {
+        self.row_mut(key)?
+            .wave
+            .dispatch(worker, current, now)
+            .map_err(Error::Wave)
+    }
+
+    pub fn record(
+        &mut self,
+        key: &SessionKey,
+        worker: &WorkerKey,
+        current: &Current<'_>,
+        now: u64,
+        sequence: u64,
+        event: Event,
+    ) -> Result<(), Error> {
+        self.row_mut(key)?
+            .wave
+            .record(worker, current, now, sequence, event)
+            .map_err(Error::Wave)
+    }
+
+    pub fn settle(
+        &mut self,
+        key: &SessionKey,
+        worker: &WorkerKey,
+        current: &Current<'_>,
+        now: u64,
+        measured: Option<(u64, u64)>,
+    ) -> Result<ResultState, Error> {
+        self.row_mut(key)?
+            .wave
+            .settle(worker, current, now, measured)
+            .map_err(Error::Wave)
+    }
+
+    pub fn stop_session(&mut self, key: &SessionKey) -> Result<(), Error> {
+        self.row_mut(key)?.wave.stop();
+        Ok(())
+    }
+
+    pub fn void_unstarted(
+        &mut self,
+        key: &SessionKey,
+        worker: &WorkerKey,
+    ) -> Result<(), Error> {
+        self.row_mut(key)?
+            .wave
+            .void_unstarted(worker)
+            .map_err(Error::Wave)
+    }
+
+    /// Only a completely idle child can release its partition. Terminal
+    /// observations are trusted fixtures, not proof of actual OS drain.
+    pub fn retire(&mut self, key: &SessionKey) -> Result<(), Error> {
+        let row = self.row(key)?;
+        if !row.wave.idle() {
+            return Err(Error::Busy);
+        }
+        let spent = row.wave.snapshot().spent;
+        // No mutable wave escapes; spent is bounded by its fixed partition.
+        let row = self.rows.get(&key.name).ok_or(Error::Foreign)?;
+        self.ledger
+            .settle_reaped(&row.lease, Some((spent.generated, spent.prompt)))
+            .map_err(Error::Budget)?;
+        self.rows.remove(&key.name);
+        Ok(())
+    }
+
+    pub fn stop(&mut self) {
+        self.stopped = true;
+        self.ledger.close();
+        for row in self.rows.values_mut() {
+            row.wave.stop();
+        }
+    }
+
+    /// Conservative shrink: stop all children if their fixed partitions
+    /// no longer fit. Never release a partition from a capacity observation.
+    pub fn resize_memory(&mut self, ram: u64, vram: u64) -> Result<(), Error> {
+        self.ledger.resize_memory(ram, vram).map_err(Error::Budget)?;
+        let snapshot = self.snapshot();
+        if snapshot.reserved.ram > ram || snapshot.reserved.vram > vram {
+            self.stop();
+        }
+        Ok(())
+    }
+}
