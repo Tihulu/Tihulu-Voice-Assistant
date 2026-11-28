@@ -370,3 +370,101 @@ fn pool_refuses_unreviewed_acp_v2_before_worker_reservation() {
     ));
     assert_eq!(p.session_snapshot(&a).unwrap().reserved, Amount::default());
 }
+
+#[test]
+fn global_policy_change_stops_every_live_partition_without_release() {
+    let cap = amount(16, 8, 16, 112);
+    let mut p = Pool::new(amount(32, 16, 32, 224)).unwrap();
+    let a = p.admit(spec("a", 2, cap)).unwrap();
+    let b = p.admit(spec("b", 3, cap)).unwrap();
+    let m = manifest();
+    let ka = p
+        .reserve(&a, "one", vec![worker("x", &m, cap)], 100)
+        .unwrap();
+    let kb = p
+        .reserve(&b, "one", vec![worker("x", &m, cap)], 100)
+        .unwrap();
+    p.dispatch(&a, &ka[0], &current(&m), 100).unwrap();
+    p.dispatch(&b, &kb[0], &current(&m), 100).unwrap();
+    let mut changed = current(&m);
+    changed.policy.generation = 2;
+    assert_eq!(p.tick(101, changed.policy), Err(Error::PolicyDrift));
+    assert!(p.stopped());
+    assert_eq!(p.snapshot().reserved, amount(32, 16, 32, 224));
+    for (session, keys) in [(&a, &ka), (&b, &kb)] {
+        assert_eq!(
+            p.settle(session, &keys[0], &changed, 102, None),
+            Ok(ResultState::NoPublication)
+        );
+        p.retire(session).unwrap();
+    }
+    assert_eq!(p.snapshot().reserved, Amount::default());
+}
+
+#[test]
+fn distinct_session_cannot_admit_contradictory_policy() {
+    let cap = amount(16, 8, 16, 112);
+    let mut p = Pool::new(amount(32, 16, 32, 224)).unwrap();
+    let a = p.admit(spec("a", 2, cap)).unwrap();
+    let b = p.admit(spec("b", 3, cap)).unwrap();
+    let m = manifest();
+    p.reserve(&a, "one", vec![worker("x", &m, cap)], 100)
+        .unwrap();
+    let mut wrong = worker("x", &m, cap);
+    wrong.current.policy.local_only = false;
+    assert!(matches!(
+        p.reserve(&b, "one", vec![wrong], 100),
+        Err(Error::PolicyDrift)
+    ));
+    assert_eq!(p.session_snapshot(&b).unwrap().reserved, Amount::default());
+    assert!(!p.stopped());
+}
+
+#[test]
+fn global_heartbeat_isolates_worker_timeout_and_keeps_all_partitions() {
+    let cap = amount(16, 8, 16, 112);
+    let mut p = Pool::new(amount(32, 16, 32, 224)).unwrap();
+    let a = p.admit(spec("a", 2, cap)).unwrap();
+    let mut long = spec("b", 3, cap);
+    long.worker_ns = 40;
+    let b = p.admit(long).unwrap();
+    let m = manifest();
+    let ka = p
+        .reserve(&a, "one", vec![worker("x", &m, cap)], 100)
+        .unwrap();
+    let kb = p
+        .reserve(&b, "one", vec![worker("x", &m, cap)], 100)
+        .unwrap();
+    p.dispatch(&a, &ka[0], &current(&m), 100).unwrap();
+    p.dispatch(&b, &kb[0], &current(&m), 100).unwrap();
+    assert!(p.tick(120, current(&m).policy).is_err());
+    assert!(!p.stopped());
+    assert_eq!(p.snapshot().reserved, amount(32, 16, 32, 224));
+    p.record(&b, &kb[0], &current(&m), 121, 1, Event::Started)
+        .unwrap();
+    assert!(p
+        .record(&a, &ka[0], &current(&m), 121, 1, Event::Started)
+        .is_err());
+    assert_eq!(
+        p.settle(&a, &ka[0], &current(&m), 122, None),
+        Ok(ResultState::NoPublication)
+    );
+    p.retire(&a).unwrap();
+    assert_eq!(p.session_snapshot(&b).unwrap().reserved, cap);
+}
+
+#[test]
+fn heartbeat_regression_stops_pool_without_releasing_partitions() {
+    let cap = amount(16, 8, 16, 112);
+    let mut p = Pool::new(cap).unwrap();
+    let a = p.admit(spec("a", 2, cap)).unwrap();
+    let m = manifest();
+    p.tick(101, current(&m).policy).unwrap();
+    assert_eq!(
+        p.tick(100, current(&m).policy),
+        Err(Error::ClockRegression)
+    );
+    assert!(p.stopped());
+    assert_eq!(p.session_snapshot(&a).unwrap().capacity, cap);
+    assert_eq!(p.snapshot().reserved, cap);
+}

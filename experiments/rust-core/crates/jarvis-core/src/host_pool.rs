@@ -5,7 +5,7 @@
 use crate::acp_v1::{Adapter, CancelObservation, CancelPlan, Ingress};
 use crate::budget::{self, Amount, Demand, Lease, Ledger, Snapshot, MAX_WAVE};
 use crate::harness::{Event, Protocol};
-use crate::harness_wave::{self, Current, HarnessWave, ResultState, Worker, WorkerKey};
+use crate::harness_wave::{self, Current, HarnessWave, PolicyStamp, ResultState, Worker, WorkerKey};
 use crate::session::{self, Session};
 use crate::synthetic_transport::Identity;
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,6 +24,8 @@ pub enum Error {
     Limit,
     Closed,
     Unsupported,
+    PolicyDrift,
+    ClockRegression,
 }
 
 #[derive(Debug)]
@@ -53,6 +55,8 @@ pub struct Pool {
     rows: BTreeMap<String, Row>,
     seen_scopes: BTreeSet<([u8; 32], [u8; 32])>,
     stopped: bool,
+    policy: Option<PolicyStamp>,
+    last_heartbeat: Option<u64>,
 }
 
 impl Pool {
@@ -62,6 +66,8 @@ impl Pool {
             rows: BTreeMap::new(),
             seen_scopes: BTreeSet::new(),
             stopped: false,
+            policy: None,
+            last_heartbeat: None,
         })
     }
 
@@ -77,11 +83,58 @@ impl Pool {
         self.rows.values().map(|row| row.wave.worker_count()).sum()
     }
 
+    /// Trusted owner observes a single global policy and heartbeat.
+    /// Any incompatible change with live workers stops all children.
+    /// A child timeout is isolated; its partition remains held.
+    pub fn tick(&mut self, now: u64, stamp: PolicyStamp) -> Result<(), Error> {
+        if self.stopped {
+            return Err(Error::Closed);
+        }
+        if self.last_heartbeat.is_some_and(|last| now < last) {
+            self.stop();
+            return Err(Error::ClockRegression);
+        }
+        self.last_heartbeat = Some(now);
+        if stamp.generation == 0
+            || self.policy.is_some_and(|old| {
+                stamp.generation < old.generation
+                    || (stamp.generation == old.generation && stamp != old)
+                    || (self.worker_count() != 0 && stamp != old)
+            })
+        {
+            self.stop();
+            return Err(Error::PolicyDrift);
+        }
+        self.policy = Some(stamp);
+        let mut first_error = None;
+        for row in self.rows.values_mut() {
+            if !row.wave.stopped() {
+                if let Err(error) = row.wave.tick(now, stamp) {
+                    first_error.get_or_insert(Error::Wave(error));
+                }
+            }
+        }
+        first_error.map_or(Ok(()), Err)
+    }
+
+    fn require_policy(&self, stamp: PolicyStamp) -> Result<(), Error> {
+        if self.stopped {
+            return Err(Error::Closed);
+        }
+        if self.policy != Some(stamp) {
+            return Err(Error::PolicyDrift);
+        }
+        Ok(())
+    }
+
     /// Partition the full per-session ceiling, not just current usage.
     /// The parent ledger's spent tokens survive retirement of child waves.
     pub fn admit(&mut self, spec: Spec) -> Result<SessionKey, Error> {
         if self.stopped {
             return Err(Error::Closed);
+        }
+        if self.last_heartbeat.is_some_and(|last| spec.now < last) {
+            return Err(Error::ClockRegression);
         }
         if self.rows.len() >= MAX_SESSIONS {
             return Err(Error::Limit);
@@ -175,6 +228,16 @@ impl Pool {
         if workers.iter().any(|w| w.plan.protocol() == Protocol::AcpV2) {
             return Err(Error::Unsupported);
         }
+        if let Some(first) = workers.first() {
+            let stamp = first.current.policy;
+            if stamp.generation == 0 || workers.iter().any(|w| w.current.policy != stamp) {
+                return Err(Error::PolicyDrift);
+            }
+            if self.policy.is_none() {
+                self.policy = Some(stamp);
+            }
+            self.require_policy(stamp)?;
+        }
         self.row_mut(key)?
             .wave
             .reserve_with_transport(attempt, workers, planned, now)
@@ -190,6 +253,8 @@ impl Pool {
         adapter: &Adapter,
         now: u64,
     ) -> Result<(), Error> {
+        self.row(key)?;
+        self.require_policy(current.policy)?;
         self.row_mut(key)?
             .wave
             .bind_acp_v1(worker, current, source, adapter, now)
@@ -205,6 +270,8 @@ impl Pool {
         adapter: &Adapter,
         now: u64,
     ) -> Result<(), Error> {
+        self.row(key)?;
+        self.require_policy(current.policy)?;
         self.row_mut(key)?
             .wave
             .dispatch_acp_v1(worker, current, source, adapter, now)
@@ -220,6 +287,8 @@ impl Pool {
         adapter: &mut Adapter,
         ingress: Ingress<'_>,
     ) -> Result<(), Error> {
+        self.row(key)?;
+        self.require_policy(current.policy)?;
         self.row_mut(key)?
             .wave
             .record_acp_v1(worker, current, now, adapter, ingress)
@@ -313,6 +382,8 @@ impl Pool {
         current: &Current<'_>,
         now: u64,
     ) -> Result<(), Error> {
+        self.row(key)?;
+        self.require_policy(current.policy)?;
         self.row_mut(key)?
             .wave
             .dispatch(worker, current, now)
@@ -328,6 +399,8 @@ impl Pool {
         sequence: u64,
         event: Event,
     ) -> Result<(), Error> {
+        self.row(key)?;
+        self.require_policy(current.policy)?;
         self.row_mut(key)?
             .wave
             .record(worker, current, now, sequence, event)
