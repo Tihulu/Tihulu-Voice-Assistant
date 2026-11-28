@@ -2,7 +2,7 @@
 //! One shared synthetic Session owns the harness wave. No launch, transport,
 //! process observation or permission issuance. All observations are trusted.
 use crate::acp_v1::{self, Adapter, CancelObservation, CancelPlan, Ingress};
-use crate::budget::{Amount, Demand, Snapshot};
+use crate::budget::{self, Amount, Demand, Snapshot, MAX_WAVE};
 use crate::harness::{
     self, Capability, Event, EventKey, EventTrack, Manifest, Negotiated, Phase, Protocol,
 };
@@ -85,7 +85,7 @@ pub struct HarnessWave {
 
 impl HarnessWave {
     pub fn new(session: Session) -> Result<Self, Error> {
-        if session.stopped() || session.snapshot().reserved != Amount::default() {
+        if !session.pristine() {
             return Err(Error::Phase);
         }
         Ok(Self {
@@ -151,6 +151,14 @@ impl HarnessWave {
     ) -> Result<Vec<WorkerKey>, Error> {
         if !self.rows.is_empty() {
             return Err(Error::Phase);
+        }
+        // Bound work before scanning manifests, transport maps or cloning
+        // demands. The existing ledger remains the authority on capacity.
+        if workers.is_empty() || workers.len() > MAX_WAVE || planned.len() > MAX_WAVE {
+            self.stop();
+            return Err(Error::Session(session::Error::Budget(
+                budget::Error::Invalid,
+            )));
         }
         // A wave label identifies one admission, even if a later request
         // changes every worker or transport digest.

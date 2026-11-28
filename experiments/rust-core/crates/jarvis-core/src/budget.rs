@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 const MAX_ACTIVE: usize = 64;
 const MAX_SEEN: usize = 1024;
-const MAX_WAVE: usize = 10;
+pub const MAX_WAVE: usize = 10;
 const MAX_DIM: u64 = 1_048_576;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

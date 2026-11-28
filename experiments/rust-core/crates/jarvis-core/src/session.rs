@@ -57,6 +57,12 @@ impl Session {
         self.ledger.snapshot()
     }
 
+    /// A new wave owner must not adopt a previously used session and
+    /// thereby discard its attempt/connection replay history.
+    pub(crate) fn pristine(&self) -> bool {
+        !self.stopped && self.next == 0 && self.entries.is_empty()
+    }
+
     pub fn stopped(&self) -> bool {
         self.stopped
     }
