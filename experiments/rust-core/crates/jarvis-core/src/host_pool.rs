@@ -318,20 +318,25 @@ impl Pool {
         if workers.iter().any(|w| w.plan.protocol() == Protocol::AcpV2) {
             return Err(Error::Unsupported);
         }
-        if let Some(first) = workers.first() {
-            let stamp = first.current.policy;
-            if stamp.generation == 0 || workers.iter().any(|w| w.current.policy != stamp) {
+        let candidate = workers.first().map(|first| first.current.policy);
+        if let Some(stamp) = candidate {
+            if stamp.generation == 0
+                || workers.iter().any(|w| w.current.policy != stamp)
+                || self.policy.is_some_and(|old| old != stamp)
+            {
                 return Err(Error::PolicyDrift);
             }
-            if self.policy.is_none() {
-                self.policy = Some(stamp);
-            }
-            self.require_policy(stamp)?;
         }
-        self.row_mut(key)?
+        let keys = self
+            .row_mut(key)?
             .wave
             .reserve_with_transport(attempt, workers, planned, now)
-            .map_err(Error::Wave)
+            .map_err(Error::Wave)?;
+        // A failed child admission must not establish the global policy.
+        if self.policy.is_none() {
+            self.policy = candidate;
+        }
+        Ok(keys)
     }
 
     pub fn bind_acp_v1(
