@@ -463,7 +463,8 @@ impl Pool {
     ) -> Result<ResultState, Error> {
         self.row(key)?;
         self.require_time(now)?;
-        let result = self.row_mut(key)?
+        let result = self
+            .row_mut(key)?
             .wave
             .settle_transport(worker, current, now, source, measured)
             .map_err(Error::Wave)?;
@@ -543,7 +544,8 @@ impl Pool {
     ) -> Result<ResultState, Error> {
         self.row(key)?;
         self.require_time(now)?;
-        let result = self.row_mut(key)?
+        let result = self
+            .row_mut(key)?
             .wave
             .settle(worker, current, now, measured)
             .map_err(Error::Wave)?;
