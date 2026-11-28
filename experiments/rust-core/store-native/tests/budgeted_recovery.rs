@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use jarvis_core::budget::Amount;
+use jarvis_core::budget::{Amount, Demand};
+use jarvis_core::harness::{self, Capability, Kind, Manifest, Protocol, Route};
+use jarvis_core::harness_wave::{Current, PolicyStamp, Worker};
+use jarvis_core::session::Session;
+use jarvis_core::synthetic_transport::Identity;
+use jarvis_store_fixture::admission::{project_scope, session_scope, AdmissionError, GuardedWave};
 use jarvis_store_fixture::replay::guarded::budgeted::{Budget, BudgetStore};
 use jarvis_store_fixture::replay::{guarded::GuardedReplayStore, ReplayStore};
 use jarvis_store_fixture::{Error, Store};
 use rusqlite::Connection;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -187,4 +193,142 @@ fn old_adapter_and_direct_replacement_cannot_bypass_budget() {
         Err(Error::Schema)
     ));
     assert!(BudgetStore::reopen(f.db()).is_ok());
+}
+
+fn manifest() -> Manifest {
+    Manifest {
+        kind: Kind::OpenCode,
+        protocol: Protocol::AcpV1,
+        pin: [1; 32],
+        supported: BTreeSet::from([Capability::Chat, Capability::Cancel]),
+        route: Route::Local,
+    }
+}
+
+fn worker(m: &Manifest, demand: Amount) -> Worker<'_> {
+    Worker {
+        demand: Demand {
+            worker: "a".into(),
+            amount: demand,
+        },
+        plan: harness::negotiate(m, m, &m.supported, &m.supported, true).unwrap(),
+        current: Current {
+            manifest: m,
+            allowed: &m.supported,
+            policy: PolicyStamp {
+                generation: 1,
+                local_only: true,
+            },
+        },
+    }
+}
+
+fn identity(project: [u8; 16], session: [u8; 16], attempt: [u8; 32]) -> Identity {
+    Identity {
+        project: project_scope(project),
+        session: session_scope(session),
+        attempt,
+        worker: W,
+        connection: C,
+    }
+}
+
+#[test]
+fn budgeted_wave_charges_exact_reservation_before_keys_escape() {
+    let f = Fixture::new();
+    let demand = amount(16, 8, 16, 112);
+    let mut first = GuardedWave::new_budgeted(
+        f.budgeted(cap()),
+        Session::new(cap().amount, 100, 100, 20).unwrap(),
+        P,
+        S,
+    )
+    .unwrap();
+    let mut second = GuardedWave::new_budgeted(
+        BudgetStore::reopen(f.db()).unwrap(),
+        Session::new(cap().amount, 100, 100, 20).unwrap(),
+        Q,
+        T,
+    )
+    .unwrap();
+    let m = manifest();
+    let id = identity(P, S, A);
+    let other = identity(Q, T, B);
+    let keys = first
+        .prepare(
+            "one",
+            vec![worker(&m, demand)],
+            BTreeMap::from([("a".into(), id)]),
+            100,
+        )
+        .unwrap();
+    assert_eq!(
+        first
+            .durable_usage()
+            .unwrap()
+            .unwrap()
+            .held_and_charged
+            .amount,
+        first.snapshot().reserved
+    );
+    assert!(matches!(
+        second.prepare(
+            "two",
+            vec![worker(&m, amount(24, 8, 16, 112))],
+            BTreeMap::from([("a".into(), other)]),
+            100
+        ),
+        Err(AdmissionError::Storage(_))
+    ));
+    assert!(second.stopped());
+    assert_eq!(second.snapshot().reserved, Amount::default());
+    assert_eq!(first.snapshot().reserved, demand);
+    assert_eq!(first.finish(), Err(AdmissionError::Busy));
+    first.stop();
+    first.void_unstarted(&keys[0], id).unwrap();
+    first.finish().unwrap();
+    assert_eq!(
+        first
+            .durable_usage()
+            .unwrap()
+            .unwrap()
+            .held_and_charged
+            .amount,
+        amount(0, 0, 16, 112)
+    );
+}
+
+#[test]
+fn dropping_budgeted_wave_preserves_pending_memory_and_token_ceiling() {
+    let f = Fixture::new();
+    let demand = amount(16, 8, 16, 112);
+    let mut wave = GuardedWave::new_budgeted(
+        f.budgeted(cap()),
+        Session::new(demand, 100, 100, 20).unwrap(),
+        P,
+        S,
+    )
+    .unwrap();
+    let m = manifest();
+    let id = identity(P, S, A);
+    wave.prepare(
+        "one",
+        vec![worker(&m, demand)],
+        BTreeMap::from([("a".into(), id)]),
+        100,
+    )
+    .unwrap();
+    drop(wave);
+    let reopened = BudgetStore::reopen(f.db()).unwrap();
+    assert_eq!(reopened.usage().unwrap().held_and_charged.amount, demand);
+    assert_eq!(reopened.unresolved(S).unwrap().unwrap().attempt, A);
+    assert!(matches!(
+        GuardedWave::new_budgeted(
+            reopened,
+            Session::new(demand, 100, 100, 20).unwrap(),
+            P,
+            S
+        ),
+        Err(AdmissionError::Busy)
+    ));
 }

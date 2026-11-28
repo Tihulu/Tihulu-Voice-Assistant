@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Disposable v5 budget contract. All admitted token ceilings are burned,
 //! even after drain. No measured refund, actual process proof or activation.
-use super::{check_guard, GuardedReplayStore, Peer};
+use super::{check_guard, GuardedReplayStore, Peer, Unresolved};
 use crate::replay::{check_integrity, check_replay, insert_wave, validate_wave, Digest, ReplayStore};
 use crate::{configure, schema_rows, version, Error, Id, Store};
 use jarvis_core::budget::Amount;
@@ -231,6 +231,26 @@ impl BudgetStore {
         insert_wave(&tx, project, session, label, attempt, peers)?;
         tx.commit()?;
         Ok(())
+    }
+
+    pub(crate) fn verify_scope(&self, project: Id, session: Id) -> Result<(), Error> {
+        self.guarded.verify_scope(project, session)
+    }
+
+    pub fn unresolved(&self, session: Id) -> Result<Option<Unresolved>, Error> {
+        self.guarded.unresolved(session)
+    }
+
+    pub(crate) fn burn_approval(
+        &mut self,
+        session: Id,
+        attempt: Digest,
+        worker: Digest,
+        request: Digest,
+        action: Digest,
+    ) -> Result<(), Error> {
+        self.guarded
+            .burn_approval(session, attempt, worker, request, action)
     }
 
     pub fn observe_drained(

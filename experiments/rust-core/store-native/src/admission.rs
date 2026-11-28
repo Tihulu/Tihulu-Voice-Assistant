@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Disposable composition of the existing wave ledger and durable barrier.
 //! No OS launch, authenticated evidence, provider IO, or real permission grant.
-use crate::replay::guarded::{GuardedReplayStore, Peer};
+use crate::replay::guarded::budgeted::{BudgetStore, Usage};
+use crate::replay::guarded::{GuardedReplayStore, Peer, Unresolved};
 use crate::replay::Digest;
 use crate::{Error, Id};
 use jarvis_core::acp_v1::{Adapter, CancelObservation, CancelPlan, Ingress};
 use jarvis_core::approval_broker::{self, Broker, Observation, Request};
-use jarvis_core::budget::Snapshot;
+use jarvis_core::budget::{Amount, Snapshot};
 use jarvis_core::harness_wave::{
     self, Current, HarnessWave, PolicyStamp, ResultState, Worker, WorkerKey,
 };
@@ -35,8 +36,70 @@ struct Active {
     review: Option<Review>,
 }
 
+enum AdmissionStore {
+    Legacy(GuardedReplayStore),
+    Budgeted(BudgetStore),
+}
+
+impl AdmissionStore {
+    fn verify_scope(&self, project: Id, session: Id) -> Result<(), Error> {
+        match self {
+            Self::Legacy(s) => s.verify_scope(project, session),
+            Self::Budgeted(s) => s.verify_scope(project, session),
+        }
+    }
+
+    fn unresolved(&self, session: Id) -> Result<Option<Unresolved>, Error> {
+        match self {
+            Self::Legacy(s) => s.unresolved(session),
+            Self::Budgeted(s) => s.unresolved(session),
+        }
+    }
+
+    fn claim_wave(
+        &mut self,
+        project: Id,
+        session: Id,
+        label: &str,
+        attempt: Digest,
+        peers: &[Peer],
+        demand: Amount,
+    ) -> Result<(), Error> {
+        match self {
+            Self::Legacy(s) => s.claim_wave(project, session, label, attempt, peers),
+            Self::Budgeted(s) => s.claim_wave(project, session, label, attempt, peers, demand),
+        }
+    }
+
+    fn burn_approval(
+        &mut self,
+        session: Id,
+        attempt: Digest,
+        worker: Digest,
+        request: Digest,
+        action: Digest,
+    ) -> Result<(), Error> {
+        match self {
+            Self::Legacy(s) => s.burn_approval(session, attempt, worker, request, action),
+            Self::Budgeted(s) => s.burn_approval(session, attempt, worker, request, action),
+        }
+    }
+
+    fn observe_drained(
+        &mut self,
+        session: Id,
+        attempt: Digest,
+        peers: &[Peer],
+    ) -> Result<(), Error> {
+        match self {
+            Self::Legacy(s) => s.observe_drained(session, attempt, peers),
+            Self::Budgeted(s) => s.observe_drained(session, attempt, peers),
+        }
+    }
+}
+
 pub struct GuardedWave {
-    store: GuardedReplayStore,
+    store: AdmissionStore,
     wave: HarnessWave,
     project: Id,
     session: Id,
@@ -66,6 +129,26 @@ pub fn session_scope(id: Id) -> Digest {
 impl GuardedWave {
     pub fn new(
         store: GuardedReplayStore,
+        session: Session,
+        project: Id,
+        session_id: Id,
+    ) -> Result<Self, AdmissionError> {
+        Self::with_store(AdmissionStore::Legacy(store), session, project, session_id)
+    }
+
+    /// The durable budget is charged from the existing wave's exact
+    /// reservation, never a separate caller-supplied accounting amount.
+    pub fn new_budgeted(
+        store: BudgetStore,
+        session: Session,
+        project: Id,
+        session_id: Id,
+    ) -> Result<Self, AdmissionError> {
+        Self::with_store(AdmissionStore::Budgeted(store), session, project, session_id)
+    }
+
+    fn with_store(
+        store: AdmissionStore,
         session: Session,
         project: Id,
         session_id: Id,
@@ -107,6 +190,13 @@ impl GuardedWave {
         self.wave.snapshot()
     }
 
+    pub fn durable_usage(&self) -> Result<Option<Usage>, AdmissionError> {
+        match &self.store {
+            AdmissionStore::Legacy(_) => Ok(None),
+            AdmissionStore::Budgeted(s) => s.usage().map(Some).map_err(AdmissionError::Storage),
+        }
+    }
+
     pub fn stopped(&self) -> bool {
         self.wave.stopped()
     }
@@ -145,10 +235,15 @@ impl GuardedWave {
             .wave
             .reserve_with_transport(label, workers, planned, now)
             .map_err(AdmissionError::Wave)?;
-        if let Err(error) =
-            self.store
-                .claim_wave(self.project, self.session, label, attempt, &peers)
-        {
+        let demand = self.wave.snapshot().reserved;
+        if let Err(error) = self.store.claim_wave(
+            self.project,
+            self.session,
+            label,
+            attempt,
+            &peers,
+            demand,
+        ) {
             self.wave.stop();
             for (key, identity) in keys.iter().zip(identities) {
                 self.wave
