@@ -15,6 +15,7 @@ pub type Digest = [u8; 32];
 
 pub struct ReplayStore {
     db: Connection,
+    schema_version: i64,
 }
 
 fn migration_body() -> Result<&'static str, Error> {
@@ -133,7 +134,10 @@ impl ReplayStore {
             return Err(Error::Schema);
         }
         tx.commit()?;
-        Ok(Self { db })
+        Ok(Self {
+            db,
+            schema_version: 2,
+        })
     }
 
     /// Only trusted fixture files; never interpret a restart as authorization.
@@ -148,7 +152,10 @@ impl ReplayStore {
         check_integrity(&tx)?;
         check_replay(&tx)?;
         tx.commit()?;
-        Ok(Self { db })
+        Ok(Self {
+            db,
+            schema_version: 2,
+        })
     }
 
     /// Atomically burn the entire planned identity set. No execution ticket.
@@ -161,9 +168,13 @@ impl ReplayStore {
         peers: &[(Digest, Digest)],
     ) -> Result<(), Error> {
         validate_wave(label, attempt, peers)?;
+        let expected = self.schema_version;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if version(&tx)? != expected {
+            return Err(Error::Schema);
+        }
         insert_wave(&tx, project, session, label, attempt, peers)?;
         tx.commit()?;
         Ok(())
@@ -184,9 +195,13 @@ impl ReplayStore {
         {
             return Err(Error::Invalid);
         }
+        let expected = self.schema_version;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if version(&tx)? != expected {
+            return Err(Error::Schema);
+        }
         tx.execute(
             "INSERT INTO harness_approval_replay VALUES (?1,?2,?3,?4,?5)",
             params![

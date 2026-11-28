@@ -154,7 +154,10 @@ impl BudgetStore {
         tx.commit()?;
         Ok(Self {
             guarded: GuardedReplayStore {
-                store: ReplayStore { db },
+                store: ReplayStore {
+                    db,
+                    schema_version: 5,
+                },
             },
         })
     }
@@ -198,13 +201,19 @@ impl BudgetStore {
         tx.commit()?;
         Ok(Self {
             guarded: GuardedReplayStore {
-                store: ReplayStore { db },
+                store: ReplayStore {
+                    db,
+                    schema_version: 5,
+                },
             },
         })
     }
 
     pub fn usage(&self) -> Result<Usage, Error> {
         let tx = self.guarded.store.db.unchecked_transaction()?;
+        if version(&tx)? != 5 {
+            return Err(Error::Schema);
+        }
         let result = usage(&tx)?;
         tx.commit()?;
         Ok(result)
