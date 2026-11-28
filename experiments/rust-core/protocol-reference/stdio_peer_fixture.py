@@ -51,6 +51,14 @@ def main(mode):
     if mode == "stderr_flood":
         while True:
             os.write(2, b"x" * 4096)
+    if mode in ("message_flood", "total_flood"):
+        size = 0 if mode == "message_flood" else 16384
+        for _ in range(200):
+            emit({"jsonrpc": "2.0", "method": "session/update",
+                  "params": {"sessionId": "fixture_1", "update": {
+                      "sessionUpdate": "agent_message_chunk",
+                      "content": {"type": "text", "text": "x" * size}}}})
+        return
     if mode in ("permission", "bad_cancel"):
         emit({"jsonrpc": "2.0", "id": 7, "method": "session/request_permission",
               "params": {"sessionId": "fixture_1", "toolCall": {"toolCallId": "fixture_call"},
@@ -68,6 +76,10 @@ def main(mode):
         emit(response(2, {"stopReason": "end_turn"}))
     if mode == "nonzero":
         raise SystemExit(4)
+    if mode == "terminal_alive":
+        os.close(1)
+        os.close(2)
+        time.sleep(60)
 
 
 if __name__ == "__main__":

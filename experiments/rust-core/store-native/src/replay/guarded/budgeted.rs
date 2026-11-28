@@ -207,7 +207,8 @@ impl BudgetStore {
             },
         )?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Deferred)?;
-        if version(&tx)? != VERSION || schema_rows(&tx)? != schema_rows(&expected.guarded.store.db)? {
+        if version(&tx)? != VERSION || schema_rows(&tx)? != schema_rows(&expected.guarded.store.db)?
+        {
             return Err(Error::Schema);
         }
         check_integrity(&tx)?;
