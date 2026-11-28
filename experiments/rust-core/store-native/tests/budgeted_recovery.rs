@@ -412,6 +412,11 @@ fn orphan_claim_cannot_commit_with_foreign_keys_enabled() {
     db.execute_batch("PRAGMA foreign_keys=ON; BEGIN IMMEDIATE;")
         .unwrap();
     db.execute(
+        "INSERT INTO harness_policy_claim VALUES (?1,?2,1,1)",
+        rusqlite::params![S.as_slice(), A.as_slice()],
+    )
+    .unwrap();
+    db.execute(
         "INSERT INTO harness_budget_claim VALUES (?1,?2,16,8,16,112,1)",
         rusqlite::params![S.as_slice(), A.as_slice()],
     )
@@ -447,4 +452,31 @@ fn stale_v2_writer_cannot_admit_after_v3_upgrade() {
         Err(Error::Schema)
     );
     assert_eq!(new.unresolved(S).unwrap().unwrap().attempt, A);
+}
+
+#[test]
+fn raw_budget_claim_cannot_bypass_durable_policy_and_history_is_immutable() {
+    let f = Fixture::new();
+    let mut store = f.budgeted(cap());
+    let db = f.db();
+    db.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+    assert!(db
+        .execute(
+            "INSERT INTO harness_budget_claim VALUES (?1,?2,16,8,16,112,1)",
+            rusqlite::params![S.as_slice(), A.as_slice()],
+        )
+        .is_err());
+    let demand = amount(16, 8, 16, 112);
+    store.claim_wave(P, S, "one", A, &[(W, C)], demand).unwrap();
+    for sql in [
+        "UPDATE harness_policy_epoch SET local_only=0",
+        "DELETE FROM harness_policy_epoch",
+        "INSERT OR REPLACE INTO harness_policy_epoch VALUES(1,0)",
+        "INSERT INTO harness_policy_epoch VALUES(2,0)",
+        "DELETE FROM harness_policy_claim",
+        "UPDATE harness_policy_claim SET local_only=0",
+    ] {
+        assert!(db.execute(sql, []).is_err(), "{sql}");
+    }
+    assert_eq!(store.pending().unwrap()[0].policy, store.policy().unwrap());
 }

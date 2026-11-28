@@ -245,3 +245,59 @@ fn one_live_runtime_per_session_even_before_durable_admission() {
     drop(b);
     assert!(owner.wave(runtime(), P, S).is_ok());
 }
+
+#[test]
+fn durable_policy_refuses_contradictory_session_and_survives_restart() {
+    let f = Fixture::new();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S), (Q, T)]).unwrap();
+    let first = owner.policy().unwrap();
+    assert_eq!(first.generation, 1);
+    assert!(first.local_only);
+    let mut a = owner.wave(runtime(), P, S).unwrap();
+    let mut b = owner.wave(runtime(), Q, T).unwrap();
+    let m = manifest();
+    let id = identity(P, S, 7);
+    let other = identity(Q, T, 8);
+    a.prepare(
+        "one",
+        vec![worker(&m)],
+        BTreeMap::from([("a".into(), id)]),
+        100,
+    )
+    .unwrap();
+    let mut wrong = worker(&m);
+    wrong.current.policy.local_only = false;
+    assert!(matches!(
+        b.prepare("two", vec![wrong], BTreeMap::from([("a".into(), other)]), 100),
+        Err(AdmissionError::Storage(Error::Conflict))
+    ));
+    assert_eq!(b.snapshot().reserved, Amount::default());
+    assert_eq!(owner.pending().unwrap()[0].policy, first);
+    let next = PolicyStamp {
+        generation: 2,
+        local_only: false,
+    };
+    assert_eq!(owner.advance_policy(next), Err(Error::Busy));
+    drop(a);
+    drop(b);
+    assert_eq!(owner.advance_policy(next), Err(Error::Busy));
+    owner
+        .observe_drained(S, id.attempt, &[(id.worker, id.connection)])
+        .unwrap();
+    owner.advance_policy(next).unwrap();
+    assert_eq!(owner.advance_policy(first), Err(Error::Conflict));
+    drop(owner);
+    let mut owner = BudgetOwner::reopen(&f.0).unwrap();
+    assert_eq!(owner.policy().unwrap(), next);
+    let mut b = owner.wave(runtime(), Q, T).unwrap();
+    let mut fresh = worker(&m);
+    fresh.current.policy = next;
+    b.prepare(
+        "two",
+        vec![fresh],
+        BTreeMap::from([("a".into(), other)]),
+        100,
+    )
+    .unwrap();
+    assert_eq!(owner.pending().unwrap()[0].policy, next);
+}

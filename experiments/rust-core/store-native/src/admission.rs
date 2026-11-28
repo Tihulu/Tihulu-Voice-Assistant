@@ -56,6 +56,7 @@ impl AdmissionStore {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn claim_wave(
         &mut self,
         project: Id,
@@ -64,10 +65,13 @@ impl AdmissionStore {
         attempt: Digest,
         peers: &[Peer],
         demand: Amount,
+        policy: PolicyStamp,
     ) -> Result<(), Error> {
         match self {
             Self::Legacy(s) => s.claim_wave(project, session, label, attempt, peers),
-            Self::Budgeted(s) => s.claim_wave(project, session, label, attempt, peers, demand),
+            Self::Budgeted(s) => {
+                s.claim_wave_with_policy(project, session, label, attempt, peers, demand, policy)
+            }
         }
     }
 
@@ -247,6 +251,7 @@ impl GuardedWave {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let attempt = identities[0].attempt;
+        let policy = workers[0].current.policy;
         let peers: Vec<_> = identities
             .iter()
             .map(|id| (id.worker, id.connection))
@@ -256,10 +261,15 @@ impl GuardedWave {
             .reserve_with_transport(label, workers, planned, now)
             .map_err(AdmissionError::Wave)?;
         let demand = self.wave.snapshot().reserved;
-        if let Err(error) =
-            self.store
-                .claim_wave(self.project, self.session, label, attempt, &peers, demand)
-        {
+        if let Err(error) = self.store.claim_wave(
+            self.project,
+            self.session,
+            label,
+            attempt,
+            &peers,
+            demand,
+            policy,
+        ) {
             self.wave.stop();
             for (key, identity) in keys.iter().zip(identities) {
                 self.wave
