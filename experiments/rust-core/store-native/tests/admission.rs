@@ -540,6 +540,9 @@ fn typed_cancellation_plan_does_not_clear_durable_recovery() {
     .unwrap();
     let cancel = wave.cancel_acp_v1(&keys[0], id, &mut a).unwrap();
     assert!(cancel.sends_cancel());
+    let repeat = wave.cancel_acp_v1(&keys[0], id, &mut a).unwrap();
+    assert!(!repeat.sends_cancel());
+    assert_eq!(repeat.cancelled_permission(), None);
     let reply = wave
         .cancel_pending_acp_permission(&keys[0], id, &mut a, "sess_1", 9)
         .unwrap();
