@@ -123,7 +123,13 @@ impl BudgetOwner {
         project: Id,
         session: Id,
     ) -> Result<GuardedWave, AdmissionError> {
-        if self.stopped().map_err(AdmissionError::Storage)? {
+        // Do not query SQLite before rechecking the private path: a
+        // substituted sidecar may otherwise be touched by the stop read.
+        if *self
+            .stop_gate
+            .lock()
+            .map_err(|_| AdmissionError::OwnerStopped)?
+        {
             return Err(AdmissionError::OwnerStopped);
         }
         self.live_scopes
@@ -133,6 +139,9 @@ impl BudgetOwner {
         }
         let db = open_fixture_db(&self.directory, false).map_err(AdmissionError::Storage)?;
         let store = BudgetStore::reopen(db).map_err(AdmissionError::Storage)?;
+        if store.stopped().map_err(AdmissionError::Storage)? {
+            return Err(AdmissionError::OwnerStopped);
+        }
         let wave = GuardedWave::new_budgeted(store, runtime, project, session)?;
         let scope = Arc::new(());
         self.live_scopes.insert(session, Arc::downgrade(&scope));

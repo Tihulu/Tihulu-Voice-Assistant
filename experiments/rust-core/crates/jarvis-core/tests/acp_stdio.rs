@@ -7,7 +7,9 @@ use jarvis_core::acp_json_guard::guard;
 use jarvis_core::acp_v1::{Adapter, CancelObservation, Ingress, Observation, StopReason, Update};
 use jarvis_core::budget::{Amount, Demand};
 use jarvis_core::harness::{self, Capability, Kind, Manifest, Protocol, Route};
-use jarvis_core::harness_wave::{Current, HarnessWave, PolicyStamp, ResultState, Worker, WorkerKey};
+use jarvis_core::harness_wave::{
+    Current, HarnessWave, PolicyStamp, ResultState, Worker, WorkerKey,
+};
 use jarvis_core::session::Session;
 use jarvis_core::synthetic_transport::Identity;
 use std::collections::{BTreeMap, BTreeSet};
@@ -216,8 +218,13 @@ impl Runtime {
             supported: BTreeSet::from([Capability::Chat, Capability::Stream, Capability::Cancel]),
             route: Route::Local,
         };
-        let adapter = Adapter::new(identity(), &manifest, &current(&manifest), &manifest.supported)
-            .unwrap();
+        let adapter = Adapter::new(
+            identity(),
+            &manifest,
+            &current(&manifest),
+            &manifest.supported,
+        )
+        .unwrap();
         let wave = HarnessWave::new_scoped(
             Session::new(amount(), 100, 100, 20).unwrap(),
             identity().project,

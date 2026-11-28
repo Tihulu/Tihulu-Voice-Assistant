@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #![cfg(target_os = "linux")]
+use jarvis_core::acp_v1::{Adapter, Ingress, Observation, StopReason};
 use jarvis_core::budget::{Amount, Demand};
 use jarvis_core::harness::{self, Capability, Kind, Manifest, Protocol, Route};
-use jarvis_core::harness_wave::{Current, PolicyStamp, Worker};
+use jarvis_core::harness_wave::{Current, PolicyStamp, ResultState, Worker};
 use jarvis_core::session::Session;
 use jarvis_core::synthetic_transport::Identity;
 use jarvis_store_fixture::admission::{project_scope, session_scope, AdmissionError};
@@ -397,4 +398,70 @@ fn durable_stop_refuses_new_claim_even_through_raw_fixture_adapter() {
         Err(Error::Conflict)
     );
     assert!(store.pending().unwrap().is_empty());
+}
+
+#[test]
+fn owner_stop_suppresses_reported_success_but_allows_exact_cleanup() {
+    let f = Fixture::new();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).unwrap();
+    let mut wave = owner.wave(runtime(), P, S).unwrap();
+    let m = manifest();
+    let id = identity(P, S, 7);
+    let current = worker(&m).current;
+    let mut adapter = Adapter::new(id, &m, &current, &m.supported).unwrap();
+    adapter.initialized(id, &current, 0, 1, false).unwrap();
+    adapter.begin_session(id, &current).unwrap();
+    adapter
+        .session_created(id, &current, 1, "fixture_1")
+        .unwrap();
+    let keys = wave
+        .prepare(
+            "one",
+            vec![worker(&m)],
+            BTreeMap::from([("a".into(), id)]),
+            100,
+        )
+        .unwrap();
+    let key = &keys[0];
+    wave.bind_acp_v1(key, &current, id, &adapter, 100).unwrap();
+    wave.dispatch_acp_v1(key, &current, id, &adapter, 100)
+        .unwrap();
+    wave.record_acp_v1(
+        key,
+        &current,
+        101,
+        &mut adapter,
+        Ingress {
+            source: id,
+            observation: Observation::PromptSent,
+        },
+    )
+    .unwrap();
+    wave.record_acp_v1(
+        key,
+        &current,
+        102,
+        &mut adapter,
+        Ingress {
+            source: id,
+            observation: Observation::Result {
+                rpc_id: 2,
+                reason: StopReason::EndTurn,
+            },
+        },
+    )
+    .unwrap();
+    owner.stop_all().unwrap();
+    assert_eq!(wave.snapshot().reserved, demand());
+    assert_eq!(
+        wave.settle(key, &current, 103, id, Some((2, 3))),
+        Ok(ResultState::NoPublication)
+    );
+    assert_eq!(owner.pending().unwrap().len(), 1);
+    wave.finish().unwrap();
+    assert!(owner.pending().unwrap().is_empty());
+    assert_eq!(
+        owner.usage().unwrap().held_and_charged.amount.generated,
+        16
+    );
 }
