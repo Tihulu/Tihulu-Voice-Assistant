@@ -1,0 +1,5 @@
+case	permission_id	line_1	line_2
+owner_cancel	-	{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"sess_1"}}	-
+permission_first	5	{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"sess_1"}}	{"jsonrpc":"2.0","id":5,"result":{"outcome":{"outcome":"cancelled"}}}
+permission_later	18446744073709551615	{"jsonrpc":"2.0","id":18446744073709551615,"result":{"outcome":{"outcome":"cancelled"}}}	-
+repeat_stop	-	-	-

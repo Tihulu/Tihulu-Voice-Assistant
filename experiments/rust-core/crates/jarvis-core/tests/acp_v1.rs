@@ -899,3 +899,74 @@ fn cancellation_wire_keeps_maximum_numeric_id_without_option_selection() {
     );
     assert!(w.stopped());
 }
+
+#[test]
+fn shared_python_rust_cancellation_wire_vectors_match() {
+    let corpus = include_str!("../../../protocol-reference/cancel_wire_vectors.tsv");
+    let mut rows = corpus.lines();
+    assert_eq!(rows.next(), Some("case\tpermission_id\tline_1\tline_2"));
+    let mut names = Vec::new();
+    for row in rows {
+        let fields: Vec<_> = row.split('\t').collect();
+        assert_eq!(fields.len(), 4);
+        let case = fields[0];
+        names.push(case);
+        let m = manifest();
+        let mut a = ready(&m);
+        let (mut w, key, amount) = prepared_wave(&m, &a);
+        w.record_acp_v1(
+            &key,
+            &current(&m),
+            101,
+            &mut a,
+            ingress(Observation::PromptSent),
+        )
+        .unwrap();
+        if matches!(case, "permission_later" | "repeat_stop") {
+            w.cancel_acp_v1(&key, id(), &mut a).unwrap();
+        }
+        let plan = match case {
+            "owner_cancel" | "repeat_stop" => w.cancel_acp_v1(&key, id(), &mut a).unwrap(),
+            "permission_first" => {
+                w.record_acp_v1(
+                    &key,
+                    &current(&m),
+                    102,
+                    &mut a,
+                    ingress(Observation::PermissionRequest {
+                        session_id: "sess_1",
+                        rpc_id: fields[1].parse().unwrap(),
+                    }),
+                )
+                .unwrap();
+                w.cancel_acp_v1(&key, id(), &mut a).unwrap()
+            }
+            "permission_later" => w
+                .cancel_pending_acp_permission(
+                    &key,
+                    id(),
+                    &mut a,
+                    "sess_1",
+                    fields[1].parse().unwrap(),
+                )
+                .unwrap(),
+            _ => panic!("unknown shared vector"),
+        };
+        let expected: Vec<_> = fields[2..]
+            .iter()
+            .filter(|line| **line != "-")
+            .map(|line| format!("{line}\n").into_bytes())
+            .collect();
+        assert_eq!(plan.into_wire_lines().unwrap(), expected, "{case}");
+        assert_eq!(w.snapshot().reserved, amount);
+    }
+    assert_eq!(
+        names,
+        [
+            "owner_cancel",
+            "permission_first",
+            "permission_later",
+            "repeat_stop"
+        ]
+    );
+}
