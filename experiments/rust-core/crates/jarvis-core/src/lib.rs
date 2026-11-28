@@ -13,6 +13,7 @@ pub mod chat;
 pub mod deadline;
 pub mod harness;
 pub mod harness_wave;
+pub mod host_pool;
 pub mod session;
 pub mod synthetic_transport;
 pub mod workspace;
