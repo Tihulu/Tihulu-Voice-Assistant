@@ -545,3 +545,40 @@ fn generation_change_after_report_retains_lease_and_denies_result() {
     assert_eq!(w.snapshot().reserved, Amount::default());
     assert!(w.drained());
 }
+
+#[test]
+fn previously_used_idle_session_cannot_be_adopted_as_fresh_wave() {
+    let mut session = Session::new(amount(32, 16, 64, 448), 100, 100, 20).unwrap();
+    let demand = Demand {
+        worker: "a".into(),
+        amount: amount(16, 8, 16, 112),
+    };
+    let handles = session.reserve_wave("one", &[demand], 100).unwrap();
+    session.dispatch(&handles[0], 100).unwrap();
+    session
+        .settle_reaped(&handles[0], 101, Some((0, 0)))
+        .unwrap();
+    assert_eq!(session.snapshot().reserved, Amount::default());
+    assert_eq!(session.snapshot().spent, Amount::default());
+    assert!(!session.stopped());
+    assert!(matches!(HarnessWave::new(session), Err(Error::Phase)));
+}
+
+#[test]
+fn oversized_or_empty_wave_is_rejected_before_manifest_checks() {
+    let m = local();
+    for count in [0, jarvis_core::budget::MAX_WAVE + 1] {
+        let mut w = wave();
+        let workers = (0..count)
+            .map(|i| worker(&format!("worker-{i}"), &m))
+            .collect();
+        assert!(matches!(
+            w.reserve("one", workers, 100),
+            Err(Error::Session(session::Error::Budget(
+                jarvis_core::budget::Error::Invalid
+            )))
+        ));
+        assert!(w.stopped());
+        assert_eq!(w.snapshot().reserved, Amount::default());
+    }
+}
