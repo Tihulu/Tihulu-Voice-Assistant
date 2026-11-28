@@ -43,6 +43,7 @@ enum Fault {
     State,
     Nonzero,
     InvalidMode,
+    CancelLimit,
 }
 
 struct Directory(PathBuf);
@@ -163,14 +164,26 @@ impl Reader {
     }
 }
 
-fn write_fixed(stdin: &mut ChildStdin, data: &[u8], sent: &mut usize) -> Result<(), Fault> {
+fn write_fixed(
+    stdin: &mut impl Write,
+    data: &[u8],
+    sent: &mut usize,
+    deadline: Instant,
+) -> Result<(), Fault> {
+    if Instant::now() >= deadline {
+        return Err(Fault::Timeout);
+    }
     // All requests combined fit within the Linux minimum PIPE_BUF. This
     // test never streams arbitrary input or retries an uncertain write.
     if data.len() > 1024 || *sent + data.len() > 2048 {
         return Err(Fault::Limit);
     }
     *sent += data.len();
-    stdin.write_all(data).map_err(|_| Fault::Io)
+    stdin.write_all(data).map_err(|_| Fault::Io)?;
+    if Instant::now() >= deadline {
+        return Err(Fault::Timeout);
+    }
+    Ok(())
 }
 
 fn identity() -> Identity {
@@ -335,6 +348,33 @@ impl Runtime {
             .map_err(|_| Fault::State)
     }
 
+    fn discard_cancel_update(&mut self, bytes: usize) -> Result<(), Fault> {
+        let result = self
+            .wave
+            .observe_acp_cancellation(
+                self.key.as_ref().ok_or(Fault::State)?,
+                &mut self.adapter,
+                Ingress {
+                    source: identity(),
+                    observation: Observation::Update {
+                        session_id: "fixture_1",
+                        update: Update::Text { bytes },
+                    },
+                },
+            )
+            .map_err(|error| match error {
+                jarvis_core::harness_wave::Error::Acp(jarvis_core::acp_v1::Error::Limit) => {
+                    Fault::CancelLimit
+                }
+                _ => Fault::State,
+            })?;
+        if result != CancelObservation::DiscardedProgress {
+            return Err(Fault::State);
+        }
+        assert_eq!(self.wave.snapshot().reserved, amount());
+        Ok(())
+    }
+
     fn cancelled(&mut self, reason: StopReason) -> Result<(), Fault> {
         let result = self
             .wave
@@ -366,6 +406,7 @@ fn exchange(
         &mut stdin,
         b"{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{}}}\n",
         &mut sent,
+        reader.deadline,
     )?;
     reader.expected(INIT)?;
     let m = &runtime.manifest;
@@ -381,13 +422,14 @@ fn exchange(
     let new = format!(
         "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"session/new\",\"params\":{{\"cwd\":\"{path}\",\"mcpServers\":[]}}}}\n"
     );
-    write_fixed(&mut stdin, new.as_bytes(), &mut sent)?;
+    write_fixed(&mut stdin, new.as_bytes(), &mut sent, reader.deadline)?;
     reader.expected(READY)?;
     runtime.start()?;
     write_fixed(
         &mut stdin,
         b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"fixture_1\",\"prompt\":[{\"type\":\"text\",\"text\":\"fixture\"}]}}\n",
         &mut sent,
+        reader.deadline,
     )?;
     // Only two fixed fixture messages are accepted here, not general JSON.
     // Let the existing cumulative reader caps reject otherwise valid updates.
@@ -421,9 +463,27 @@ fn exchange(
         }
         PERMISSION => {
             for reply in runtime.cancel()? {
-                write_fixed(&mut stdin, &reply, &mut sent)?;
+                write_fixed(&mut stdin, &reply, &mut sent, reader.deadline)?;
+            }
+            // The only extra wire messages accepted are fixed fixture updates.
+            // Keep these below transport caps to exercise the typed cancel cap.
+            let (bytes, updates) = match mode {
+                "cancel_count_exact" => (0, 64),
+                "cancel_count_excess" => (0, 65),
+                "cancel_bytes_exact" => (16_384, 16),
+                "cancel_bytes_excess" => (16_384, 17),
+                _ => (0, 0),
+            };
+            let expected = TEXT.replace(
+                "\"text\":\"fixture\"",
+                &format!("\"text\":\"{}\"", "x".repeat(bytes)),
+            );
+            for _ in 0..updates {
+                reader.expected(&expected)?;
+                runtime.discard_cancel_update(bytes)?;
             }
             let terminal = reader.next()?.ok_or(Fault::EarlyEof)?;
+            guard(terminal.as_bytes()).map_err(|_| Fault::Wire)?;
             let reason = match terminal.as_str() {
                 CANCELLED => StopReason::Cancelled,
                 DONE => StopReason::EndTurn,
@@ -482,6 +542,10 @@ fn run_with_capacity(mode: &'static str, timeout: Duration, capacity: Amount) ->
             | "missing_executable"
             | "message_flood"
             | "total_flood"
+            | "cancel_count_exact"
+            | "cancel_count_excess"
+            | "cancel_bytes_exact"
+            | "cancel_bytes_excess"
     ) {
         return Err(Fault::InvalidMode);
     }
@@ -662,4 +726,30 @@ fn native_expired_deadline_cannot_become_success() {
         wait_until(&mut child.0, Instant::now()),
         Err(Fault::Timeout)
     );
+}
+
+#[test]
+fn native_cancel_progress_exact_boundaries_and_overflow() {
+    for mode in ["cancel_count_exact", "cancel_bytes_exact"] {
+        assert_eq!(run(mode, Duration::from_secs(5)), Ok(()), "{mode}");
+    }
+    for mode in ["cancel_count_excess", "cancel_bytes_excess"] {
+        assert_eq!(
+            run(mode, Duration::from_secs(5)),
+            Err(Fault::CancelLimit),
+            "{mode}"
+        );
+    }
+}
+
+#[test]
+fn expired_fixed_write_cannot_emit_bytes_or_consume_budget() {
+    let mut bytes = Vec::new();
+    let mut sent = 0;
+    assert_eq!(
+        write_fixed(&mut bytes, b"fixture", &mut sent, Instant::now()),
+        Err(Fault::Timeout)
+    );
+    assert!(bytes.is_empty());
+    assert_eq!(sent, 0);
 }
