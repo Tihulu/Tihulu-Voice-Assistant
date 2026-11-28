@@ -74,14 +74,23 @@ def main(mode):
                       "sessionUpdate": "agent_message_chunk",
                       "content": {"type": "text", "text": "x" * size}}}})
         return
-    if mode in ("permission", "bad_cancel"):
+    if mode in ("permission", "bad_cancel", "cancel_count_exact", "cancel_count_excess",
+                "cancel_bytes_exact", "cancel_bytes_excess"):
         emit({"jsonrpc": "2.0", "id": 7, "method": "session/request_permission",
               "params": {"sessionId": "fixture_1", "toolCall": {"toolCallId": "fixture_call"},
                          "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}]}})
         expect({"jsonrpc": "2.0", "method": "session/cancel",
                 "params": {"sessionId": "fixture_1"}})
         expect(response(7, {"outcome": {"outcome": "cancelled"}}))
-        emit(response(2, {"stopReason": "cancelled" if mode == "permission" else "end_turn"}))
+        cases = {"cancel_count_exact": (0, 64), "cancel_count_excess": (0, 65),
+                 "cancel_bytes_exact": (16384, 16), "cancel_bytes_excess": (16384, 17)}
+        size, count = cases.get(mode, (0, 0))
+        for _ in range(count):
+            emit({"jsonrpc": "2.0", "method": "session/update",
+                  "params": {"sessionId": "fixture_1", "update": {
+                      "sessionUpdate": "agent_message_chunk",
+                      "content": {"type": "text", "text": "x" * size}}}})
+        emit(response(2, {"stopReason": "end_turn" if mode == "bad_cancel" else "cancelled"}))
         return
     emit({"jsonrpc": "2.0", "method": "session/update",
           "params": {"sessionId": "fixture_1", "update": {"sessionUpdate": "agent_message_chunk",
