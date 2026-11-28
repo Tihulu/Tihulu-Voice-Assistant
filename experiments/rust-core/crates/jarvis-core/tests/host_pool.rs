@@ -460,10 +460,7 @@ fn heartbeat_regression_stops_pool_without_releasing_partitions() {
     let a = p.admit(spec("a", 2, cap)).unwrap();
     let m = manifest();
     p.tick(101, current(&m).policy).unwrap();
-    assert_eq!(
-        p.tick(100, current(&m).policy),
-        Err(Error::ClockRegression)
-    );
+    assert_eq!(p.tick(100, current(&m).policy), Err(Error::ClockRegression));
     assert!(p.stopped());
     assert_eq!(p.session_snapshot(&a).unwrap().capacity, cap);
     assert_eq!(p.snapshot().reserved, cap);

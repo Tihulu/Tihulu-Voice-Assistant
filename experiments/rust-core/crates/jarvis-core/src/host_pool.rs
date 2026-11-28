@@ -5,7 +5,9 @@
 use crate::acp_v1::{Adapter, CancelObservation, CancelPlan, Ingress};
 use crate::budget::{self, Amount, Demand, Lease, Ledger, Snapshot, MAX_WAVE};
 use crate::harness::{Event, Protocol};
-use crate::harness_wave::{self, Current, HarnessWave, PolicyStamp, ResultState, Worker, WorkerKey};
+use crate::harness_wave::{
+    self, Current, HarnessWave, PolicyStamp, ResultState, Worker, WorkerKey,
+};
 use crate::session::{self, Session};
 use crate::synthetic_transport::Identity;
 use std::collections::{BTreeMap, BTreeSet};
