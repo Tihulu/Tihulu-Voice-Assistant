@@ -7,6 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::collections::BTreeSet;
 
 const MIGRATION: &str = include_str!("../../../store/003_harness_recovery.sql");
+const SERIAL_MIGRATION: &str = include_str!("../../../store/004_harness_serial.sql");
 pub type Peer = (Digest, Digest);
 
 #[derive(Debug, Eq, PartialEq)]
@@ -106,6 +107,83 @@ impl GuardedReplayStore {
         Ok(Self {
             store: ReplayStore { db },
         })
+    }
+
+    /// Conservative database-wide single-wave fallback. Do not infer that
+    /// independently admitted v3 work has drained; upgrade only while idle.
+    pub fn upgrade_serial_fixture(mut db: Connection) -> Result<Self, Error> {
+        configure(&db)?;
+        let reference = Store::initialize(Connection::open_in_memory()?)?;
+        let v2 = ReplayStore::upgrade_fixture(reference.db)?;
+        let expected = Self::upgrade_fixture(v2.db)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if version(&tx)? != 3 || schema_rows(&tx)? != schema_rows(&expected.store.db)? {
+            return Err(Error::Schema);
+        }
+        check_integrity(&tx)?;
+        check_replay(&tx)?;
+        check_guard(&tx)?;
+        let busy: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM harness_recovery WHERE state='unresolved'
+             UNION ALL SELECT 1 FROM turns WHERE state IN ('pending','cancelled'))",
+            [],
+            |r| r.get(0),
+        )?;
+        if busy {
+            return Err(Error::Busy);
+        }
+        let body = SERIAL_MIGRATION
+            .split_once("BEGIN IMMEDIATE;\n")
+            .and_then(|(_, body)| body.strip_suffix("COMMIT;\n"))
+            .ok_or(Error::Schema)?;
+        tx.execute_batch(body)?;
+        if version(&tx)? != 4 {
+            return Err(Error::Schema);
+        }
+        tx.commit()?;
+        Ok(Self {
+            store: ReplayStore { db },
+        })
+    }
+
+    pub fn reopen_serial(mut db: Connection) -> Result<Self, Error> {
+        configure(&db)?;
+        let reference = Store::initialize(Connection::open_in_memory()?)?;
+        let v2 = ReplayStore::upgrade_fixture(reference.db)?;
+        let v3 = Self::upgrade_fixture(v2.db)?;
+        let expected = Self::upgrade_serial_fixture(v3.store.db)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        if version(&tx)? != 4 || schema_rows(&tx)? != schema_rows(&expected.store.db)? {
+            return Err(Error::Schema);
+        }
+        check_integrity(&tx)?;
+        check_replay(&tx)?;
+        check_guard(&tx)?;
+        tx.commit()?;
+        Ok(Self {
+            store: ReplayStore { db },
+        })
+    }
+
+    /// Exact session scope before wrapping a runtime, not authentication.
+    pub(crate) fn verify_scope(&self, project: Id, session: Id) -> Result<(), Error> {
+        let row: Option<(Option<Id>, bool)> = self
+            .store
+            .db
+            .query_row(
+                "SELECT project_id,archived FROM sessions WHERE id=?1",
+                [session.as_slice()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let (actual, archived) = row.ok_or(Error::Unknown)?;
+        if actual != Some(project) {
+            return Err(Error::Conflict);
+        }
+        if archived {
+            return Err(Error::Archived);
+        }
+        Ok(())
     }
 
     pub fn claim_wave(
