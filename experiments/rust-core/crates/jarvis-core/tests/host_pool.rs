@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+use jarvis_core::acp_v1::{Adapter, Ingress, Observation, StopReason};
 use jarvis_core::budget::{self, Amount, Demand};
 use jarvis_core::harness::{self, Capability, Event, Kind, Manifest, Protocol, Route};
 use jarvis_core::harness_wave::{Current, PolicyStamp, ResultState, Worker};
 use jarvis_core::host_pool::{Error, Pool, Spec};
-use std::collections::BTreeSet;
+use jarvis_core::synthetic_transport::Identity;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn amount(ram: u64, vram: u64, generated: u64, prompt: u64) -> Amount {
     Amount {
@@ -195,4 +197,176 @@ fn global_worker_limit_applies_across_session_partitions() {
         Err(Error::Limit)
     ));
     assert_eq!(p.session_snapshot(&b).unwrap().reserved, Amount::default());
+}
+
+fn acp_manifest() -> Manifest {
+    let mut m = manifest();
+    m.protocol = Protocol::AcpV1;
+    m.supported.insert(Capability::Cancel);
+    m
+}
+
+fn source(session: u8, attempt: u8) -> Identity {
+    Identity {
+        project: [1; 32],
+        session: [session; 32],
+        attempt: [attempt; 32],
+        worker: [4; 32],
+        connection: [5; 32],
+    }
+}
+
+fn ready(m: &Manifest, source: Identity) -> Adapter {
+    let mut a = Adapter::new(source, m, &current(m), &m.supported).unwrap();
+    a.initialized(source, &current(m), 0, 1, false).unwrap();
+    a.begin_session(source, &current(m)).unwrap();
+    a.session_created(source, &current(m), 1, "sess_1").unwrap();
+    a
+}
+
+fn ingress(source: Identity, observation: Observation<'_>) -> Ingress<'_> {
+    Ingress {
+        source,
+        observation,
+    }
+}
+
+#[test]
+fn typed_acp_and_local_worker_share_parent_and_exact_cleanup() {
+    let cap = amount(16, 8, 16, 112);
+    let mut p = Pool::new(amount(32, 16, 32, 224)).unwrap();
+    let a = p.admit(spec("a", 2, cap)).unwrap();
+    let b = p.admit(spec("b", 3, cap)).unwrap();
+    let m = acp_manifest();
+    let local = manifest();
+    let id = source(2, 8);
+    let mut adapter = ready(&m, id);
+    let keys = p
+        .reserve_with_transport(
+            &a,
+            "one",
+            vec![worker("x", &m, cap)],
+            BTreeMap::from([("x".into(), id)]),
+            100,
+        )
+        .unwrap();
+    let peers = p
+        .reserve(&b, "one", vec![worker("x", &local, cap)], 100)
+        .unwrap();
+    p.bind_acp_v1(&a, &keys[0], &current(&m), id, &adapter, 100)
+        .unwrap();
+    assert!(p.dispatch(&a, &keys[0], &current(&m), 100).is_err());
+    p.dispatch_acp_v1(&a, &keys[0], &current(&m), id, &adapter, 100)
+        .unwrap();
+    p.dispatch(&b, &peers[0], &current(&local), 100).unwrap();
+    p.record_acp_v1(
+        &a,
+        &keys[0],
+        &current(&m),
+        101,
+        &mut adapter,
+        ingress(id, Observation::PromptSent),
+    )
+    .unwrap();
+    assert!(p
+        .record_acp_v1(
+            &b,
+            &keys[0],
+            &current(&m),
+            102,
+            &mut adapter,
+            ingress(id, Observation::Fault),
+        )
+        .is_err());
+    p.record_acp_v1(
+        &a,
+        &keys[0],
+        &current(&m),
+        102,
+        &mut adapter,
+        ingress(
+            id,
+            Observation::Result {
+                rpc_id: 2,
+                reason: StopReason::EndTurn,
+            },
+        ),
+    )
+    .unwrap();
+    assert_eq!(p.retire(&a), Err(Error::Busy));
+    assert!(p.settle(&a, &keys[0], &current(&m), 103, None).is_err());
+    assert_eq!(
+        p.settle_transport(&a, &keys[0], &current(&m), 103, id, Some((2, 3))),
+        Ok(ResultState::MeasuredReport)
+    );
+    p.retire(&a).unwrap();
+    assert_eq!(p.snapshot().spent, amount(0, 0, 2, 3));
+    assert_eq!(p.session_snapshot(&b).unwrap().reserved, cap);
+}
+
+#[test]
+fn cancelled_acp_session_does_not_release_other_partition() {
+    let cap = amount(16, 8, 16, 112);
+    let mut p = Pool::new(amount(32, 16, 32, 224)).unwrap();
+    let a = p.admit(spec("a", 2, cap)).unwrap();
+    let b = p.admit(spec("b", 3, cap)).unwrap();
+    let m = acp_manifest();
+    let id = source(2, 8);
+    let mut adapter = ready(&m, id);
+    let keys = p
+        .reserve_with_transport(
+            &a,
+            "one",
+            vec![worker("x", &m, cap)],
+            BTreeMap::from([("x".into(), id)]),
+            100,
+        )
+        .unwrap();
+    p.bind_acp_v1(&a, &keys[0], &current(&m), id, &adapter, 100)
+        .unwrap();
+    p.dispatch_acp_v1(&a, &keys[0], &current(&m), id, &adapter, 100)
+        .unwrap();
+    p.record_acp_v1(
+        &a,
+        &keys[0],
+        &current(&m),
+        101,
+        &mut adapter,
+        ingress(id, Observation::PromptSent),
+    )
+    .unwrap();
+    assert!(p
+        .cancel_acp_v1(&a, &keys[0], id, &mut adapter)
+        .unwrap()
+        .sends_cancel());
+    assert_eq!(p.retire(&a), Err(Error::Busy));
+    assert_eq!(p.snapshot().reserved, amount(32, 16, 32, 224));
+    assert_eq!(
+        p.settle_transport(&a, &keys[0], &current(&m), 102, id, None),
+        Ok(ResultState::NoPublication)
+    );
+    p.retire(&a).unwrap();
+    assert_eq!(p.snapshot().spent, amount(0, 0, 16, 112));
+    assert_eq!(p.session_snapshot(&b).unwrap().capacity, cap);
+    assert!(!p.stopped());
+}
+
+#[test]
+fn pool_refuses_unreviewed_acp_v2_before_worker_reservation() {
+    let cap = amount(16, 8, 16, 112);
+    let mut p = Pool::new(cap).unwrap();
+    let a = p.admit(spec("a", 2, cap)).unwrap();
+    let mut m = acp_manifest();
+    m.protocol = Protocol::AcpV2;
+    assert!(matches!(
+        p.reserve_with_transport(
+            &a,
+            "one",
+            vec![worker("x", &m, cap)],
+            BTreeMap::from([("x".into(), source(2, 8))]),
+            100,
+        ),
+        Err(Error::Unsupported)
+    ));
+    assert_eq!(p.session_snapshot(&a).unwrap().reserved, Amount::default());
 }
