@@ -104,10 +104,14 @@ fn version(db: &Connection) -> Result<i64, Error> {
 fn schema_rows(db: &Connection) -> Result<Vec<SchemaRow>, Error> {
     let mut stmt = db.prepare(
         "SELECT type,name,tbl_name,sql FROM sqlite_schema
-         WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name LIMIT 100",
+         WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name LIMIT 101",
     )?;
     let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.len() > 100 {
+        return Err(Error::Schema);
+    }
+    Ok(rows)
 }
 
 // The owner can only reopen data that is consistent with this adapter's
@@ -214,6 +218,13 @@ enum Transition<'a> {
     Drain,
 }
 
+fn require_v1(db: &Connection) -> Result<(), Error> {
+    if version(db)? != 1 {
+        return Err(Error::Schema);
+    }
+    Ok(())
+}
+
 impl Store {
     /// Initialize only an empty connection owned by the test harness.
     pub fn initialize(db: Connection) -> Result<Self, Error> {
@@ -251,6 +262,7 @@ impl Store {
 
     #[cfg(target_os = "linux")]
     fn backup_idle(&self, destination: &std::path::Path) -> Result<(), Error> {
+        require_v1(&self.db)?;
         let live: bool = self.db.query_row(
             "SELECT EXISTS(SELECT 1 FROM turns WHERE state IN ('pending','cancelled'))",
             [],
@@ -269,25 +281,33 @@ impl Store {
         if !text_valid(name) || name.len() > 128 {
             return Err(Error::Invalid);
         }
-        self.db.execute(
+        let tx = self.db.unchecked_transaction()?;
+        require_v1(&tx)?;
+        tx.execute(
             "INSERT INTO projects VALUES (?1,?2)",
             params![id.as_slice(), name],
         )?;
+        tx.commit()?;
         Ok(())
     }
 
     pub fn session(&self, id: Id, project: Option<Id>) -> Result<(), Error> {
-        self.db.execute(
+        let tx = self.db.unchecked_transaction()?;
+        require_v1(&tx)?;
+        tx.execute(
             "INSERT INTO sessions(id,project_id) VALUES (?1,?2)",
             params![id.as_slice(), project.as_ref().map(|p| p.as_slice())],
         )?;
+        tx.commit()?;
         Ok(())
     }
 
     /// One SELECT gives a consistent history and revision even with another
     /// connection committing a new turn concurrently.
     pub fn history(&self, session: Id) -> Result<(i64, Vec<Message>), Error> {
-        let mut stmt = self.db.prepare(
+        let tx = self.db.unchecked_transaction()?;
+        require_v1(&tx)?;
+        let mut stmt = tx.prepare(
             "SELECT s.revision,m.seq,m.role,m.body FROM sessions s
              LEFT JOIN messages m ON m.session_id=s.id
              WHERE s.id=?1 ORDER BY m.seq LIMIT 1025",
@@ -312,15 +332,19 @@ impl Store {
         if messages.len() > 1024 {
             return Err(Error::Limit);
         }
+        drop(rows);
+        drop(stmt);
+        tx.commit()?;
         Ok((revision.ok_or(Error::Unknown)?, messages))
     }
 
     /// Owner-only recovery inspection. A live row is evidence to hold, not
     /// permission to launch, replay, publish output or assume process exit.
     pub fn recovery(&self, session: Id) -> Result<Option<Recovery>, Error> {
-        session_row(&self.db, session)?;
-        let row: Option<(Vec<u8>, String, String)> = self
-            .db
+        let tx = self.db.unchecked_transaction()?;
+        require_v1(&tx)?;
+        session_row(&tx, session)?;
+        let row: Option<(Vec<u8>, String, String)> = tx
             .query_row(
                 "SELECT client_id,request_key,state FROM turns WHERE session_id=?1
                  AND state IN ('pending','cancelled')",
@@ -328,6 +352,7 @@ impl Store {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
+        tx.commit()?;
         row.map(|(client, key, state)| {
             Ok(Recovery {
                 client: client.try_into().map_err(|_| Error::Schema)?,
@@ -344,6 +369,7 @@ impl Store {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_v1(&tx)?;
         let (revision, archived) = session_row(&tx, session)?;
         if archived || expected != revision {
             return Err(Error::Conflict);
@@ -386,6 +412,7 @@ impl Store {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_v1(&tx)?;
         let (revision, archived) = session_row(&tx, session)?;
         if expected != revision {
             return Err(Error::Conflict);
@@ -426,6 +453,7 @@ impl Store {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_v1(&tx)?;
         let (rev, archived) = session_row(&tx, session)?;
         if let Some(old) = previous(&tx, session, client, key)? {
             if old.body != text {
@@ -492,6 +520,7 @@ impl Store {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_v1(&tx)?;
         let (rev, archived) = session_row(&tx, session)?;
         if archived {
             return Err(Error::Archived);
