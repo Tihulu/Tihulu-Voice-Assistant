@@ -297,7 +297,9 @@ impl Runtime {
             );
         } else {
             self.wave.stop();
-            self.wave.void_transport_unstarted(&key, identity()).unwrap();
+            self.wave
+                .void_transport_unstarted(&key, identity())
+                .unwrap();
         }
         assert_eq!(self.wave.snapshot().reserved, Amount::default());
     }
