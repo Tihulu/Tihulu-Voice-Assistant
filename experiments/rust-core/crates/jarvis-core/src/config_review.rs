@@ -118,7 +118,13 @@ pub enum Error {
 /// The caller supplies actual question/option contents, full diff and a
 /// trusted inventory. These labels do not prove the diff is complete.
 pub fn validate(review: &Review) -> Result<(), Error> {
-    if [review.session, review.current, review.candidate, review.impact].contains(&[0; 32])
+    if [
+        review.session,
+        review.current,
+        review.candidate,
+        review.impact,
+    ]
+    .contains(&[0; 32])
         || review.current == review.candidate
         || review.policy.generation == 0
         || review.questions.len() > 128
@@ -211,6 +217,175 @@ pub fn check_backup(reviewed: &Review, backup: Backup) -> Result<(), Error> {
         return Err(Error::Backup);
     }
     Ok(())
+}
+
+/// Bounded setting-only pilot. Values are trusted typed-content digests,
+/// not raw settings, and key sets must remain identical.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Settings {
+    pub revision: Digest,
+    pub values: BTreeMap<Digest, Digest>,
+}
+
+pub fn check_settings_diff(
+    review: &Review,
+    before: &Settings,
+    after: &Settings,
+) -> Result<(), Error> {
+    let choices = resolved(review)?;
+    if before.revision != review.current
+        || after.revision != review.candidate
+        || before.values.len() > 512
+        || before.values.len() != after.values.len()
+        || before.values.keys().ne(after.values.keys())
+        || before
+            .values
+            .iter()
+            .chain(after.values.iter())
+            .any(|(k, v)| *k == [0; 32] || *v == [0; 32])
+    {
+        return Err(Error::Invalid);
+    }
+    let mut expected = BTreeMap::new();
+    for (target, old) in &before.values {
+        let new = after.values[target];
+        if *old != new {
+            expected.insert(*target, (*old, new));
+        }
+    }
+    if expected.len() != review.changes.len() {
+        return Err(Error::Invalid);
+    }
+    for change in &review.changes {
+        if change.effect != Effect::Setting
+            || expected.get(&change.target) != Some(&(change.before, change.after))
+            || choices[&change.question].0 != change.after
+        {
+            return Err(Error::Invalid);
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ApprovalError {
+    Review(Error),
+    Registry(crate::approval::RegistryError),
+}
+
+/// Holds exact review evidence alongside a key from the EXISTING registry.
+/// Only the cooperating trusted owner may call this fixture. There is no
+/// new approval authority, real config transaction or backup verification.
+pub struct ReviewedSetup {
+    review: Review,
+    before: Settings,
+    after: Settings,
+    binding: crate::approval::Binding,
+    key: crate::approval::RequestKey,
+}
+
+impl ReviewedSetup {
+    pub fn register(
+        registry: &mut crate::approval::Registry,
+        request: Digest,
+        review: Review,
+        before: Settings,
+        after: Settings,
+        binding: crate::approval::Binding,
+        now: u64,
+    ) -> Result<Self, ApprovalError> {
+        check_settings_diff(&review, &before, &after).map_err(ApprovalError::Review)?;
+        if binding.subject != review.session || binding.policy != review.policy {
+            return Err(ApprovalError::Review(Error::Drift));
+        }
+        // The action digest must be computed by the trusted owner from
+        // canonical review bytes. This fixture also compares typed evidence.
+        let key = registry
+            .register(request, binding, review.policy, now)
+            .map_err(ApprovalError::Registry)?;
+        Ok(Self {
+            review,
+            before,
+            after,
+            binding,
+            key,
+        })
+    }
+
+    pub fn phase(
+        &self,
+        registry: &crate::approval::Registry,
+    ) -> Result<crate::approval::Phase, ApprovalError> {
+        registry.phase(&self.key).map_err(ApprovalError::Registry)
+    }
+
+    pub fn cancel(&self, registry: &mut crate::approval::Registry) -> Result<(), ApprovalError> {
+        registry.revoke(&self.key).map_err(ApprovalError::Registry)
+    }
+
+    fn check(
+        &self,
+        registry: &mut crate::approval::Registry,
+        observed: &SetupObservation<'_>,
+    ) -> Result<(), ApprovalError> {
+        self.phase(registry)?;
+        let result = recheck(&self.review, observed.review).and_then(|()| {
+            if self.before != *observed.before
+                || self.after != *observed.after
+                || self.binding != observed.binding
+                || self.review.policy != observed.policy
+            {
+                return Err(Error::Drift);
+            }
+            check_settings_diff(observed.review, observed.before, observed.after)
+        });
+        if let Err(error) = result {
+            self.cancel(registry)?;
+            return Err(ApprovalError::Review(error));
+        }
+        Ok(())
+    }
+
+    /// Explicit affirmative owner event only, not an LLM recommendation.
+    pub fn approve(
+        &self,
+        registry: &mut crate::approval::Registry,
+        observed: &SetupObservation<'_>,
+        now: u64,
+    ) -> Result<crate::approval::Receipt, ApprovalError> {
+        self.check(registry, observed)?;
+        registry
+            .approve(&self.key, &observed.binding, observed.policy, now)
+            .map_err(ApprovalError::Registry)
+    }
+
+    /// Consume only after a separately trusted pre-change backup check.
+    /// Success is synthetic approval matching, not a settings write.
+    pub fn consume(
+        &self,
+        registry: &mut crate::approval::Registry,
+        receipt: &crate::approval::Receipt,
+        observed: &SetupObservation<'_>,
+        backup: Backup,
+        now: u64,
+    ) -> Result<(), ApprovalError> {
+        self.check(registry, observed)?;
+        if let Err(error) = check_backup(observed.review, backup) {
+            self.cancel(registry)?;
+            return Err(ApprovalError::Review(error));
+        }
+        registry
+            .consume(&self.key, receipt, &observed.binding, observed.policy, now)
+            .map_err(ApprovalError::Registry)
+    }
+}
+
+pub struct SetupObservation<'a> {
+    pub review: &'a Review,
+    pub before: &'a Settings,
+    pub after: &'a Settings,
+    pub binding: crate::approval::Binding,
+    pub policy: PolicyStamp,
 }
 
 #[cfg(test)]
@@ -316,11 +491,23 @@ mod tests {
         };
         assert_eq!(check_backup(&r, backup), Ok(()));
         assert_eq!(
-            check_backup(&r, Backup { verified: false, ..backup }),
+            check_backup(
+                &r,
+                Backup {
+                    verified: false,
+                    ..backup
+                }
+            ),
             Err(Error::Backup)
         );
         assert_eq!(
-            check_backup(&r, Backup { config: [99; 32], ..backup }),
+            check_backup(
+                &r,
+                Backup {
+                    config: [99; 32],
+                    ..backup
+                }
+            ),
             Err(Error::Backup)
         );
     }
@@ -379,5 +566,168 @@ mod tests {
         assert!(registry
             .consume(&key, &receipt, &binding, r.policy, 4)
             .is_err());
+    }
+
+    fn setting_review() -> (Review, Settings, Settings, crate::approval::Binding) {
+        let mut r = review(Mode::Quick);
+        r.changes[0].effect = Effect::Setting;
+        r.changes[0].before = [9; 32];
+        r.changes[0].after = [10; 32];
+        let before = Settings {
+            revision: r.current,
+            values: BTreeMap::from([([4; 32], [9; 32]), ([20; 32], [21; 32])]),
+        };
+        let after = Settings {
+            revision: r.candidate,
+            values: BTreeMap::from([([4; 32], [10; 32]), ([20; 32], [21; 32])]),
+        };
+        let binding = crate::approval::Binding {
+            subject: r.session,
+            action: [30; 32],
+            policy: r.policy,
+            expires_at: 100,
+        };
+        (r, before, after, binding)
+    }
+
+    #[test]
+    fn settings_diff_rejects_hidden_changes_and_wrong_choice() {
+        let (mut r, before, mut after, _) = setting_review();
+        assert_eq!(check_settings_diff(&r, &before, &after), Ok(()));
+        after.values.insert([20; 32], [22; 32]);
+        assert_eq!(check_settings_diff(&r, &before, &after), Err(Error::Invalid));
+        after.values.insert([20; 32], [21; 32]);
+        r.choices.insert(2, Choice::Explicit([11; 32]));
+        assert_eq!(check_settings_diff(&r, &before, &after), Err(Error::Invalid));
+        r.choices.insert(2, Choice::Recommended);
+        r.changes[0].effect = Effect::Install;
+        assert_eq!(check_settings_diff(&r, &before, &after), Err(Error::Invalid));
+    }
+
+    #[test]
+    fn exact_setup_uses_existing_one_use_registry_after_backup() {
+        use crate::approval::{Phase, Registry};
+        let (r, before, after, binding) = setting_review();
+        let mut registry = Registry::new(r.policy, 1).unwrap();
+        let setup = ReviewedSetup::register(
+            &mut registry,
+            [31; 32],
+            r.clone(),
+            before.clone(),
+            after.clone(),
+            binding,
+            1,
+        )
+        .unwrap();
+        let obs = SetupObservation {
+            review: &r,
+            before: &before,
+            after: &after,
+            binding,
+            policy: r.policy,
+        };
+        assert_eq!(setup.phase(&registry), Ok(Phase::Pending));
+        let receipt = setup.approve(&mut registry, &obs, 2).unwrap();
+        let backup = Backup {
+            config: r.current,
+            snapshot: [40; 32],
+            verified: true,
+        };
+        setup
+            .consume(&mut registry, &receipt, &obs, backup, 3)
+            .unwrap();
+        assert_eq!(setup.phase(&registry), Ok(Phase::Consumed));
+        assert!(setup
+            .consume(&mut registry, &receipt, &obs, backup, 4)
+            .is_err());
+    }
+
+    #[test]
+    fn edited_review_and_failed_backup_close_approval() {
+        use crate::approval::{Phase, Registry};
+        let (r, before, after, binding) = setting_review();
+        for edit in [false, true] {
+            let mut registry = Registry::new(r.policy, 1).unwrap();
+            let setup = ReviewedSetup::register(
+                &mut registry,
+                [31; 32],
+                r.clone(),
+                before.clone(),
+                after.clone(),
+                binding,
+                1,
+            )
+            .unwrap();
+            let mut obs = SetupObservation {
+                review: &r,
+                before: &before,
+                after: &after,
+                binding,
+                policy: r.policy,
+            };
+            let receipt = setup.approve(&mut registry, &obs, 2).unwrap();
+            let mut changed = r.clone();
+            changed.impact = [99; 32];
+            if edit {
+                obs.review = &changed;
+            }
+            let backup = Backup {
+                config: r.current,
+                snapshot: [40; 32],
+                verified: edit,
+            };
+            let expected = if edit { Error::Drift } else { Error::Backup };
+            assert_eq!(
+                setup.consume(&mut registry, &receipt, &obs, backup, 3),
+                Err(ApprovalError::Review(expected))
+            );
+            assert_eq!(setup.phase(&registry), Ok(Phase::Closed));
+        }
+    }
+
+    #[test]
+    fn expired_cancelled_and_foreign_approval_cannot_be_used() {
+        use crate::approval::{Phase, Registry};
+        let (r, before, after, binding) = setting_review();
+        let obs = SetupObservation {
+            review: &r,
+            before: &before,
+            after: &after,
+            binding,
+            policy: r.policy,
+        };
+        let backup = Backup {
+            config: r.current,
+            snapshot: [40; 32],
+            verified: true,
+        };
+        for cancel in [false, true] {
+            let mut registry = Registry::new(r.policy, 1).unwrap();
+            let setup = ReviewedSetup::register(
+                &mut registry,
+                [31; 32],
+                r.clone(),
+                before.clone(),
+                after.clone(),
+                binding,
+                1,
+            )
+            .unwrap();
+            let mut other = Registry::new(r.policy, 1).unwrap();
+            let other_key = other.register([31; 32], binding, r.policy, 1).unwrap();
+            let foreign = other.approve(&other_key, &binding, r.policy, 2).unwrap();
+            let receipt = setup.approve(&mut registry, &obs, 2).unwrap();
+            assert!(setup
+                .consume(&mut registry, &foreign, &obs, backup, 3)
+                .is_err());
+            assert_eq!(setup.phase(&registry), Ok(Phase::Approved));
+            if cancel {
+                setup.cancel(&mut registry).unwrap();
+            }
+            assert!(setup
+                .consume(&mut registry, &receipt, &obs, backup, 100)
+                .is_err());
+            assert_eq!(setup.phase(&registry), Ok(Phase::Closed));
+        }
     }
 }

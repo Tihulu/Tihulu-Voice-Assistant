@@ -198,3 +198,6 @@ Jan community official model management and data folder documentation: https://d
 
 ## Guided configuration approval checkpoint (2026-11-29)
 Original Rust review/preflight and setup UX specification reuse the existing in-repo approval Registry and configuration contracts. No new upstream source, code or dependency adopted; existing acknowledgements retained.
+
+## Exact settings approval checkpoint (2026-11-29)
+Original Rust composition extends the existing in-repo configuration review and approval Registry. No new upstream source, code or dependency adopted; existing acknowledgements retained.

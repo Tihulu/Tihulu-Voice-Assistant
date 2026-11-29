@@ -88,6 +88,26 @@ must enumerate complete effects and bind canonical content, verify
 backup bytes and integrate existing durable owner. No actual setup
 dialog, file write, installation, activation or real approval in this PR.
 
+## Exact setting-only approval composition
+ReviewedSetup joins the existing one-use approval Registry with the
+complete typed review and before/after setting maps. The restricted
+pilot accepts only replacements of existing nonzero setting values,
+with identical key sets and at most 512 entries. Every changed value
+must appear in the itemized review and match the resolved answer;
+hidden changes, mismatched values and external effect rows are refused.
+Registration leaves the existing registry pending; explicit owner
+approval is separate. Recheck the full typed plan, both maps, policy
+and binding before approval and consumption. A changed plan or invalid
+backup observation revokes the request. Cancellation, expiry, replay
+and foreign receipts are covered by the existing registry. Four new
+tests exercise these cases. This is a cooperating-owner synthetic
+composition: settings are opaque digests, not actual bytes; canonical
+action hash, complete trusted settings inventory, classification of
+safe settings (no permission/grant changes), backup identity and
+verification, durable transaction and OS effects remain the owner's
+responsibility. It is not a new approval authority, real backup or
+settings mutation. No package or external effect may use this pilot.
+
 ## Lightweight text snapshot format
 Human-readable UTF-8 versioned JSON (with optional Markdown summary).
 Proposed extension .jarvis-config.json. Save actual complete declarative
