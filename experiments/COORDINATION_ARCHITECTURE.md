@@ -173,6 +173,23 @@ label. Actual durable plan/task/receipt admission, owner authentication,
 process cleanup, retries and live model execution remain open.
 No migration, additional database or privilege expansion.
 
+### C3 checked ACP root admission
+A restricted bridge validates a checked single-replica local root task
+against its primary member/model labels and reviewed OpenCode ACP v1
+manifest pin. Only Chat, Stream, Cancel and Propose are permitted in
+the manifest and current allowlist; no dependent task, reviewer,
+shell, history, isolated work, compute/operate/publish or cloud path.
+The existing BudgetOwner/GuardedWave path generates the shared replay
+label from the checked revision/task and commits its existing SQLite
+budget, policy and transport claim before returning synthetic keys.
+The existing generic admission API remains available to its trusted
+fixture callers; this bridge is not an independent security boundary.
+Two native tests exercise admission, reopen, duplicate refusal and
+negative preflight cases. No actual ACP process or model, artifact
+receipt, durable task dependency release, authenticated plan identity,
+OS confinement or automatic restart is implemented. No schema change
+or new scheduler. Fresh CI required.
+
 ## 4. Execution and completion
 
 Proposed -> validated -> waiting dependency/approval/resource -> ready

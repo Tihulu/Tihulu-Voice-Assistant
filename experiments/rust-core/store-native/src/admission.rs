@@ -352,6 +352,31 @@ impl GuardedWave {
         Ok(keys)
     }
 
+    /// Initial coordination bridge for one reviewed local ACP root task.
+    /// Durable admission uses the existing budget, replay and owner gate.
+    /// No dependent task, effect permission or artifact acceptance here.
+    pub fn prepare_coordination_root(
+        &mut self,
+        checked: &jarvis_core::artifact_contract::Checked,
+        binding: jarvis_core::artifact_contract::LocalBinding<'_>,
+        reviewed_pin: Digest,
+        identity: Identity,
+        now: u64,
+    ) -> Result<Vec<WorkerKey>, AdmissionError> {
+        if !matches!(&self.store, AdmissionStore::Budgeted(_))
+            || self.stop_gate.is_none()
+            || identity.project != project_scope(self.project)
+            || identity.session != session_scope(self.session)
+        {
+            return Err(AdmissionError::Invalid);
+        }
+        let label = checked
+            .local_acp_root_label(&binding, reviewed_pin)
+            .map_err(|_| AdmissionError::Invalid)?;
+        let planned = BTreeMap::from([(binding.worker.demand.worker.clone(), identity)]);
+        self.prepare(&label, vec![binding.worker], planned, now)
+    }
+
     /// The trusted owner explicitly predeclares the turn namespace.
     /// Existing plain prepare does not enable typed approval review.
     pub fn prepare_for_turn(
