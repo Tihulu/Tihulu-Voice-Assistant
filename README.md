@@ -29,6 +29,7 @@ stable installer.
 | Optional TimesFM time-series forecasting | [TimesFM](experiments/TIMESFM_FORECAST.md) |
 | SSH/HPC, Fortran and portable projects | [Remote Compute & Workspace](experiments/REMOTE_COMPUTE_WORKSPACE.md) |
 | Universal scientific/application compatibility and runner updates | [Universal Market](experiments/UNIVERSAL_COMPATIBILITY_MARKET.md) |
+| Agent platform research and optional Colibri | [Integration study](experiments/AGENT_PLATFORM_COLIBRI_STUDY.md) |
 | Current stable Rust, efficiency and Linux compatibility | [Rust/Linux](experiments/RUST_EFFICIENCY_LINUX.md) |
 | Professional native UI and upstream design study | [Native catalog pilot](experiments/native-market-slice/UPSTREAM_DESIGN_STUDY.md) |
 | Portable development context and vector index | [Handoff](experiments/project-context/HANDOFF.md) |

@@ -225,3 +225,6 @@ COSMIC Store and libcosmic, GNOME Builder and libadwaita, JupyterLab and Lumino,
 
 ## Rust stable and efficiency checkpoint (2026-11-29)
 Rust Release Team 1.100.1 https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/ ; Cargo profiles https://doc.rust-lang.org/cargo/reference/profiles.html ; rustc platform support https://doc.rust-lang.org/rustc/platform-support.html and PGO https://doc.rust-lang.org/rustc/profile-guided-optimization.html . Official docs for toolchain/optimization design; no upstream code copied, no new crate. Existing locked dependencies and runtime boundaries retained.
+
+## Agent platform and Colibri study (2026-11-29)
+CopilotKit OpenBot https://github.com/CopilotKit/OpenBot ; OpenFuse (formerly OpenMuse) https://github.com/CopilotKit/openfuse ; OpenDots https://github.com/CopilotKit/OpenDots ; OpenDuet https://github.com/CopilotKit/OpenDuet ; AG-UI https://github.com/ag-ui-protocol/ag-ui ; Colibri https://github.com/JustVugg/colibri and MCP documentation. MIT application templates and Apache-2.0 inference engine; separate Intelligence and model licensing. Design/reference only, no imported code or new dependency. Full pinned revision and dependency review before adoption.

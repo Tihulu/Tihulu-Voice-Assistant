@@ -71,9 +71,20 @@ impl Workspace {
         if self.next >= MAX_OBJECTS as u64 {
             return Err(Error::Limit);
         }
-        let id = NEXT_ID
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
-            .map_err(|_| Error::Limit)?;
+        // Preserve checked overflow and relaxed uniqueness on both old and new Rust.
+        let mut current = NEXT_ID.load(Ordering::Relaxed);
+        let id = loop {
+            let next = current.checked_add(1).ok_or(Error::Limit)?;
+            match NEXT_ID.compare_exchange_weak(
+                current,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(previous) => break previous,
+                Err(observed) => current = observed,
+            }
+        };
         self.next += 1;
         Ok(id)
     }
