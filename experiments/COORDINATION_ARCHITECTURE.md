@@ -86,6 +86,21 @@ phases require separately trusted drain evidence. Physical path aliasing,
 root nesting, durable owner state, actual budgets and scheduler dispatch
 remain open.
 
+### C3 first-wave admission bridge
+A restricted Rust fixture joins Checked::owner_view to the existing
+HarnessWave/Session reservation path. Only a fresh scoped wave owner,
+all-pending task snapshot, local-only policy, exact task primary pin,
+reviewed native harness pin, NativeJanQwen/NativeV1 and Chat capability
+are admitted. Shell, isolated-work and terminal-observer requests, SSH,
+cloud, replicated tasks and unresolved dependencies are excluded.
+Existing budget, dispatch, event, deadline, cancellation and settlement
+remain authoritative. A measured harness report is not an accepted
+artifact. This one-shot bridge deliberately refuses reuse of the same
+owner; it is not a durable multi-wave scheduler or authentication of the
+model/manifest/scope labels. Actual owner binding and persistence, review,
+artifact acceptance, subsequent waves, remote work and live adapters
+remain pending. No change to existing generic harness callers.
+
 ## 4. Execution and completion
 
 Proposed -> validated -> waiting dependency/approval/resource -> ready

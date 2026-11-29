@@ -168,3 +168,6 @@ Original Rust reference builds on existing in-repo DAG, assignment and evidence 
 
 ## Owner-state readiness checkpoint (2026-11-29)
 Original Rust projection and design references extend in-repo contracts. No new external source or dependency adopted; existing attribution retained.
+
+## Coordination first-wave admission checkpoint (2026-11-29)
+Original Rust integration reuses the existing in-repo HarnessWave, Session and budget contracts. No new external source or dependency used; existing acknowledgements retained.

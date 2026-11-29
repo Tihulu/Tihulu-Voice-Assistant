@@ -76,6 +76,7 @@ pub struct Checked {
     waves: Vec<Vec<u16>>,
     dependencies: BTreeMap<u16, Vec<u16>>,
     replicas: BTreeMap<u16, u16>,
+    local_tasks: BTreeSet<u16>,
     contracts: BTreeMap<u16, Contract>,
     external: BTreeMap<Digest, Artifact>,
 }
@@ -197,6 +198,15 @@ pub fn validate(p: Proposal<'_>) -> Result<Checked, Error> {
             .map(|t| (t.id, t.dependencies.clone()))
             .collect(),
         replicas: p.tasks.iter().map(|t| (t.id, t.replicas)).collect(),
+        local_tasks: p
+            .tasks
+            .iter()
+            .filter(|t| {
+                t.model == crate::auto_preset::ModelRoute::Local
+                    && !matches!(t.compute, crate::agent_team::Compute::Ssh(_))
+            })
+            .map(|t| t.id)
+            .collect(),
         contracts,
         external: p.external.clone(),
     })
@@ -302,7 +312,10 @@ impl OwnerPhase {
     }
 
     fn owns_namespace(self) -> bool {
-        matches!(self, Self::Running(_) | Self::Draining(_) | Self::Unknown(_))
+        matches!(
+            self,
+            Self::Running(_) | Self::Draining(_) | Self::Unknown(_)
+        )
     }
 }
 
@@ -407,6 +420,86 @@ impl Checked {
             result.insert(task, view);
         }
         Ok(result)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AdmissionError {
+    Preflight,
+    Runtime(crate::harness_wave::Error),
+}
+
+pub struct LocalBinding<'a> {
+    pub task: u16,
+    pub pin: Pin,
+    pub worker: crate::harness_wave::Worker<'a>,
+}
+
+pub struct FirstWave<'a> {
+    pub revision: Digest,
+    pub project: Digest,
+    pub session: Digest,
+    pub policy: crate::harness_wave::PolicyStamp,
+    pub rows: &'a [OwnerRow],
+    pub reviewed_harnesses: &'a BTreeMap<u16, Digest>,
+    pub attempt: &'a str,
+    pub now: u64,
+}
+
+impl Checked {
+    /// One-shot local synthetic admission through the existing wave owner.
+    /// No dispatch, publication, SSH or cloud. Trusted owner supplies scope,
+    /// model and harness observations; this is not model authentication.
+    /// A fresh owner is required: subsequent waves need durable binding.
+    pub fn reserve_first_local_wave(
+        &self,
+        wave: &mut crate::harness_wave::HarnessWave,
+        request: FirstWave<'_>,
+        bindings: Vec<LocalBinding<'_>>,
+    ) -> Result<Vec<crate::harness_wave::WorkerKey>, AdmissionError> {
+        use crate::harness::{Capability, Kind, Protocol, Route};
+        let invalid = AdmissionError::Preflight;
+        if request.revision != self.revision
+            || !wave.fresh_scoped(request.project, request.session)
+            || request.policy.generation == 0
+            || !request.policy.local_only
+            || bindings.is_empty()
+            || bindings.len() > crate::budget::MAX_WAVE
+            || request.reviewed_harnesses.len() != bindings.len()
+            || request.rows.iter().any(|r| r.phase != OwnerPhase::Pending)
+        {
+            return Err(invalid);
+        }
+        let views = self
+            .owner_view(request.revision, false, request.rows, &[])
+            .map_err(|_| invalid)?;
+        let mut seen = BTreeSet::new();
+        let mut workers = Vec::with_capacity(bindings.len());
+        for b in bindings {
+            let c = self.contracts.get(&b.task).ok_or(invalid)?;
+            let manifest = b.worker.current.manifest;
+            if !seen.insert(b.task)
+                || !self.local_tasks.contains(&b.task)
+                || views.get(&b.task) != Some(&TaskView::Candidate)
+                || b.pin != c.primary
+                || b.worker.current.policy != request.policy
+                || request.reviewed_harnesses.get(&b.task) != Some(&manifest.pin)
+                || !nonzero(manifest.pin)
+                || manifest.kind != Kind::NativeJanQwen
+                || manifest.protocol != Protocol::NativeV1
+                || manifest.route != Route::Local
+                || b.worker.demand.worker != format!("task-{}", b.task)
+                || !b.worker.plan.requests(Capability::Chat)
+                || b.worker.plan.requests(Capability::HostShell)
+                || b.worker.plan.requests(Capability::IsolatedWork)
+                || b.worker.plan.requests(Capability::ObserveTerminal)
+            {
+                return Err(invalid);
+            }
+            workers.push(b.worker);
+        }
+        wave.reserve(request.attempt, workers, request.now)
+            .map_err(AdmissionError::Runtime)
     }
 }
 
@@ -712,7 +805,10 @@ mod tests {
             checked.owner_view(d(30), false, &rows, &[]),
             Err(Error::Contract)
         );
-        let rows = owner_rows(OwnerPhase::FailedDrained(d(41)), OwnerPhase::CancelledDrained(d(41)));
+        let rows = owner_rows(
+            OwnerPhase::FailedDrained(d(41)),
+            OwnerPhase::CancelledDrained(d(41)),
+        );
         assert_eq!(
             checked.owner_view(d(30), false, &rows, &[]),
             Err(Error::Receipt)
@@ -750,5 +846,197 @@ mod tests {
             Err(Error::Receipt)
         );
         assert_eq!(project(&checked, &[f.receipt(1)]), Err(Error::Receipt));
+    }
+
+    fn local_manifest() -> crate::harness::Manifest {
+        use crate::harness::{Capability, Kind, Manifest, Protocol, Route};
+        Manifest {
+            kind: Kind::NativeJanQwen,
+            protocol: Protocol::NativeV1,
+            pin: d(60),
+            supported: BTreeSet::from([Capability::Chat, Capability::Propose]),
+            route: Route::Local,
+        }
+    }
+
+    fn local_binding<'a>(
+        f: &Fixture,
+        task: u16,
+        manifest: &'a crate::harness::Manifest,
+    ) -> LocalBinding<'a> {
+        use crate::budget::{Amount, Demand};
+        use crate::harness_wave::{Current, PolicyStamp, Worker};
+        LocalBinding {
+            task,
+            pin: f.contracts[usize::from(task - 1)].primary,
+            worker: Worker {
+                demand: Demand {
+                    worker: format!("task-{task}"),
+                    amount: Amount {
+                        ram: 16,
+                        vram: 8,
+                        generated: 16,
+                        prompt: 112,
+                    },
+                },
+                plan: crate::harness::negotiate(
+                    manifest,
+                    manifest,
+                    &manifest.supported,
+                    &manifest.supported,
+                    true,
+                )
+                .unwrap(),
+                current: Current {
+                    manifest,
+                    allowed: &manifest.supported,
+                    policy: PolicyStamp {
+                        generation: 1,
+                        local_only: true,
+                    },
+                },
+            },
+        }
+    }
+
+    fn scoped_wave(ram: u64) -> crate::harness_wave::HarnessWave {
+        use crate::budget::Amount;
+        use crate::harness_wave::HarnessWave;
+        use crate::session::Session;
+        let capacity = Amount {
+            ram,
+            vram: 16,
+            generated: 64,
+            prompt: 448,
+        };
+        HarnessWave::new_scoped(
+            Session::new(capacity, 100, 100, 20).unwrap(),
+            d(61),
+            d(62),
+        )
+        .unwrap()
+    }
+
+    fn first_wave<'a>(
+        rows: &'a [OwnerRow],
+        reviewed_harnesses: &'a BTreeMap<u16, Digest>,
+    ) -> FirstWave<'a> {
+        FirstWave {
+            revision: d(30),
+            project: d(61),
+            session: d(62),
+            policy: crate::harness_wave::PolicyStamp {
+                generation: 1,
+                local_only: true,
+            },
+            rows,
+            reviewed_harnesses,
+            attempt: "first",
+            now: 100,
+        }
+    }
+
+    #[test]
+    fn coordinated_first_wave_reserves_and_settles_in_existing_ledger() {
+        use crate::budget::Amount;
+        use crate::harness::Event;
+        use crate::harness_wave::ResultState;
+        let f = Fixture::new();
+        let checked = f.check().unwrap();
+        let m = local_manifest();
+        let rows = owner_rows(OwnerPhase::Pending, OwnerPhase::Pending);
+        let pins = BTreeMap::from([(1, m.pin)]);
+        let mut wave = scoped_wave(32);
+        let keys = checked
+            .reserve_first_local_wave(
+                &mut wave,
+                first_wave(&rows, &pins),
+                vec![local_binding(&f, 1, &m)],
+            )
+            .unwrap();
+        assert_eq!(wave.snapshot().reserved.ram, 16);
+        let current = local_binding(&f, 1, &m).worker.current;
+        wave.dispatch(&keys[0], &current, 100).unwrap();
+        wave.record(&keys[0], &current, 101, 1, Event::Started)
+            .unwrap();
+        wave.record(&keys[0], &current, 102, 2, Event::ReportedDone)
+            .unwrap();
+        assert_eq!(wave.snapshot().reserved.ram, 16);
+        assert_eq!(
+            wave.settle(&keys[0], &current, 103, Some((2, 3))),
+            Ok(ResultState::MeasuredReport)
+        );
+        assert_eq!(wave.snapshot().reserved, Amount::default());
+        assert_eq!(wave.snapshot().spent.generated, 2);
+        assert!(matches!(
+            checked.reserve_first_local_wave(
+                &mut wave,
+                first_wave(&rows, &pins),
+                vec![local_binding(&f, 1, &m)]
+            ),
+            Err(AdmissionError::Preflight)
+        ));
+        // A harness report is not an accepted artifact receipt.
+        assert_eq!(project(&checked, &[]), Ok(vec![1]));
+    }
+
+    #[test]
+    fn coordinated_first_wave_rejects_wrong_dependency_and_scope() {
+        let f = Fixture::new();
+        let checked = f.check().unwrap();
+        let m = local_manifest();
+        let rows = owner_rows(OwnerPhase::Pending, OwnerPhase::Pending);
+        let mut wave = scoped_wave(32);
+        let pins = BTreeMap::from([(2, m.pin)]);
+        assert!(matches!(
+            checked.reserve_first_local_wave(
+                &mut wave,
+                first_wave(&rows, &pins),
+                vec![local_binding(&f, 2, &m)]
+            ),
+            Err(AdmissionError::Preflight)
+        ));
+        let pins = BTreeMap::from([(1, m.pin)]);
+        let mut request = first_wave(&rows, &pins);
+        request.session = d(63);
+        assert!(matches!(
+            checked.reserve_first_local_wave(
+                &mut wave,
+                request,
+                vec![local_binding(&f, 1, &m)]
+            ),
+            Err(AdmissionError::Preflight)
+        ));
+        assert!(wave.idle());
+    }
+
+    #[test]
+    fn coordinated_first_wave_does_not_bypass_budget_or_manifest_pin() {
+        let f = Fixture::new();
+        let checked = f.check().unwrap();
+        let m = local_manifest();
+        let rows = owner_rows(OwnerPhase::Pending, OwnerPhase::Pending);
+        let mut wave = scoped_wave(8);
+        let wrong = BTreeMap::from([(1, d(63))]);
+        assert!(matches!(
+            checked.reserve_first_local_wave(
+                &mut wave,
+                first_wave(&rows, &wrong),
+                vec![local_binding(&f, 1, &m)]
+            ),
+            Err(AdmissionError::Preflight)
+        ));
+        assert!(!wave.stopped());
+        let pins = BTreeMap::from([(1, m.pin)]);
+        assert!(matches!(
+            checked.reserve_first_local_wave(
+                &mut wave,
+                first_wave(&rows, &pins),
+                vec![local_binding(&f, 1, &m)]
+            ),
+            Err(AdmissionError::Runtime(_))
+        ));
+        assert!(wave.stopped());
+        assert!(wave.idle());
     }
 }
