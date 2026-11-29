@@ -15,12 +15,16 @@ pub struct ExclusiveStore {
     _lock: File,
 }
 
-fn private_file(path: &Path) -> Result<(), Error> {
-    let meta = fs::symlink_metadata(path).map_err(|_| Error::Database)?;
+fn check_private_file_metadata(meta: &fs::Metadata) -> Result<(), Error> {
     if !meta.is_file() || meta.nlink() != 1 || meta.mode() & 0o077 != 0 {
         return Err(Error::Invalid);
     }
     Ok(())
+}
+
+fn private_file(path: &Path) -> Result<(), Error> {
+    let meta = fs::symlink_metadata(path).map_err(|_| Error::Database)?;
+    check_private_file_metadata(&meta)
 }
 
 fn private_dir(path: &Path) -> Result<(), Error> {
@@ -76,7 +80,9 @@ pub(crate) fn check_fixture_sidecars(directory: &Path) -> Result<(), Error> {
     ] {
         let sidecar = directory.join(name);
         match fs::symlink_metadata(&sidecar) {
-            Ok(_) => private_file(&sidecar)?,
+            // A cooperating SQLite writer may remove its journal after this
+            // snapshot. Do not stat the same optional pathname a second time.
+            Ok(meta) => check_private_file_metadata(&meta)?,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err(Error::Database),
         }
