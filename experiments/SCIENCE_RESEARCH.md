@@ -1,0 +1,159 @@
+# Science & Research — optional scientific engines and MCP
+Status: experimental development only; no real installation, download, provider,
+external query, shell, engine invocation or production activation. Related #79,
+#98, #504, #507, #509, #539. Existing gateway/policy, session, task, resource and
+artifact boundaries remain authoritative. No new authorization system.
+
+## User experience
+
+One optional Science & Research workspace/profile, not a separate assistant.
+English default; Turkish/English/German natural-language input. Offer suggested
+engines and reasoning for ambiguous requests; no user need to memorize commands.
+The model emits a typed intent/recipe proposal, not a tool grant. The local
+broker resolves a reviewed exact engine/version and policy, asks for consent
+where required, reserves resources, runs in an isolated task workspace and
+returns a reproducible artifact. Never silently install or switch providers.
+Tabs: Research / Data / Equations / Simulations / Animations / Notebooks /
+Tasks / Sources & reproducibility. Show engine/model, execution location,
+units, assumptions, dataset provenance, estimates, logs, cancel, checkpoints,
+and output preview. Existing native GTK and authenticated web/remote clients
+share the same task identity; no duplicate work or grants.
+
+## Priority A — upstream documentation reviewed, initial proposal contract
+
+| Engine | Proposed operations | Public source |
+|---|---|---|
+| Manim Community | bounded declarative scenes, mathematical animation | https://github.com/ManimCommunity/manim |
+| yade-mcp / YADE | offline API lookup, dry-sphere DEM recipe | https://github.com/yusong652/yade-mcp ; https://yade-dem.org/ |
+| Astropy | FITS, units, coordinates, cosmology | https://github.com/astropy/astropy |
+| NASA IMPACT astroquery-mcp | public catalogue search, separate network and query grants | https://github.com/NASA-IMPACT/astroquery-mcp |
+| NASA SciX MCP | scholarly search, DOI/bibcode/citation metadata | https://github.com/adsabs/scix-mcp |
+| REBOUND / REBOUNDx | gravitational N-body integration, orbital elements; extra physics separately | https://github.com/hannorein/rebound ; https://github.com/dtamayo/reboundx |
+| QuTiP | Hamiltonians, closed/open-system dynamics, density matrices | https://qutip.org/ |
+| Qiskit MCP | local circuits/serialization and later reviewed simulation; remote IBM jobs separate HOLD | https://github.com/Qiskit/mcp-servers |
+| SymPy | exact algebra, calculus, assumptions, matrices | https://www.sympy.org/ |
+| EinsteinPy | symbolic/numeric relativity, metric and curvature | https://docs.einsteinpy.org/ |
+| Cadabra | field-theory tensor algebra, indices and symmetries | https://cadabra.science/ |
+| Lean + mathlib | formal theorem verification | https://lean-lang.org/ ; https://mathlib.org/ |
+| SciPy | numerical integration, ODE, optimization, linear algebra | https://scipy.org/ |
+| PySR | symbolic regression, not proof of physical laws | https://github.com/astroautomata/PySR |
+| Jupyter MCP | project notebook recipe and reproducible outputs; arbitrary cell execution not exposed | https://github.com/datalayer/jupyter-mcp-server |
+
+The first draft implements 17 typed intent-to-capability proposals via the
+existing CapabilityCall/FixtureGateway and Inventory. Manim/YADE include
+bounded canonical recipe serialization and digest binding. None are real
+engine adapters yet. Scientific inputs beyond these templates require reviewed
+per-operation schemas; a digest alone is not content validation. Upstream docs
+are evidence of intended features, not pin, full source audit, license
+acceptance, detected installation, compatibility, security or measured result.
+
+### Manim and YADE decisions
+Prefer Manim Community MIT library over arbitrary-code MCP render servers.
+The optional Manim MCP candidates (e.g. OwenPawl/chatgpt-manim, abhiemj/manim-mcp-server)
+need independent audit; the latter repository documents an arbitrary-code
+execution security issue (#13). Do not expose execute_manim_code. Start with
+fixed trusted renderer templates, finite typed coordinates, no script text,
+network or arbitrary LaTeX commands. Limit render size, duration, frames,
+CPU/GPU/disk, ffmpeg subprocesses, and publish only reviewed artifacts.
+
+yade-mcp MIT wrapper documents seven tools. Offline documentation tools
+yade_browse_api/yade_query_api are separate from bridge execution. Its live
+Python REPL and script tasks can alter process state; do not expose raw
+yade_execute_code or yade_execute_task. Start with trusted dry-sphere recipe
+runner in a private owned YADE instance. No attachment to a user-owned REPL
+by default; no default localhost:9002 trust, open LAN port, automatic bridge
+startup or system-Python modifications. Distinguish job status, cancellation,
+termination and actual process drain. YADE is DEM contact mechanics, not a
+replacement for gravitational N-body solvers, hydrodynamics, or quantum engines.
+For credible DEM: contact law, stiffness, restitution, timestep stability,
+packing/geometry, boundary conditions, calibration, convergence and uncertainty
+must be specified; initial reference recipe is not a validated material model.
+
+## Priority B — additional candidates for later source/license/pin review
+
+- Shared numerical/data: NumPy, SciPy, pandas, xarray, Dask, h5py, Zarr,
+  matplotlib, Plotly, PyVista, JAX, PyTorch, CuPy; mpmath for precision.
+- Observational astronomy: astroquery (official direct API preferred), photutils,
+  specutils, Lightkurve (Kepler/TESS), healpy/astropy-healpix, CASA/casacore,
+  spectral-cube, SunPy; DS9/Aladin optional reviewed desktop adapters.
+- Dynamics/simulation: galpy, gala, ASSIST, yt, AMUSE, GADGET-4, AREPO (license
+  and access review), PLUTO, Athena++, MESA, Dedalus. Separate HPC environment,
+  no automatic cluster job, MPI escalation or data transfer.
+- Cosmology/inference: CLASS, CAMB, Cobaya, emcee, dynesty, PyMC, ArviZ.
+  Require priors, likelihood, uncertainty, convergence diagnostics and seeds.
+- Quantum: Qiskit Aer, Cirq, PennyLane, QuSpin, ITensor/TeNPy, NetKet, OpenFermion,
+  PySCF, QuTiP; optional GPU acceleration through reviewed cuQuantum.
+  Distinguish open-system physics, statevector, tensor-network and hardware jobs.
+- Mathematical physics: SageMath, SymEngine, mpmath, FEniCSx, Dedalus,
+  Julia DifferentialEquations.jl/ModelingToolkit.jl, xAct (requires Mathematica
+  and license review), FORM, FeynCalc (optional proprietary host requirement).
+- Materials/particles: LAMMPS, OpenMM, GROMACS, PyBullet, ParaView; specialize by
+  model validity rather than using DEM universally.
+- Literature: arXiv API, OpenAlex, Crossref, Zotero, public NASA ADS/SciX and
+  astroquery first; candidate third-party ADS/arXiv/math-mcp servers reviewed
+  for scope overlap before adding. No invented metadata; include stable IDs,
+  citations, retrieval date and distinguish preprint/reviewed work.
+- Notebook, reproducibility: JupyterLab, Jupytext, Quarto, LaTeX, BibTeX,
+  Git, pinned lockfiles, provenance and shareable notebooks. Jupyter MCP may
+  execute arbitrary code or route kernels to cloud; notebook reads and edits
+  separate from execution, local kernel by default, no remote fallback.
+
+## AI model and scientific ML candidates
+
+Existing Jan/Qwen local planner remains first option; no new mandatory model.
+Use Qwen reasoning/coder and small local models for language/intent, separate
+numerical engines for results. Evaluate DeepSeek-Prover-V2-7B + Lean/mathlib
+and LeanDojo for proof suggestions (Lean verifies statement, no sorry/admit,
+audit axioms; model is not proof); 671B variant not a local 16 GB target.
+https://github.com/deepseek-ai/DeepSeek-Prover-V2
+https://github.com/lean-dojo/LeanDojo-v2
+AstroPT/AstroPTv3 for astronomical observation embeddings and task-specific
+models only after data/modality/weight evaluation; not a general astronomy
+chatbot. https://astropt.readthedocs.io/en/stable/
+PySR for interpretable candidate equations; validate held-out data and units,
+physical constraints and uncertainty. Optional physics-informed neural nets,
+symbolic regression and surrogate models via JAX/PyTorch/NVIDIA Modulus or
+successor library after version review. No model download or GPU driver change.
+Model Market distinguishes code license, weights license, exact pin/digest,
+supported modalities, actual VRAM and runtime compatibility; quantization
+and context overhead measured, not inferred from parameter count. CPU fallback
+only with disclosed time/quality change and existing policy. Cloud reasoning
+is proposal-only; unpublished observations/private research stay local unless
+separate minimized disclosure approval. No paid quantum hardware or HPC calls
+without explicit separate consent and budget.
+
+## Example natural workflows (future actual acceptance cases)
+
+1. TNO research: public SciX/arXiv sources -> approved JPL Horizons/catalog
+   observation -> local Astropy unit/epoch normalization -> REBOUND ensemble ->
+   conservation/timestep/seed checks -> plots -> Manim animation -> notebook,
+   citations and simulation archive. Distinguish synthetic from real observations.
+2. Lunar regolith: YADE docs -> bounded DEM dry spheres -> convergence and
+   calibration -> stress/packing curves -> Manim/ParaView visualization.
+3. Driven two-level system: SymPy Hamiltonian -> QuTiP master equation ->
+   trace/positivity checks -> Bloch trajectory -> Manim animation.
+4. Quantum circuits: local Qiskit simulator -> compare known analytic cases,
+   noise and shot uncertainty; no real hardware without separate authorization.
+5. Schwarzschild geometry: SymPy/EinsteinPy -> curvature and geodesics ->
+   cross-check conventions and limiting cases -> plots/Manim.
+6. Formal math: local proof model proposes Lean proof -> exact pinned Lean
+   kernel and mathlib check -> distinguish verified theorem from informal
+   derivation and identify assumptions.
+7. Data-driven discovery: explicit dataset -> PySR candidates -> held-out
+   validation and dimensional consistency -> notebook with failures retained.
+
+## Gates / acceptance
+
+S0 discovery and candidate matrix; S1 typed proposals and recipes; S2 pinned
+licenses/dependency/SBOM and adapter schemas; S3 reference physics fixtures
+with analytic and independent numerical checks; S4 actual isolated execution
+and resource limits/owned process-tree drain; S5 scoped MCP discovery and
+tool-schema/version fencing (reject changed tools, prompt injection, untrusted
+server output, secrets, arbitrary code, path escape, unapproved egress);
+S6 UI/voice natural workflows and provenance; S7 independent security,
+physical machine acceptance and explicitly approved activation. All gates
+separate from original 35-milestone ledger until owner-approved mapping.
+Each actual result carries engine version, code/recipe hash, dataset digest,
+units/frames/epoch, seed, solver/integrator/tolerances, convergence evidence,
+hardware/runtime, output digest and citations. Treat simulation as model
+evidence, not experimental observation or automatically valid physics.
