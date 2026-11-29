@@ -86,3 +86,18 @@ class OnDemandEngineTests(unittest.TestCase):
         self.assertEqual(plan[1][3], "separate_input_and_execution_review")
         with self.assertRaises(Refused):
             propose_workflow("planet_interior", {"unknown": "a" * 64})
+
+    def test_public_archive_not_installable_and_pluto_variants_distinct(self):
+        public = replace(self.release, intent="gaia_catalogue",
+                         source="https://gea.esac.esa.int/archive/")
+        with self.assertRaises(Refused):
+            self.plan(public)
+        cpu = discover("plasma_mhd")
+        gpu = discover("plasma_mhd_gpu")
+        analysis = discover("plasma_output_analysis")
+        self.assertEqual({cpu[1], gpu[1], analysis[1]}, {"pluto", "gpluto", "pypluto"})
+        for name, intent in (("plasma_cpu", "plasma_mhd"),
+                             ("plasma_gpu", "plasma_mhd_gpu")):
+            plan = propose_workflow(name, {})
+            self.assertEqual([p[0].intent for p in plan], [intent, "plasma_output_analysis"])
+            self.assertTrue(all(p[2] == "catalog_only_needs_resolution" for p in plan))
