@@ -11,7 +11,8 @@ from science_research import SCIENCE_TOOLS, propose, route_info
 def args_for(intent):
     _, _, _, fields, _ = route_info(intent)
     values = {"artifact": "recipe1", "digest": "a" * 64,
-              "output": "staged1", "query_digest": "b" * 64}
+              "output": "staged1", "query_digest": "b" * 64,
+              "model_digest": "c" * 64, "config_digest": "d" * 64}
     return tuple((key, values[key]) for key in fields)
 
 
@@ -28,7 +29,7 @@ class ScienceResearchTests(unittest.TestCase):
                               clock=profiles.PolicyClock())
 
     def test_catalog_is_closed_and_all_proposals_use_existing_gateway(self):
-        self.assertEqual(len(SCIENCE_TOOLS), 119)
+        self.assertEqual(len(SCIENCE_TOOLS), 120)
         for intent, tool in SCIENCE_TOOLS.items():
             with self.subTest(intent=intent):
                 call = propose(intent, "fixture-v1", args_for(intent))
