@@ -28,7 +28,7 @@ class ScienceResearchTests(unittest.TestCase):
                               clock=profiles.PolicyClock())
 
     def test_catalog_is_closed_and_all_proposals_use_existing_gateway(self):
-        self.assertEqual(len(SCIENCE_TOOLS), 17)
+        self.assertEqual(len(SCIENCE_TOOLS), 33)
         for intent, tool in SCIENCE_TOOLS.items():
             with self.subTest(intent=intent):
                 call = propose(intent, "fixture-v1", args_for(intent))
@@ -65,7 +65,9 @@ class ScienceResearchTests(unittest.TestCase):
                 self.gateway(call, ctx, actions).fixture_grant("host", call.request(ctx), 30)
 
     def test_public_search_needs_online_and_local_opt_in(self):
-        for intent in ("astronomy_catalog", "literature_search"):
+        for intent in SCIENCE_TOOLS:
+            if route_info(intent)[1] != "research":
+                continue
             call = propose(intent, "fixture-v1", args_for(intent))
             for ctx in (self.ctx, replace(self.ctx, offline=False)):
                 with self.assertRaises(Refused):
@@ -104,6 +106,28 @@ class ScienceResearchTests(unittest.TestCase):
             with self.assertRaisesRegex(Refused, "request_mismatch"):
                 simulate(g, grant, self.ctx, changed)
         self.assertEqual(simulate(g, grant, self.ctx, call)[0], "SIMULATED_ONLY")
+
+    def test_observatory_queries_cannot_replay_across_services(self):
+        call = propose("eso_observations", "fixture-v1", args_for("eso_observations"))
+        g = self.gateway(call, self.online, ("external_network",))
+        grant = g.fixture_grant("one", call.request(self.online), 30)
+        for intent in ("eso_catalogues", "esa_sky", "gaia_catalogue",
+                       "euclid_catalogue", "jpl_ephemeris", "mpc_observations"):
+            changed = propose(intent, "fixture-v1", args_for(intent))
+            with self.assertRaisesRegex(Refused, "request_mismatch"):
+                simulate(g, grant, self.online, changed)
+        self.assertEqual(simulate(g, grant, self.online, call)[0], "SIMULATED_ONLY")
+
+    def test_remote_sky_model_is_not_offline_engine_and_no_unbounded_download(self):
+        self.assertEqual(route_info("eso_sky_model")[1:3], ("research", "public"))
+        self.assertEqual(route_info("eso_reduction")[1:3], ("application_engine", "private"))
+        for intent in ("eso_sky_model", "esa_sky", "jpl_ephemeris"):
+            with self.assertRaises(Refused):
+                propose(intent, "fixture-v1", (("url", "https://example.org/"),))
+        for intent in ("download_all", "submit_observation_block", "upload_gaia_table",
+                       "proprietary_archive_login"):
+            with self.assertRaises(Refused):
+                propose(intent, "fixture-v1", ())
 
     def test_inventory_never_claims_science_runtime_available(self):
         for intent in SCIENCE_TOOLS:
