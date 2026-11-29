@@ -7,6 +7,7 @@ on:
       - 'experiments/rust-core/crates/jarvis-core/**'
       - 'experiments/rust-core/Cargo.toml'
       - 'experiments/rust-core/Cargo.lock'
+      - 'experiments/rust-core/rust-toolchain.toml'
       - 'experiments/rust-core/store-native/**'
       - 'experiments/rust-core/store/**'
       - '.github/workflows/rust-store-lock-fixture.yml'
@@ -15,7 +16,11 @@ permissions:
 jobs:
   native-store:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: ['1.90.0', '1.100.1']
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -23,14 +28,14 @@ jobs:
       - name: Fetch exact locked dependencies
         working-directory: experiments/rust-core/store-native
         run: |
-          rustup toolchain install 1.90.0 --profile minimal --component clippy --component rustfmt
-          cargo +1.90.0 fetch --locked
-          cargo +1.90.0 tree --locked --offline
+          rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component clippy --component rustfmt
+          cargo +${{ matrix.toolchain }} fetch --locked
+          cargo +${{ matrix.toolchain }} tree --locked --offline
       - name: Native SQLite tests and strict lints
         working-directory: experiments/rust-core/store-native
         env:
           CARGO_NET_OFFLINE: 'true'
         run: |
-          cargo +1.90.0 test --locked --offline
-          cargo +1.90.0 clippy --locked --offline --all-targets -- -D warnings
-          cargo +1.90.0 fmt --all -- --check
+          cargo +${{ matrix.toolchain }} test --locked --offline
+          cargo +${{ matrix.toolchain }} clippy --locked --offline --all-targets -- -D warnings
+          cargo +${{ matrix.toolchain }} fmt --all -- --check

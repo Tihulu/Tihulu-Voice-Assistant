@@ -222,3 +222,6 @@ WineHQ https://www.winehq.org/ ; Valve Proton https://github.com/ValveSoftware/P
 
 ## Professional native design study (2026-11-29)
 COSMIC Store and libcosmic, GNOME Builder and libadwaita, JupyterLab and Lumino, LabPlot and KDE HIG reviewed for UI architecture and standard interaction patterns. Exact observed source blobs and links in native-market-slice/UPSTREAM_DESIGN_STUDY.md. No upstream code/assets copied, no additional library adopted. Original standalone PyGObject GTK4 catalog pilot under AGPL-3.0-only; existing GTK runtime only. License compatibility and pinned transitive audit required before any later reuse.
+
+## Rust stable and efficiency checkpoint (2026-11-29)
+Rust Release Team 1.100.1 https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/ ; Cargo profiles https://doc.rust-lang.org/cargo/reference/profiles.html ; rustc platform support https://doc.rust-lang.org/rustc/platform-support.html and PGO https://doc.rust-lang.org/rustc/profile-guided-optimization.html . Official docs for toolchain/optimization design; no upstream code copied, no new crate. Existing locked dependencies and runtime boundaries retained.
