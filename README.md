@@ -32,7 +32,7 @@ stable installer.
 | General-purpose agent teams and chat presets | [Agent Orchestration & Auto 1](experiments/AGENT_ORCHESTRATION.md) |
 | Harness integration and voice-first chat | [Harness roadmap](experiments/HARNESS_UPSTREAM_ROADMAP.md) |
 | Hybrid team assignments and role editor | [Hybrid Team Builder](experiments/HYBRID_TEAM_BUILDER.md) |
-| Coordination quality, execution contracts and acceptance | [Coordination architecture](experiments/COORDINATION_ARCHITECTURE.md) |
+| Coordination quality, artifact contracts and acceptance | [Coordination architecture](experiments/COORDINATION_ARCHITECTURE.md) |
 | Unified portal controls and user workflows | [Portal control specification](experiments/PORTAL_CONTROL_SPEC.md) |
 | Community credits and third-party references | [Acknowledgements register](experiments/UPSTREAM_ACKNOWLEDGEMENTS.md) |
 
