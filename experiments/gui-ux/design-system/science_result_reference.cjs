@@ -15,11 +15,13 @@ const req={
  simulation:["engineVersion","method","parameters","units","initialConditions","boundaryConditions","convergence","uncertainty"]
 };
 const labels={explanation:"Explanation — not a verified result",symbolic:"Symbolic result",proof:"Proof candidate",numerical:"Numerical result",observation:"Observation",simulation:"Simulation — not an observation"};
-// 'notApplicable' must have an explicit trusted reason. No client inference.
+// Only explicitly enumerated fields may be nonapplicable with a trusted reason.
+// Proof verification, mathematical domain, methods and essential metadata cannot be skipped.
+const optionalNA={explanation:[],symbolic:[],proof:[],numerical:["error"],observation:["frame","epoch"],simulation:["uncertainty","boundaryConditions"]};
 function missingFields(kind,fields){
  return req[kind].filter(k=>{
    const f=fields?.[k];
-   return !(f&&nonempty(f.text)&&(f.status==="provided"||f.status==="notApplicable"));
+   return !(f&&nonempty(f.text)&&(f.status==="provided"||(f.status==="notApplicable"&&optionalNA[kind].includes(k))));
  });
 }
 function resultView(result,live,mode="simple"){
@@ -78,6 +80,10 @@ function runChecks(){
  check(patch({kind:"proof",fields:fields("proof"),state:"reported"}).label==="Proof candidate","proof not established");
  check(patch({kind:"proof",fields:fields("proof")}).label==="Verified proof result","accepted proof");
  check(!patch({kind:"proof",fields:{...fields("proof"),verification:{status:"notApplicable",text:""}}}).canExport,"empty exception");
+ check(!patch({kind:"proof",fields:{...fields("proof"),verification:{status:"notApplicable",text:"not checked"}}}).canExport,"proof verification cannot be skipped");
+ check(!patch({kind:"proof",fields:{...fields("proof"),domain:{status:"notApplicable",text:"not stated"}}}).canUseInPaper,"domain cannot be skipped");
+ check(!patch({kind:"observation",fields:{...fields("observation"),source:{status:"notApplicable",text:"not provided"}}}).canExport,"source cannot be skipped");
+ check(!patch({fields:{...fields("simulation"),convergence:{status:"notApplicable",text:"not checked"}}}).canExport,"convergence cannot be skipped");
  check(patch({fields:{...fields("simulation"),uncertainty:{status:"notApplicable",text:"deterministic fixture, no statistical uncertainty"}}}).canExport,"explicit nonapplicable");
  check(!patch({fields:{...fields("simulation"),convergence:{status:"unknown",text:"unknown"}}}).canExport,"unknown convergence");
  check(patch({state:"partial"},{},"simple").caution===patch({state:"partial"},{},"advanced").caution,"simple preserves caution");
