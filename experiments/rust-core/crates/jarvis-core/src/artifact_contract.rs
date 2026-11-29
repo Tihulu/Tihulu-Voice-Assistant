@@ -220,6 +220,7 @@ impl Checked {
         for r in receipts {
             if r.revision != self.revision
                 || !self.contracts.contains_key(&r.task)
+                || self.replicas.get(&r.task) != Some(&1)
                 || !nonzero(r.attempt)
                 || accepted_attempts.get(&r.task) != Some(&r.attempt)
                 || !attempts.insert(r.attempt)
@@ -281,8 +282,9 @@ pub enum OwnerPhase {
     Running(Digest),
     Draining(Digest),
     Unknown(Digest),
-    Failed(Digest),
-    Cancelled(Digest),
+    // Terminal phases are trusted owner observations only after drain.
+    FailedDrained(Digest),
+    CancelledDrained(Digest),
     Accepted(Digest),
 }
 
@@ -293,8 +295,8 @@ impl OwnerPhase {
             Self::Running(id)
             | Self::Draining(id)
             | Self::Unknown(id)
-            | Self::Failed(id)
-            | Self::Cancelled(id)
+            | Self::FailedDrained(id)
+            | Self::CancelledDrained(id)
             | Self::Accepted(id) => Some(id),
         }
     }
@@ -359,10 +361,6 @@ impl Checked {
                 }
             }
             if let OwnerPhase::Accepted(attempt) = row.phase {
-                // One receipt cannot establish coverage of replicated shards.
-                if self.replicas.get(&row.task) != Some(&1) {
-                    return Err(Error::Receipt);
-                }
                 accepted.insert(row.task, attempt);
             }
             if row.phase.owns_namespace() {
@@ -402,8 +400,8 @@ impl Checked {
                 OwnerPhase::Running(_) => TaskView::Running,
                 OwnerPhase::Draining(_) => TaskView::Draining,
                 OwnerPhase::Unknown(_) => TaskView::NeedsReconcile,
-                OwnerPhase::Failed(_) => TaskView::Failed,
-                OwnerPhase::Cancelled(_) => TaskView::Cancelled,
+                OwnerPhase::FailedDrained(_) => TaskView::Failed,
+                OwnerPhase::CancelledDrained(_) => TaskView::Cancelled,
                 OwnerPhase::Accepted(_) => TaskView::Accepted,
             };
             result.insert(task, view);
@@ -653,7 +651,7 @@ mod tests {
             (OwnerPhase::Running(d(41)), TaskView::Running),
             (OwnerPhase::Draining(d(41)), TaskView::Draining),
             (OwnerPhase::Unknown(d(41)), TaskView::NeedsReconcile),
-            (OwnerPhase::Failed(d(41)), TaskView::Failed),
+            (OwnerPhase::FailedDrained(d(41)), TaskView::Failed),
         ] {
             let rows = owner_rows(phase, OwnerPhase::Pending);
             let view = checked.owner_view(d(30), false, &rows, &[]).unwrap();
@@ -714,7 +712,7 @@ mod tests {
             checked.owner_view(d(30), false, &rows, &[]),
             Err(Error::Contract)
         );
-        let rows = owner_rows(OwnerPhase::Failed(d(41)), OwnerPhase::Cancelled(d(41)));
+        let rows = owner_rows(OwnerPhase::FailedDrained(d(41)), OwnerPhase::CancelledDrained(d(41)));
         assert_eq!(
             checked.owner_view(d(30), false, &rows, &[]),
             Err(Error::Receipt)
@@ -724,5 +722,33 @@ mod tests {
             checked.owner_view(d(30), false, &rows, &[]),
             Err(Error::Receipt)
         );
+    }
+
+    #[test]
+    fn single_receipt_never_proves_replicated_shard_coverage() {
+        let mut f = Fixture::new();
+        f.tasks[0].replicas = 2;
+        f.members[0].replicas = 2;
+        let checked = validate(Proposal {
+            revision: d(30),
+            tasks: &f.tasks,
+            members: &f.members,
+            assignments: &f.assignments,
+            contracts: &f.contracts,
+            external: &f.external,
+            max_items: 3,
+            targets: &f.targets,
+        })
+        .unwrap();
+        let rows = owner_rows(OwnerPhase::Pending, OwnerPhase::Pending);
+        let view = checked.owner_view(d(30), false, &rows, &[]).unwrap();
+        assert_eq!(view[&1], TaskView::NeedsReplicaEvidence);
+        assert_eq!(view[&2], TaskView::WaitingDependency);
+        let rows = owner_rows(OwnerPhase::Accepted(d(41)), OwnerPhase::Pending);
+        assert_eq!(
+            checked.owner_view(d(30), false, &rows, &[f.receipt(1)]),
+            Err(Error::Receipt)
+        );
+        assert_eq!(project(&checked, &[f.receipt(1)]), Err(Error::Receipt));
     }
 }
