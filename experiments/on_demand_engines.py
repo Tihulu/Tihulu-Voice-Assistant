@@ -9,6 +9,7 @@ Reuse the existing market/transfer and Engine Foundry authority (#99/#504).
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import re
 from types import MappingProxyType
 
 from gateway import Refused
@@ -47,6 +48,26 @@ class Component:
 
 
 @dataclass(frozen=True)
+class ModelCheckpoint:
+    source: str
+    revision: str
+    license: str
+    weights_sha256: str
+
+    def checked(self):
+        if (self.source != "https://huggingface.co/google/timesfm-2.5-200m-pytorch"
+                or type(self.revision) is not str
+                or not re.fullmatch(r"[0-9a-f]{40}", self.revision)
+                or self.revision == "0" * 40
+                or self.license != "Apache-2.0"):
+            raise Refused("timesfm_checkpoint_not_reviewed_candidate")
+        digest(self.weights_sha256)
+        if self.weights_sha256 == "0" * 64:
+            raise Refused("invalid_weights_digest")
+        return self
+
+
+@dataclass(frozen=True)
 class Release:
     intent: str
     source: str
@@ -56,6 +77,7 @@ class Release:
     platform: str
     license_review_digest: str
     components: tuple
+    model: ModelCheckpoint | None = None
 
     def checked(self):
         _, _, official_source, _, _ = discover(self.intent)
@@ -81,6 +103,16 @@ class Release:
             seen.add(c.name)
         if not any(c.kind == "engine" for c in self.components):
             raise Refused("engine_component_missing")
+        if self.intent == "time_series_forecast":
+            if type(self.model) is not ModelCheckpoint:
+                raise Refused("timesfm_checkpoint_required")
+            self.model.checked()
+            weights = tuple(c for c in self.components if c.kind == "weights")
+            if (len(weights) != 1 or weights[0].name != "model.safetensors"
+                    or weights[0].sha256 != self.model.weights_sha256):
+                raise Refused("timesfm_weights_manifest_mismatch")
+        elif self.model is not None:
+            raise Refused("unexpected_model_checkpoint")
         return self
 
 
@@ -121,9 +153,12 @@ class InstallPlan:
         integer(self.peak_staging_bytes, 1, MAX_BYTES)
         if self.transfer_bytes != download or self.peak_staging_bytes != peak:
             raise Refused("install_budget_mismatch")
+        release_fields = {k: v for k, v in vars(self.release).items() if k != "model"}
+        release_fields["components"] = [vars(c) for c in self.release.components]
+        if self.release.model is not None:
+            release_fields["model"] = vars(self.release.model)
         fields = {"schema": "engine-install-plan-v1",
-                  "release": {**vars(self.release),
-                              "components": [vars(c) for c in self.release.components]},
+                  "release": release_fields,
                   "project": self.project, "storage_id": self.storage_id,
                   "storage_identity_digest": self.storage_identity_digest,
                   "compute_profile": self.compute_profile,
