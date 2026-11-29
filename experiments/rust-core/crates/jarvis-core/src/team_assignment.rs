@@ -175,12 +175,7 @@ mod tests {
         let targets = BTreeSet::from([[2; 32]]);
         assert_eq!(check(&members, &[a, a], 2, &targets), Err(Error::Conflict));
         assert_eq!(
-            check(
-                &members,
-                &[Assignment { primary: 2, ..a }],
-                2,
-                &targets,
-            ),
+            check(&members, &[Assignment { primary: 2, ..a }], 2, &targets,),
             Err(Error::Unassigned)
         );
     }
@@ -191,7 +186,10 @@ mod tests {
         worker.route = ModelRoute::Cloud;
         worker.placement = Placement::Ssh([3; 32]);
         let hosts = BTreeSet::from([[3; 32]]);
-        assert_eq!(check(&[worker.clone()], &[], 1, &hosts), Err(Error::Placement));
+        assert_eq!(
+            check(&[worker.clone()], &[], 1, &hosts),
+            Err(Error::Placement)
+        );
         worker.route = ModelRoute::Local;
         worker.replicas = 4;
         assert_eq!(check(&[worker], &[], 3, &hosts), Err(Error::Limit));
