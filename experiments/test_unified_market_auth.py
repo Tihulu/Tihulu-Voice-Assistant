@@ -115,3 +115,13 @@ class NativePackageAuthTests(unittest.TestCase):
         auth.revoke()
         with self.assertRaises(Refused):
             auth.consume_fixture(self.tx, policy_current=True)
+
+    def test_invalid_transaction_cannot_keep_authorization_available(self):
+        auth = self.ready()
+        auth.observe_native(self.obs, trusted_channel=True)
+        with self.assertRaises(Refused):
+            auth.consume_fixture(replace(self.tx, package_plan_digest="invalid"),
+                                 policy_current=True)
+        self.assertEqual(auth.state, "held")
+        with self.assertRaises(Refused):
+            auth.consume_fixture(self.tx, policy_current=True)
