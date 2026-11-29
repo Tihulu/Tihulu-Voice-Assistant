@@ -76,6 +76,7 @@ pub struct Checked {
     waves: Vec<Vec<u16>>,
     dependencies: BTreeMap<u16, Vec<u16>>,
     replicas: BTreeMap<u16, u16>,
+    local_tasks: BTreeSet<u16>,
     contracts: BTreeMap<u16, Contract>,
     external: BTreeMap<Digest, Artifact>,
 }
@@ -197,6 +198,15 @@ pub fn validate(p: Proposal<'_>) -> Result<Checked, Error> {
             .map(|t| (t.id, t.dependencies.clone()))
             .collect(),
         replicas: p.tasks.iter().map(|t| (t.id, t.replicas)).collect(),
+        local_tasks: p
+            .tasks
+            .iter()
+            .filter(|t| {
+                t.model == crate::auto_preset::ModelRoute::Local
+                    && !matches!(t.compute, crate::agent_team::Compute::Ssh(_))
+            })
+            .map(|t| t.id)
+            .collect(),
         contracts,
         external: p.external.clone(),
     })
@@ -410,6 +420,87 @@ impl Checked {
             result.insert(task, view);
         }
         Ok(result)
+    }
+}
+
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AdmissionError {
+    Preflight,
+    Runtime(crate::harness_wave::Error),
+}
+
+pub struct LocalBinding<'a> {
+    pub task: u16,
+    pub pin: Pin,
+    pub worker: crate::harness_wave::Worker<'a>,
+}
+
+pub struct FirstWave<'a> {
+    pub revision: Digest,
+    pub project: Digest,
+    pub session: Digest,
+    pub policy: crate::harness_wave::PolicyStamp,
+    pub rows: &'a [OwnerRow],
+    pub reviewed_harnesses: &'a BTreeMap<u16, Digest>,
+    pub attempt: &'a str,
+    pub now: u64,
+}
+
+impl Checked {
+    /// One-shot local synthetic admission through the existing wave owner.
+    /// No dispatch, publication, SSH or cloud. Trusted owner supplies scope,
+    /// model and harness observations; this is not model authentication.
+    /// A fresh owner is required: subsequent waves need durable binding.
+    pub fn reserve_first_local_wave(
+        &self,
+        wave: &mut crate::harness_wave::HarnessWave,
+        request: FirstWave<'_>,
+        bindings: Vec<LocalBinding<'_>>,
+    ) -> Result<Vec<crate::harness_wave::WorkerKey>, AdmissionError> {
+        use crate::harness::{Capability, Kind, Protocol, Route};
+        let invalid = AdmissionError::Preflight;
+        if request.revision != self.revision
+            || !wave.fresh_scoped(request.project, request.session)
+            || request.policy.generation == 0
+            || !request.policy.local_only
+            || bindings.is_empty()
+            || bindings.len() > crate::budget::MAX_WAVE
+            || request.reviewed_harnesses.len() != bindings.len()
+            || request.rows.iter().any(|r| r.phase != OwnerPhase::Pending)
+        {
+            return Err(invalid);
+        }
+        let views = self
+            .owner_view(request.revision, false, request.rows, &[])
+            .map_err(|_| invalid)?;
+        let mut seen = BTreeSet::new();
+        let mut workers = Vec::with_capacity(bindings.len());
+        for b in bindings {
+            let c = self.contracts.get(&b.task).ok_or(invalid)?;
+            let manifest = b.worker.current.manifest;
+            if !seen.insert(b.task)
+                || !self.local_tasks.contains(&b.task)
+                || views.get(&b.task) != Some(&TaskView::Candidate)
+                || b.pin != c.primary
+                || b.worker.current.policy != request.policy
+                || request.reviewed_harnesses.get(&b.task) != Some(&manifest.pin)
+                || !nonzero(manifest.pin)
+                || manifest.kind != Kind::NativeJanQwen
+                || manifest.protocol != Protocol::NativeV1
+                || manifest.route != Route::Local
+                || b.worker.demand.worker != format!("task-{}", b.task)
+                || !b.worker.plan.requests(Capability::Chat)
+                || b.worker.plan.requests(Capability::HostShell)
+                || b.worker.plan.requests(Capability::IsolatedWork)
+                || b.worker.plan.requests(Capability::ObserveTerminal)
+            {
+                return Err(invalid);
+            }
+            workers.push(b.worker);
+        }
+        wave.reserve(request.attempt, workers, request.now)
+            .map_err(AdmissionError::Runtime)
     }
 }
 
