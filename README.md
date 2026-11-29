@@ -28,7 +28,7 @@ stable installer.
 | Scientific tools, archives and workflows | [Science & Research](experiments/SCIENCE_RESEARCH.md), [On-demand engines](experiments/ON_DEMAND_ENGINE_MARKET.md) |
 | Optional TimesFM time-series forecasting | [TimesFM](experiments/TIMESFM_FORECAST.md) |
 | SSH/HPC, Fortran and portable projects | [Remote Compute & Workspace](experiments/REMOTE_COMPUTE_WORKSPACE.md) |
-| Models, libraries, packages and locations | [Unified Market](experiments/UNIFIED_MARKET.md) |
+| Models, libraries, packages, dynamic discovery and updates | [Unified Market](experiments/UNIFIED_MARKET.md) |
 | Model permissions, OAuth and token storage | [Privacy & Connections](experiments/PRIVACY_CONNECTIONS.md) |
 | General-purpose agent teams and chat presets | [Agent Orchestration & Auto 1](experiments/AGENT_ORCHESTRATION.md) |
 | Harness integration and voice-first chat | [Harness roadmap](experiments/HARNESS_UPSTREAM_ROADMAP.md) |

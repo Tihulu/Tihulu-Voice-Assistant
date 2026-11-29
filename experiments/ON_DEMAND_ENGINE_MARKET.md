@@ -84,3 +84,5 @@ Credits: update UPSTREAM_ACKNOWLEDGEMENTS.md at every checkpoint.
 
 ## TimesFM
 Optional 2.5 checkpoint candidate with exact model repository, revision, Apache-2.0 license and matching safetensors digest; 3.0 local weights HOLD under separate restricted license. See [TimesFM](TIMESFM_FORECAST.md). No actual download or activation.
+
+Dynamic registry lookup and recommendations for all categories use the unified Market discovery contract, not a second source of truth. Newly discovered tools remain candidates until reviewed; see UNIFIED_MARKET.md. Metadata refresh is not download or activation.
