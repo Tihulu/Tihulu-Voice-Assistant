@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 import unittest
+import gi
+gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 from catalog_view import CatalogView
 from science_research import SCIENCE_TOOLS
@@ -50,3 +52,14 @@ class NativeCatalogTests(unittest.TestCase):
     def test_service_is_not_installable_engine(self):
         self.select("gaia_catalogue")
         self.assertIn("not a downloadable engine", self.view.status.get_text())
+
+    def test_empty_results_can_recover(self):
+        self.view.search.set_text("no-result-123")
+        self.assertEqual(len(self.view._rows), 0)
+        self.view.search.set_text("time_series_forecast")
+        self.assertEqual(set(self.view._rows.values()), {"time_series_forecast"})
+
+
+if __name__ == "__main__":
+    Gtk.init()
+    unittest.main()
