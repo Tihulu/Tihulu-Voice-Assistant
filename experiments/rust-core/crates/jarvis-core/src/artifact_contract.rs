@@ -329,6 +329,8 @@ pub struct OwnerRow {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TaskView {
     Candidate,
+    Prepared,
+    AwaitingReceipt,
     WaitingDependency,
     WaitingNamespace,
     NeedsReplicaEvidence,
@@ -601,10 +603,17 @@ impl LocalSequence {
         )?;
         // Only one owned attempt is supported in this pilot. The dependency
         // view alone must not advertise another immediately admissible task.
-        if self.active.is_some() {
+        if let Some(a) = &self.active {
             for state in view.values_mut() {
                 if *state == TaskView::Candidate {
                     *state = TaskView::Held;
+                }
+            }
+            if !self.wave.stopped() {
+                if a.key.is_none() {
+                    view.insert(a.task, TaskView::AwaitingReceipt);
+                } else if !a.dispatched {
+                    view.insert(a.task, TaskView::Prepared);
                 }
             }
         }
@@ -685,12 +694,13 @@ impl LocalSequence {
         let key = a.key.as_ref().ok_or(invalid)?;
         let result = self.wave.record(key, current, now, sequence, event);
         if self.wave.stopped()
-            || matches!(
-                event,
-                crate::harness::Event::ReportedDone
-                    | crate::harness::Event::ReportedFailure
-                    | crate::harness::Event::ApprovalNeeded
-            )
+            || (result.is_ok()
+                && matches!(
+                    event,
+                    crate::harness::Event::ReportedDone
+                        | crate::harness::Event::ReportedFailure
+                        | crate::harness::Event::ApprovalNeeded
+                ))
         {
             self.rows.get_mut(&a.task).expect("checked task").phase =
                 OwnerPhase::Draining(a.attempt);
@@ -751,9 +761,10 @@ impl LocalSequence {
             self.stop();
             return Err(invalid);
         }
-        self.wave
-            .tick(now, policy)
-            .map_err(AdmissionError::Runtime)?;
+        if let Err(error) = self.wave.tick(now, policy) {
+            self.stop();
+            return Err(AdmissionError::Runtime(error));
+        }
         let mut rows = self.rows.clone();
         rows.get_mut(&a.task).expect("checked task").phase = OwnerPhase::Accepted(a.attempt);
         let snapshot: Vec<_> = rows.values().copied().collect();
@@ -1365,8 +1376,8 @@ mod tests {
         let m = local_manifest();
         let current = local_binding(&f, 1, &m).worker.current;
         let mut seq = local_sequence(&f, 32);
-        seq.reserve(d(41), local_binding(&f, 1, &m), 100)
-            .unwrap();
+        seq.reserve(d(41), local_binding(&f, 1, &m), 100).unwrap();
+        assert_eq!(seq.view().unwrap()[&1], TaskView::Prepared);
         report(&mut seq, d(41), &current, 100);
         assert_eq!(seq.snapshot().reserved.ram, 16);
         assert_eq!(
@@ -1374,6 +1385,7 @@ mod tests {
             Ok(ResultState::MeasuredReport)
         );
         assert_eq!(seq.snapshot().reserved.ram, 0);
+        assert_eq!(seq.view().unwrap()[&1], TaskView::AwaitingReceipt);
         assert_eq!(seq.view().unwrap()[&2], TaskView::WaitingDependency);
         assert_eq!(
             seq.reserve(d(42), local_binding(&f, 2, &m), 104),
@@ -1387,8 +1399,7 @@ mod tests {
         );
         seq.accept(f.receipt(1), current.policy, 104).unwrap();
         assert_eq!(seq.view().unwrap()[&2], TaskView::Candidate);
-        seq.reserve(d(42), local_binding(&f, 2, &m), 105)
-            .unwrap();
+        seq.reserve(d(42), local_binding(&f, 2, &m), 105).unwrap();
         assert_eq!(
             seq.dispatch(d(41), &current, 106),
             Err(AdmissionError::Preflight)
@@ -1416,8 +1427,7 @@ mod tests {
         let m = local_manifest();
         let current = local_binding(&f, 1, &m).worker.current;
         let mut seq = local_sequence(&f, 32);
-        seq.reserve(d(41), local_binding(&f, 1, &m), 100)
-            .unwrap();
+        seq.reserve(d(41), local_binding(&f, 1, &m), 100).unwrap();
         report(&mut seq, d(41), &current, 100);
         assert_eq!(
             seq.settle(d(41), &current, 103, None),
@@ -1430,8 +1440,7 @@ mod tests {
         );
         assert_eq!(seq.view().unwrap()[&2], TaskView::Stopped);
         let mut seq = local_sequence(&f, 32);
-        seq.reserve(d(41), local_binding(&f, 1, &m), 100)
-            .unwrap();
+        seq.reserve(d(41), local_binding(&f, 1, &m), 100).unwrap();
         seq.stop();
         assert_eq!(seq.snapshot().reserved.ram, 16);
         assert_eq!(seq.void_unstarted(d(99)), Err(AdmissionError::Preflight));
@@ -1446,8 +1455,7 @@ mod tests {
         let m = local_manifest();
         let current = local_binding(&f, 1, &m).worker.current;
         let mut seq = local_sequence(&f, 32);
-        seq.reserve(d(41), local_binding(&f, 1, &m), 100)
-            .unwrap();
+        seq.reserve(d(41), local_binding(&f, 1, &m), 100).unwrap();
         report(&mut seq, d(41), &current, 100);
         seq.settle(d(41), &current, 103, Some((2, 3)))
             .unwrap();
