@@ -26,6 +26,20 @@ pub enum Access {
     Shell,
     Install,
     RemoteCompute,
+    ShellInteractive,
+    ShellBackground,
+    ProcessLaunch,
+    FileUpload,
+    FileDownload,
+    GitWrite,
+    McpInvoke,
+    MemoryRead,
+    MemoryWrite,
+    AudioRecording,
+    ExternalPublish,
+    BrowserControl,
+    DeviceAccess,
+    RemoteTransfer,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -68,8 +82,18 @@ pub struct Request {
     pub root: Option<Digest>,
 }
 
-fn filesystem(access: Access) -> bool {
-    matches!(access, Access::FileRead | Access::FileWrite | Access::FileDelete)
+fn root_scoped(access: Access) -> bool {
+    matches!(
+        access,
+        Access::FileRead
+            | Access::FileWrite
+            | Access::FileDelete
+            | Access::Shell
+            | Access::ShellInteractive
+            | Access::ShellBackground
+            | Access::ProcessLaunch
+            | Access::GitWrite
+    )
 }
 
 fn valid(scope: &Scope, expected: Digest, stamp: PolicyStamp) -> bool {
@@ -97,13 +121,12 @@ pub fn project_view(subject: Subject, layers: [&Scope; 5], request: Request) -> 
             .iter()
             .zip(ids)
             .all(|(scope, id)| valid(scope, id, subject.policy))
-        || (subject.route == Route::Cloud
-            && !matches!(request.access, Access::CloudDisclosure))
+        || (subject.route == Route::Cloud && !matches!(request.access, Access::CloudDisclosure))
         || (subject.policy.local_only && request.access == Access::CloudDisclosure)
     {
         return Decision::Denied;
     }
-    if filesystem(request.access) {
+    if root_scoped(request.access) {
         let Some(root) = request.root else {
             return Decision::Denied;
         };
@@ -115,10 +138,17 @@ pub fn project_view(subject: Subject, layers: [&Scope; 5], request: Request) -> 
     }
     let mut ask = false;
     for scope in layers {
-        if scope.ask.contains(&request.access) {
-            ask = true;
-        } else if !scope.allowed.contains(&request.access) {
-            return Decision::Denied;
+        let parent = match request.access {
+            Access::ShellInteractive | Access::ShellBackground => Some(Access::Shell),
+            Access::AudioRecording => Some(Access::Microphone),
+            _ => None,
+        };
+        for access in [Some(request.access), parent].into_iter().flatten() {
+            if scope.ask.contains(&access) {
+                ask = true;
+            } else if !scope.allowed.contains(&access) {
+                return Decision::Denied;
+            }
         }
     }
     if ask {
@@ -156,7 +186,12 @@ mod tests {
         (subject, layers)
     }
 
-    fn view(subject: Subject, layers: &[Scope; 5], access: Access, root: Option<Digest>) -> Decision {
+    fn view(
+        subject: Subject,
+        layers: &[Scope; 5],
+        access: Access,
+        root: Option<Digest>,
+    ) -> Decision {
         project_view(
             subject,
             std::array::from_fn(|i| &layers[i]),
@@ -180,7 +215,10 @@ mod tests {
             view(subject, &layers, Access::FileRead, Some([10; 32])),
             Decision::Denied
         );
-        assert_eq!(view(subject, &layers, Access::FileRead, None), Decision::Denied);
+        assert_eq!(
+            view(subject, &layers, Access::FileRead, None),
+            Decision::Denied
+        );
     }
 
     #[test]
@@ -205,10 +243,19 @@ mod tests {
     fn changed_model_session_or_generation_refuses_old_view() {
         let (subject, layers) = fixture();
         for changed in [
-            Subject { model: [8; 32], ..subject },
-            Subject { session: [8; 32], ..subject },
             Subject {
-                policy: PolicyStamp { generation: 2, ..subject.policy },
+                model: [8; 32],
+                ..subject
+            },
+            Subject {
+                session: [8; 32],
+                ..subject
+            },
+            Subject {
+                policy: PolicyStamp {
+                    generation: 2,
+                    ..subject.policy
+                },
                 ..subject
             },
         ] {
@@ -222,7 +269,10 @@ mod tests {
     #[test]
     fn cloud_route_and_conflicting_policy_fail_closed() {
         let (subject, mut layers) = fixture();
-        let cloud = Subject { route: Route::Cloud, ..subject };
+        let cloud = Subject {
+            route: Route::Cloud,
+            ..subject
+        };
         assert_eq!(
             view(cloud, &layers, Access::FileRead, Some([9; 32])),
             Decision::Denied
@@ -230,6 +280,81 @@ mod tests {
         layers[3].ask.insert(Access::Microphone);
         assert_eq!(
             view(subject, &layers, Access::Microphone, None),
+            Decision::Denied
+        );
+    }
+
+    #[test]
+    fn shell_is_model_and_root_scoped_even_with_other_access_allowed() {
+        let (subject, mut layers) = fixture();
+        for scope in &mut layers {
+            scope.allowed.insert(Access::Shell);
+        }
+        assert_eq!(
+            view(subject, &layers, Access::Shell, Some([9; 32])),
+            Decision::WithinCeilings
+        );
+        assert_eq!(
+            view(subject, &layers, Access::Shell, None),
+            Decision::Denied
+        );
+        layers[2].roots.remove(&[10; 32]);
+        assert_eq!(
+            view(subject, &layers, Access::Shell, Some([10; 32])),
+            Decision::Denied
+        );
+        layers[3].allowed.remove(&Access::Shell);
+        assert_eq!(
+            view(subject, &layers, Access::Shell, Some([9; 32])),
+            Decision::Denied
+        );
+    }
+
+    #[test]
+    fn interactive_and_background_shell_need_parent_and_independent_scope() {
+        let (subject, mut layers) = fixture();
+        for scope in &mut layers {
+            scope.allowed.insert(Access::Shell);
+            scope.allowed.insert(Access::ShellInteractive);
+        }
+        assert_eq!(
+            view(subject, &layers, Access::ShellInteractive, Some([9; 32])),
+            Decision::WithinCeilings
+        );
+        assert_eq!(
+            view(subject, &layers, Access::ShellBackground, Some([9; 32])),
+            Decision::Denied
+        );
+        layers[3].allowed.remove(&Access::Shell);
+        layers[3].ask.insert(Access::Shell);
+        assert_eq!(
+            view(subject, &layers, Access::ShellInteractive, Some([9; 32])),
+            Decision::Ask
+        );
+        layers[3].ask.clear();
+        assert_eq!(
+            view(subject, &layers, Access::ShellInteractive, Some([9; 32])),
+            Decision::Denied
+        );
+    }
+
+    #[test]
+    fn recording_and_memory_do_not_inherit_device_or_file_access() {
+        let (subject, mut layers) = fixture();
+        assert_eq!(
+            view(subject, &layers, Access::AudioRecording, None),
+            Decision::Denied
+        );
+        assert_eq!(
+            view(subject, &layers, Access::MemoryRead, None),
+            Decision::Denied
+        );
+        for scope in &mut layers {
+            scope.allowed.insert(Access::AudioRecording);
+        }
+        layers[3].allowed.remove(&Access::Microphone);
+        assert_eq!(
+            view(subject, &layers, Access::AudioRecording, None),
             Decision::Denied
         );
     }
