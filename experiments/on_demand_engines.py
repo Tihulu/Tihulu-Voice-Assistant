@@ -13,7 +13,7 @@ from types import MappingProxyType
 
 from gateway import Refused
 from remote_compute import identity, digest, integer
-from science_research import SCIENCE_TOOLS
+from science_research import SCIENCE_TOOLS, route_info
 
 MAX_BYTES = 2**50
 SOURCES = MappingProxyType({intent: (tool.adapter, tool.source)
@@ -59,6 +59,8 @@ class Release:
 
     def checked(self):
         _, _, official_source, _, _ = discover(self.intent)
+        if route_info(self.intent)[1] == "research":
+            raise Refused("remote_service_not_installable_package")
         if type(self.source) is not str or self.source != official_source:
             raise Refused("unexpected_release_source")
         identity(self.version)
