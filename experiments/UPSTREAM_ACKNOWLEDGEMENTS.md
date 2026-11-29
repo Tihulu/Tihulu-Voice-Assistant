@@ -204,3 +204,6 @@ Original Rust composition extends the existing in-repo configuration review and 
 
 ## Native text snapshot checkpoint (2026-11-29)
 Original Rust code uses the existing bundled SQLite JSON functions via the existing rusqlite 0.41.0 dependency, and standard-library file IO. No new external source, dependency or copied code adopted. Existing SQLite/rusqlite acknowledgements retained. GUI-UX internal coordination #667, exact design 9b709cb, informed presentation boundaries only.
+
+## Paper Studio checkpoint (2026-11-29)
+Overleaf official Git integration and source/PDF download documentation: https://docs.overleaf.com/integrations-and-add-ons/git-integration-and-github-synchronization/git-integration ; https://docs.overleaf.com/managing-projects-and-files/downloading-a-project . Tectonic community compiler CLI/security documentation: https://tectonic-typesetting.github.io/book/latest/v2cli/compile.html . CTAN latexmk package documentation: https://www.ctan.org/pkg/latexmk/ . Reviewed for optional interface design only; no upstream code, template, compiler or dependency adopted. Exact version, license and security review pending. Original Rust contract under AGPL-3.0-only.
