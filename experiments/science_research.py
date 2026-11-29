@@ -258,6 +258,10 @@ _TOOLS = (
                 "https://github.com/uzhplanets/mespa", "planetary"),
     ScienceTool("planet_impact", "planit", "impact_analysis_recipe",
                 "https://github.com/PhilJCarter/planit", "planetary"),
+    ScienceTool("plasma_mhd_gpu", "gpluto", "mhd_gpu_recipe",
+                "https://plutocode.ph.unito.it/pluto-gpu.html", "plasma"),
+    ScienceTool("plasma_output_analysis", "pypluto", "analyze_recipe",
+                "https://pypluto.readthedocs.io/en/stable/", "plasma"),
 )
 SCIENCE_TOOLS = MappingProxyType({tool.intent: tool for tool in _TOOLS})
 
