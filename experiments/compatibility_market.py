@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from gateway import Refused
 from remote_compute import identity, digest
+from market_discovery import Target
 
 RUNNERS = MappingProxyType({
     "wine": ("windows", "https://www.winehq.org/", "compatibility"),
@@ -61,6 +62,8 @@ class Compatibility:
         if kind in ("compatibility", "steam", "experimental") and self.platform not in (
                 "linux-x64", "linux-arm64"):
             raise Refused("host_platform_hold")
+        if self.runner == "darling" and self.platform != "linux-x64":
+            raise Refused("darling_platform_unverified")
         if type(self.operation) is not str or self.operation not in (
                 "launch", "control", "compute"):
             raise Refused("unknown_operation")
@@ -90,3 +93,21 @@ def review(request, observation, *, license_ok, smoke_passed, isolation_verified
     if request.operation == "compute" and not scientific_validation:
         return "SCIENTIFIC_VALIDATION_HOLD"
     return "REVIEW_ONLY"
+
+
+def runner_refresh_target(request):
+    """Return metadata refresh identity, not an update of the application.
+
+    An existing externally owned runner must still use its actual package
+    manager/source; this candidate represents upstream discovery only.
+    """
+    if type(request) is not Compatibility:
+        raise Refused("invalid_runner_review")
+    request.checked()
+    if request.runner == "remote_mac":
+        raise Refused("external_host_not_managed_package")
+    source = "github" if request.runner in ("proton", "darling") else "official"
+    package = {"proton": "ValveSoftware/Proton", "darling": "darlinghq/darling"}.get(
+        request.runner, request.runner)
+    return Target(source, package, request.platform, request.project,
+                  request.policy, request.runner_revision).checked()
