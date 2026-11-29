@@ -1,0 +1,66 @@
+name: Rust Linux runtime compatibility smoke
+on:
+  pull_request:
+    branches: ['**']
+    paths:
+      - 'experiments/rust-core/**'
+      - '.github/workflows/rust-linux-runtime-smoke.yml'
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['debian:12-slim', 'debian:13-slim', 'ubuntu:22.04', 'ubuntu:24.04', 'ubuntu:26.04']
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Build portable optimized test binaries on the oldest Ubuntu target
+        working-directory: experiments/rust-core
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          rustup toolchain install 1.100.1 --profile minimal
+          rustc +1.100.1 -vV
+          getconf GNU_LIBC_VERSION
+          mkdir -p "$RUNNER_TEMP/jarvis-runtime"
+          cargo +1.100.1 test --locked --offline --workspace --release --no-run --message-format=json > "$RUNNER_TEMP/core-build.jsonl"
+          python3 - "$RUNNER_TEMP/core-build.jsonl" "$RUNNER_TEMP/jarvis-runtime" <<'PY'
+          import json, pathlib, shutil, sys
+          source, destination = map(pathlib.Path, sys.argv[1:])
+          executables = sorted({obj["executable"] for line in source.read_text().splitlines()
+              if (obj := json.loads(line)).get("reason") == "compiler-artifact"
+              and obj.get("profile", {}).get("test") and obj.get("executable")})
+          assert executables, "No compiled test harnesses"
+          for index, name in enumerate(executables):
+              target = destination / ("test-" + str(index))
+              shutil.copy2(name, target)
+              target.chmod(0o755)
+              print(target.name, pathlib.Path(name).name)
+          PY
+          chmod 755 "$RUNNER_TEMP/jarvis-runtime"
+      - name: Execute the same binaries in a clean distribution runtime
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          docker pull "$IMAGE"
+          docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE"
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user 65534:65534 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=256m \
+            -e HOME=/tmp -v "$RUNNER_TEMP/jarvis-runtime:/tests:ro" \
+            -w /tmp "$IMAGE" /bin/sh -ec '
+              cat /etc/os-release
+              getconf GNU_LIBC_VERSION
+              for test in /tests/test-*; do
+                "$test" --test-threads=1
+              done
+            '
