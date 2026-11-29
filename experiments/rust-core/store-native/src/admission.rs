@@ -236,8 +236,7 @@ impl GuardedWave {
     }
 
     pub fn durable_usage(&self) -> Result<Option<Usage>, AdmissionError> {
-        self.check_fixture_path()
-            .map_err(AdmissionError::Storage)?;
+        self.check_fixture_path().map_err(AdmissionError::Storage)?;
         match &self.store {
             AdmissionStore::Legacy(_) => Ok(None),
             AdmissionStore::Budgeted(s) => s.usage().map(Some).map_err(AdmissionError::Storage),
