@@ -118,7 +118,13 @@ pub enum Error {
 /// The caller supplies actual question/option contents, full diff and a
 /// trusted inventory. These labels do not prove the diff is complete.
 pub fn validate(review: &Review) -> Result<(), Error> {
-    if [review.session, review.current, review.candidate, review.impact].contains(&[0; 32])
+    if [
+        review.session,
+        review.current,
+        review.candidate,
+        review.impact,
+    ]
+    .contains(&[0; 32])
         || review.current == review.candidate
         || review.policy.generation == 0
         || review.questions.len() > 128
@@ -316,11 +322,23 @@ mod tests {
         };
         assert_eq!(check_backup(&r, backup), Ok(()));
         assert_eq!(
-            check_backup(&r, Backup { verified: false, ..backup }),
+            check_backup(
+                &r,
+                Backup {
+                    verified: false,
+                    ..backup
+                }
+            ),
             Err(Error::Backup)
         );
         assert_eq!(
-            check_backup(&r, Backup { config: [99; 32], ..backup }),
+            check_backup(
+                &r,
+                Backup {
+                    config: [99; 32],
+                    ..backup
+                }
+            ),
             Err(Error::Backup)
         );
     }
