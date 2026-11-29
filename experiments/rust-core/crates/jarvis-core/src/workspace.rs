@@ -75,12 +75,8 @@ impl Workspace {
         let mut current = NEXT_ID.load(Ordering::Relaxed);
         let id = loop {
             let next = current.checked_add(1).ok_or(Error::Limit)?;
-            match NEXT_ID.compare_exchange_weak(
-                current,
-                next,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
+            match NEXT_ID.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed)
+            {
                 Ok(previous) => break previous,
                 Err(observed) => current = observed,
             }

@@ -6,6 +6,7 @@ pub mod acp_framing;
 pub mod acp_json_guard;
 pub mod acp_v1;
 pub mod agent_team;
+pub mod agent_ui_view;
 pub mod approval;
 pub mod approval_broker;
 pub mod artifact_contract;
