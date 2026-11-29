@@ -69,6 +69,24 @@ pub struct RecoveryView {
     pub pending: Vec<Pending>,
 }
 
+/// A recorded admission is not evidence of an accepted task artifact.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AttemptState {
+    Unresolved,
+    Drained,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct CoordinationAttempt {
+    pub revision: Digest,
+    pub task: u16,
+    pub attempt: Digest,
+    pub peers: Vec<Peer>,
+    pub demand: Budget,
+    pub policy: PolicyStamp,
+    pub state: AttemptState,
+}
+
 pub struct BudgetStore {
     guarded: GuardedReplayStore,
 }
@@ -186,8 +204,7 @@ fn read_pending(db: &Connection) -> Result<Vec<Pending>, Error> {
                 unresolved: Unresolved { attempt, peers },
                 demand,
                 policy: PolicyStamp {
-                    generation: u64::try_from(row.get::<_, i64>(8)?)
-                        .map_err(|_| Error::Schema)?,
+                    generation: u64::try_from(row.get::<_, i64>(8)?).map_err(|_| Error::Schema)?,
                     local_only: row.get(9)?,
                 },
             });
@@ -533,6 +550,102 @@ impl BudgetStore {
             durable_stopped,
             pending,
         })
+    }
+
+    /// Exact read-only correlation with immutable replay history.
+    /// An absent record is not permission to dispatch or replay.
+    pub(crate) fn coordination_attempt(
+        &self,
+        project: Id,
+        session: Id,
+        revision: Digest,
+        task: u16,
+        attempt: Digest,
+    ) -> Result<Option<CoordinationAttempt>, Error> {
+        use jarvis_core::artifact_contract::coordination_label;
+        let label = coordination_label(revision, task).ok_or(Error::Invalid)?;
+        if attempt == [0; 32] || project == [0; 16] || session == [0; 16] {
+            return Err(Error::Invalid);
+        }
+        let tx = self.guarded.store.db.unchecked_transaction()?;
+        if version(&tx)? != VERSION {
+            return Err(Error::Schema);
+        }
+        let valid_scope: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND project_id=?2)",
+            params![session.as_slice(), project.as_slice()],
+            |row| row.get(0),
+        )?;
+        if !valid_scope {
+            return Err(Error::Conflict);
+        }
+        let current_policy = read_policy(&tx)?;
+        let result = {
+            let mut stmt = tx.prepare(
+                "SELECT w.project_id,w.label,w.attempt,r.state,
+                        b.ram,b.vram,b.generated,b.prompt,b.workers,p.generation,p.local_only
+                 FROM harness_wave_replay w
+                 LEFT JOIN harness_recovery r
+                 ON w.session_id=r.session_id AND w.attempt=r.attempt
+                 LEFT JOIN harness_budget_claim b
+                 ON w.session_id=b.session_id AND w.attempt=b.attempt
+                 LEFT JOIN harness_policy_claim p
+                 ON w.session_id=p.session_id AND w.attempt=p.attempt
+                 WHERE w.session_id=?1 AND (w.attempt=?2 OR w.label=?3) LIMIT 2",
+            )?;
+            let mut rows = stmt.query(params![session.as_slice(), attempt.as_slice(), label])?;
+            if let Some(row) = rows.next()? {
+                let observed_project: Id = row.get(0)?;
+                let observed_label: String = row.get(1)?;
+                let observed_attempt: Digest = row.get(2)?;
+                if observed_project != project
+                    || observed_label != label
+                    || observed_attempt != attempt
+                {
+                    return Err(Error::Conflict);
+                }
+                let state = match row.get::<_, String>(3)?.as_str() {
+                    "unresolved" => AttemptState::Unresolved,
+                    "drained" => AttemptState::Drained,
+                    _ => return Err(Error::Schema),
+                };
+                let demand = Budget {
+                    amount: Amount {
+                        ram: u64::from(row.get::<_, u32>(4)?),
+                        vram: u64::from(row.get::<_, u32>(5)?),
+                        generated: u64::from(row.get::<_, u32>(6)?),
+                        prompt: u64::from(row.get::<_, u32>(7)?),
+                    },
+                    workers: u64::from(row.get::<_, u32>(8)?),
+                };
+                let policy = PolicyStamp {
+                    generation: u64::try_from(row.get::<_, i64>(9)?).map_err(|_| Error::Schema)?,
+                    local_only: row.get(10)?,
+                };
+                let peers = peers_for(&tx, session, attempt)?;
+                if !demand.valid()
+                    || peers.len() as u64 != demand.workers
+                    || policy.generation == 0
+                    || (state == AttemptState::Unresolved && policy != current_policy)
+                    || rows.next()?.is_some()
+                {
+                    return Err(Error::Schema);
+                }
+                Some(CoordinationAttempt {
+                    revision,
+                    task,
+                    attempt,
+                    peers,
+                    demand,
+                    policy,
+                    state,
+                })
+            } else {
+                None
+            }
+        };
+        tx.commit()?;
+        Ok(result)
     }
 
     pub(crate) fn verify_scope(&self, project: Id, session: Id) -> Result<(), Error> {

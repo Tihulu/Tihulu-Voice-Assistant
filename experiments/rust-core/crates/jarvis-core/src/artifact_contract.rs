@@ -85,6 +85,21 @@ fn nonzero(value: Digest) -> bool {
     value != [0; 32]
 }
 
+/// Stable replay label for a trusted plan revision and one task. This is
+/// a correlation key, not a canonical plan hash or admission capability.
+pub fn coordination_label(revision: Digest, task: u16) -> Option<String> {
+    use std::fmt::Write;
+    if !nonzero(revision) || task == 0 {
+        return None;
+    }
+    let mut label = String::from("coord-v1-");
+    for byte in revision {
+        write!(&mut label, "{byte:02x}").ok()?;
+    }
+    write!(&mut label, "-{task}").ok()?;
+    Some(label)
+}
+
 fn valid_artifact(artifact: &Artifact) -> bool {
     nonzero(artifact.schema) && nonzero(artifact.content)
 }
@@ -658,7 +673,7 @@ impl LocalSequence {
             return Err(invalid);
         }
         let task = binding.task;
-        let label = format!("coord-task-{task}");
+        let label = coordination_label(self.checked.revision, task).ok_or(invalid)?;
         let mut keys = self
             .wave
             .reserve(&label, vec![binding.worker], now)
@@ -1581,5 +1596,15 @@ mod tests {
         assert_eq!(seq.view().unwrap()[&2], TaskView::WaitingDependency);
         seq.accept(f.receipt(1), current.policy, 105).unwrap();
         assert_eq!(seq.view().unwrap()[&2], TaskView::Candidate);
+    }
+
+    #[test]
+    fn coordination_labels_separate_plan_revisions_and_tasks() {
+        let label = coordination_label(d(30), 1).unwrap();
+        assert_eq!(label, format!("coord-v1-{}-1", "1e".repeat(32)));
+        assert_ne!(coordination_label(d(31), 1), Some(label.clone()));
+        assert_ne!(coordination_label(d(30), 2), Some(label));
+        assert_eq!(coordination_label(d(0), 1), None);
+        assert_eq!(coordination_label(d(30), 0), None);
     }
 }

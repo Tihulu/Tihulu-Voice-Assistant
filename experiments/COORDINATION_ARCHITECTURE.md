@@ -154,6 +154,25 @@ ownership, authenticated process evidence or integration with LocalSequence.
 Real task-to-attempt linkage, owner-approved receipt persistence, restart
 reconciliation, and physical isolation remain open.
 
+### C3 exact durable attempt correlation
+The shared coordination_label helper encodes a nonzero trusted plan
+revision and task number as a bounded ASCII replay label. LocalSequence
+uses it instead of a task-only label. The existing native v7 BudgetOwner
+can inspect the exact project/session/plan/task/attempt in immutable
+replay history, including drained claims, their original policy, peer
+identities and charged ceilings. Scope, label or attempt disagreement
+is rejected; unresolved records must match the current policy epoch.
+A missing record is not permission to launch; a drained record is not
+accepted artifact evidence. Existing immutable label replay protection
+remains in force. The native tests use the existing synthetic ACP
+GuardedWave admission path with a trusted caller-supplied label.
+The native Jan/Qwen LocalSequence is NOT yet wired to this durable
+transport path. The revision is an opaque reviewed digest, not a
+canonical plan manifest or authentication; a caller can construct a
+label. Actual durable plan/task/receipt admission, owner authentication,
+process cleanup, retries and live model execution remain open.
+No migration, additional database or privilege expansion.
+
 ## 4. Execution and completion
 
 Proposed -> validated -> waiting dependency/approval/resource -> ready

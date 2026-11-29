@@ -180,3 +180,6 @@ Original Rust changes reuse the existing in-repo deadline, HarnessWave and artif
 
 ## Durable recovery inspection checkpoint (2026-11-29)
 Original changes extend the existing native SQLite budget owner and its existing rusqlite dependency. No new upstream code, version, research source or dependency added; existing credits retained.
+
+## Durable attempt correlation checkpoint (2026-11-29)
+Original changes reuse in-repo Rust coordination and native SQLite/rusqlite replay history. No new external source, code or dependency adopted; existing acknowledgements retained.

@@ -2,7 +2,9 @@
 //! Cooperating Linux owner for one private v7 fixture database. One advisory
 //! file lock survives until the last owned wave drops. Not a host-wide lock,
 //! hostile-filesystem sandbox, authorization or process-exit proof.
-use super::guarded::budgeted::{Budget, BudgetStore, Pending, RecoveryView, Usage};
+use super::guarded::budgeted::{
+    Budget, BudgetStore, CoordinationAttempt, Pending, RecoveryView, Usage,
+};
 use super::guarded::{GuardedReplayStore, Peer};
 use super::{Digest, ReplayStore};
 use crate::admission::{AdmissionError, GuardedWave};
@@ -179,6 +181,22 @@ impl BudgetOwner {
             effective_stopped: *stopped || durable.durable_stopped,
             durable,
         })
+    }
+
+    /// Inspect an exact task/plan/attempt correlation under the existing
+    /// exclusive owner. No receipt, reservation or resume permission.
+    pub fn coordination_attempt(
+        &self,
+        project: Id,
+        session: Id,
+        revision: Digest,
+        task: u16,
+        attempt: Digest,
+    ) -> Result<Option<CoordinationAttempt>, Error> {
+        let _stopped = self.stop_gate.lock().map_err(|_| Error::Conflict)?;
+        self.check_path_identity()?;
+        self.store
+            .coordination_attempt(project, session, revision, task, attempt)
     }
 
     fn check_path_identity(&self) -> Result<(), Error> {
