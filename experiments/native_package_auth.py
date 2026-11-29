@@ -82,9 +82,12 @@ class NativeAuthFixture:
         return self.state
 
     def consume_fixture(self, transaction, *, policy_current):
-        if (self.state != "fixture_authorized" or type(transaction) is not SystemTransaction
+        authorized = self.state == "fixture_authorized"
+        # Close the attempt before validating caller-supplied fields, including
+        # invalid transaction objects that raise during canonicalization.
+        self.state = "held"
+        if (not authorized or type(transaction) is not SystemTransaction
                 or transaction.target() != self.target or policy_current is not True):
-            self.state = "held"
             raise Refused("native_transaction_not_permitted")
         self.state = "consumed"
         return ("SIMULATED_ONLY", self.target)
