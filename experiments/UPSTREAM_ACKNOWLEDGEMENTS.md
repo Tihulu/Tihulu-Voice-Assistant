@@ -156,3 +156,6 @@ Documentation research references; no new code reuse or installation:
 - [microsoft/autogen](https://github.com/microsoft/autogen)
 - [temporalio/sdk-rust](https://github.com/temporalio/sdk-rust)
 Role assignment, handoffs, termination and durable workflow design; pin, license and dependency audit pending. Prior owner references retained.
+
+## License confirmation (2026-11-29)
+Free Software Foundation — official GNU AGPLv3 license text and GNU license FAQ, https://www.gnu.org/licenses/agpl-3.0.html ; https://www.gnu.org/licenses/gpl-faq.html . Existing license retained; see LICENSING.md. No new upstream code or dependency adopted.
