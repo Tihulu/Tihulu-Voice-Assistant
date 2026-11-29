@@ -21,4 +21,5 @@ pub mod host_pool;
 pub mod privacy_view;
 pub mod session;
 pub mod synthetic_transport;
+pub mod team_assignment;
 pub mod workspace;
