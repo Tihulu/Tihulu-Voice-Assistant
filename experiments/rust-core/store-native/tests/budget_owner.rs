@@ -843,3 +843,168 @@ fn coordination_attempt_does_not_treat_generic_claim_as_matching_task() {
     );
     assert_eq!(owner.pending().unwrap().len(), 1);
 }
+
+fn coordination_plan() -> jarvis_core::artifact_contract::Checked {
+    use jarvis_core::agent_team::{Compute, Role, Task};
+    use jarvis_core::artifact_contract::{validate, Contract, Pin, Port, Proposal};
+    use jarvis_core::auto_preset::ModelRoute;
+    use jarvis_core::team_assignment::{Assignment, Member, Placement, Work};
+    let pin = Pin {
+        member: 1,
+        definition: [11; 32],
+        model: [12; 32],
+    };
+    let tasks = [1, 2].map(|id| Task {
+        id,
+        role: Role::SoftwareEngineer,
+        model: ModelRoute::Local,
+        compute: Compute::Local,
+        replicas: 1,
+        dependencies: if id == 1 { vec![] } else { vec![1] },
+    });
+    let members = [Member {
+        id: 1,
+        definition: pin.definition,
+        model: pin.model,
+        route: ModelRoute::Local,
+        placement: Placement::Local([13; 32]),
+        allowed: BTreeSet::from([Work::Code]),
+        replicas: 1,
+    }];
+    let assignments = [1, 2].map(|task| Assignment {
+        task,
+        work: Work::Code,
+        primary: 1,
+        reviewer: None,
+    });
+    let contracts = [1, 2].map(|task| Contract {
+        task,
+        role: Role::SoftwareEngineer,
+        work: Work::Code,
+        primary: pin,
+        reviewer: None,
+        acceptance: [14; 32],
+        write_namespace: Some([15; 32]),
+        inputs: vec![],
+        outputs: vec![Port {
+            slot: [20 + task as u8; 32],
+            schema: [16; 32],
+        }],
+    });
+    validate(Proposal {
+        revision: [21; 32],
+        tasks: &tasks,
+        members: &members,
+        assignments: &assignments,
+        contracts: &contracts,
+        external: &BTreeMap::new(),
+        max_items: 2,
+        targets: &BTreeSet::from([[13; 32]]),
+    })
+    .unwrap()
+}
+
+fn coordination_binding(m: &Manifest, task: u16) -> jarvis_core::artifact_contract::LocalBinding<'_> {
+    use jarvis_core::artifact_contract::{LocalBinding, Pin};
+    let mut worker = worker(m);
+    worker.demand.worker = format!("task-{task}");
+    LocalBinding {
+        task,
+        pin: Pin {
+            member: 1,
+            definition: [11; 32],
+            model: [12; 32],
+        },
+        worker,
+    }
+}
+
+#[test]
+fn checked_root_admission_uses_existing_durable_budget_and_replay() {
+    use jarvis_store_fixture::replay::guarded::budgeted::AttemptState;
+    let f = Fixture::new();
+    let checked = coordination_plan();
+    let m = manifest();
+    let id = identity(P, S, 7);
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).unwrap();
+    let mut wave = owner.wave(runtime(), P, S).unwrap();
+    let keys = wave
+        .prepare_coordination_root(&checked, coordination_binding(&m, 1), m.pin, id, 100)
+        .unwrap();
+    assert_eq!(keys.len(), 1);
+    assert_eq!(wave.snapshot().reserved, demand());
+    let pending = owner
+        .coordination_attempt(P, S, [21; 32], 1, id.attempt)
+        .unwrap()
+        .unwrap();
+    assert_eq!(pending.state, AttemptState::Unresolved);
+    assert_eq!(pending.demand.amount, demand());
+    drop(wave);
+    drop(owner);
+    let mut owner = BudgetOwner::reopen(&f.0).unwrap();
+    assert_eq!(
+        owner.coordination_attempt(P, S, [21; 32], 1, id.attempt),
+        Ok(Some(pending))
+    );
+    assert!(matches!(
+        owner.wave(runtime(), P, S),
+        Err(AdmissionError::Busy)
+    ));
+    owner
+        .observe_drained(S, id.attempt, &[(id.worker, id.connection)])
+        .unwrap();
+    let mut wave = owner.wave(runtime(), P, S).unwrap();
+    let next = identity(P, S, 8);
+    assert!(wave
+        .prepare_coordination_root(&checked, coordination_binding(&m, 1), m.pin, next, 100)
+        .is_err());
+    assert!(owner.pending().unwrap().is_empty());
+    assert_eq!(owner.usage().unwrap().held_and_charged.amount.generated, 16);
+}
+
+#[test]
+fn checked_root_admission_refuses_dependencies_scope_pin_and_capability_drift() {
+    let f = Fixture::new();
+    let checked = coordination_plan();
+    let m = manifest();
+    let id = identity(P, S, 7);
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).unwrap();
+    let mut wave = owner.wave(runtime(), P, S).unwrap();
+    assert!(matches!(
+        wave.prepare_coordination_root(&checked, coordination_binding(&m, 2), m.pin, id, 100),
+        Err(AdmissionError::Invalid)
+    ));
+    assert!(matches!(
+        wave.prepare_coordination_root(&checked, coordination_binding(&m, 1), [99; 32], id, 100),
+        Err(AdmissionError::Invalid)
+    ));
+    let mut binding = coordination_binding(&m, 1);
+    binding.pin.model = [99; 32];
+    assert!(matches!(
+        wave.prepare_coordination_root(&checked, binding, m.pin, id, 100),
+        Err(AdmissionError::Invalid)
+    ));
+    let other = identity(Q, S, 7);
+    assert!(matches!(
+        wave.prepare_coordination_root(&checked, coordination_binding(&m, 1), m.pin, other, 100),
+        Err(AdmissionError::Invalid)
+    ));
+    let mut broader = manifest();
+    broader.supported.insert(Capability::History);
+    assert!(matches!(
+        wave.prepare_coordination_root(
+            &checked,
+            coordination_binding(&broader, 1),
+            broader.pin,
+            id,
+            100
+        ),
+        Err(AdmissionError::Invalid)
+    ));
+    assert!(owner.pending().unwrap().is_empty());
+    assert_eq!(wave.snapshot().reserved, Amount::default());
+    assert_eq!(
+        owner.usage().unwrap().held_and_charged.amount,
+        Amount::default()
+    );
+}
