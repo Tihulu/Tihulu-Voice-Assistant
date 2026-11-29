@@ -213,3 +213,6 @@ Official Crossref REST API metadata documentation https://www.crossref.org/docum
 
 ## TimesFM forecast checkpoint (2026-11-29)
 Google Research TimesFM official repository https://github.com/google-research/timesfm ; 2.5 model card https://huggingface.co/google/timesfm-2.5-200m-pytorch ; 3.0 license https://huggingface.co/google/timesfm-3.0-pytorch/blob/main/LICENSE . Consulted for interface, bounds and license design. No copied code, model weights, package or dependency adopted; 3.0 weights restricted to non-commercial/non-production use. Original AGPL-3.0-only fixture.
+
+## Dynamic Market discovery checkpoint (2026-11-29)
+Official PyPI JSON API https://docs.pypi.org/api/json/ ; PyPI yanking https://docs.pypi.org/project-management/yanking/ ; GitHub releases REST https://docs.github.com/en/rest/releases/releases ; Hugging Face Hub API https://huggingface.co/docs/huggingface_hub/en/package_reference/hf_api . Consulted for read-only source design. No upstream code or dependency adopted, no runtime fetch or package installation. Original AGPL-3.0-only metadata fixture.
