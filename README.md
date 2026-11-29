@@ -80,3 +80,5 @@ for credit obligations.
 Installation and release instructions must correspond to an accepted release
 or explicitly identified candidate. No new production installation command
 is asserted by this experimental README.
+
+Experimental Science catalog: QFitsView and DPUSER optional private FITS/image/cube/analysis proposals; see [Science & Research](experiments/SCIENCE_RESEARCH.md). Catalog only, no automatic installation or execution; ESO qfits legacy reference separate.
