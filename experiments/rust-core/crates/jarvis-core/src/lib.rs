@@ -22,6 +22,7 @@ pub mod deadline;
 pub mod harness;
 pub mod harness_wave;
 pub mod host_pool;
+pub mod paper_studio;
 pub mod privacy_view;
 pub mod session;
 pub mod synthetic_transport;
