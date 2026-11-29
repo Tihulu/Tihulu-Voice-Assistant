@@ -156,7 +156,7 @@ pub fn write_verified(file: &mut std::fs::File, settings: Settings) -> Result<()
     use std::io::{Read, Seek, SeekFrom, Write};
     use std::os::unix::fs::MetadataExt;
     let meta = file.metadata().map_err(|_| Error::Invalid)?;
-    if !meta.is_file() || meta.len() != 0 || meta.nlink() != 1 || meta.mode() & 0o777 != 0o600 {
+    if !meta.is_file() || meta.len() != 0 || meta.nlink() != 1 || meta.mode() & 0o7777 != 0o600 {
         return Err(Error::Invalid);
     }
     let text = settings.text();
@@ -244,10 +244,8 @@ mod tests {
     fn verified_file_is_readable_and_never_overwritten() {
         use std::fs::{self, OpenOptions};
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-        let dir = std::env::temp_dir().join(format!(
-            "jarvis-config-text-{}",
-            std::process::id()
-        ));
+        let name = format!("jarvis-config-text-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
         let mut builder = fs::DirBuilder::new();
         builder.mode(0o700).create(&dir).unwrap();
         let path = dir.join("snapshot.json");
@@ -263,6 +261,39 @@ mod tests {
         assert_eq!(parse(&prior), Ok(original()));
         assert_eq!(write_verified(&mut file, original()), Err(Error::Invalid));
         assert_eq!(fs::read(&path).unwrap(), prior);
+        drop(file);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn refuses_public_or_hardlinked_file_without_writing() {
+        use std::fs::{self, OpenOptions};
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+        let name = format!("jarvis-config-text-refuse-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let mut builder = fs::DirBuilder::new();
+        builder.mode(0o700).create(&dir).unwrap();
+        let path = dir.join("snapshot.json");
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .unwrap();
+        file.set_permissions(fs::Permissions::from_mode(0o644))
+            .unwrap();
+        assert_eq!(write_verified(&mut file, original()), Err(Error::Invalid));
+        assert_eq!(file.metadata().unwrap().len(), 0);
+        file.set_permissions(fs::Permissions::from_mode(0o600))
+            .unwrap();
+        let link = dir.join("other");
+        fs::hard_link(&path, &link).unwrap();
+        assert_eq!(write_verified(&mut file, original()), Err(Error::Invalid));
+        assert_eq!(file.metadata().unwrap().len(), 0);
+        fs::remove_file(link).unwrap();
+        write_verified(&mut file, original()).unwrap();
         drop(file);
         fs::remove_dir_all(dir).unwrap();
     }
