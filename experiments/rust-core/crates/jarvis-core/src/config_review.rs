@@ -227,7 +227,11 @@ pub struct Settings {
     pub values: BTreeMap<Digest, Digest>,
 }
 
-pub fn check_settings_diff(review: &Review, before: &Settings, after: &Settings) -> Result<(), Error> {
+pub fn check_settings_diff(
+    review: &Review,
+    before: &Settings,
+    after: &Settings,
+) -> Result<(), Error> {
     let choices = resolved(review)?;
     if before.revision != review.current
         || after.revision != review.candidate
@@ -677,6 +681,52 @@ mod tests {
                 setup.consume(&mut registry, &receipt, &obs, backup, 3),
                 Err(ApprovalError::Review(expected))
             );
+            assert_eq!(setup.phase(&registry), Ok(Phase::Closed));
+        }
+    }
+
+    #[test]
+    fn expired_cancelled_and_foreign_approval_cannot_be_used() {
+        use crate::approval::{Phase, Registry};
+        let (r, before, after, binding) = setting_review();
+        let obs = SetupObservation {
+            review: &r,
+            before: &before,
+            after: &after,
+            binding,
+            policy: r.policy,
+        };
+        let backup = Backup {
+            config: r.current,
+            snapshot: [40; 32],
+            verified: true,
+        };
+        for cancel in [false, true] {
+            let mut registry = Registry::new(r.policy, 1).unwrap();
+            let setup = ReviewedSetup::register(
+                &mut registry,
+                [31; 32],
+                r.clone(),
+                before.clone(),
+                after.clone(),
+                binding,
+                1,
+            )
+            .unwrap();
+            let mut other = Registry::new(r.policy, 1).unwrap();
+            let other_key = other.register([31; 32], binding, r.policy, 1).unwrap();
+            let foreign = other.approve(&other_key, &binding, r.policy, 2).unwrap();
+            let receipt = setup.approve(&mut registry, &obs, 2).unwrap();
+            assert!(setup
+                .consume(&mut registry, &foreign, &obs, backup, 3)
+                .is_err());
+            assert_eq!(setup.phase(&registry), Ok(Phase::Approved));
+            if cancel {
+                setup.cancel(&mut registry).unwrap();
+            }
+            assert!(setup
+                .consume(&mut registry, &receipt, &obs, backup, 100)
+                .is_err());
             assert_eq!(setup.phase(&registry), Ok(Phase::Closed));
         }
     }
