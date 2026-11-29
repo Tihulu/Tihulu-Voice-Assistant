@@ -81,6 +81,12 @@ adds preset/coordinator/team/compute selectors to ordinary chat, custom
 role definitions, per-session revision and scope, and queue/replica controls.
 Science roles are optional. Auto 1 is opt-in and does not alter other profiles.
 
+## Voice-first compact chat
+Use compact preset/coordinator controls and an advanced drawer rather
+than permanent full settings. Define agent/host/compute/voice profiles
+in their respective portals. See [Harness roadmap](HARNESS_UPSTREAM_ROADMAP.md).
+Voice and text use the same policy and session.
+
 ## Documentation maintenance (owner requirement)
 Each development PR/checkpoint updates root README and/or relevant
 linked Markdown where user-visible scope, behavior, command, setup,

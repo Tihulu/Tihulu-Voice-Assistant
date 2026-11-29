@@ -168,10 +168,7 @@ mod tests {
     #[test]
     fn missing_duplicate_and_cyclic_dependencies_refused() {
         let hosts = BTreeSet::from([[1; 32]]);
-        assert_eq!(
-            plan(&[task(1, vec![2])], 2, &hosts),
-            Err(Error::Dependency)
-        );
+        assert_eq!(plan(&[task(1, vec![2])], 2, &hosts), Err(Error::Dependency));
         assert_eq!(
             plan(&[task(1, vec![2]), task(2, vec![1])], 4, &hosts),
             Err(Error::Cycle)

@@ -23,6 +23,12 @@ hard host restrictions or issue grants. Existing profiles use existing
 policy, not Auto 1's rules. Keep current local Jan/Qwen host executor
 eligibility until separately verified and approved.
 
+## Compact chat and voice entry
+Use compact preset/coordinator selectors and an optional advanced drawer.
+Reusable agents, SSH hosts, HPC profiles and voice settings are defined in
+separate portals. Voice and text share the same session and coordinator;
+see [Harness roadmap](HARNESS_UPSTREAM_ROADMAP.md). No extra authority.
+
 ## Tihulu-Jarvis-Auto 1 (owner-specified)
 
 | Chain | Shell |

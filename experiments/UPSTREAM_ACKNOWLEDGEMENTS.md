@@ -136,3 +136,15 @@ No new external community or third-party dependency was used in this checkpoint;
 
 ## General agent orchestration and Auto 1 checkpoint (2026-11-29)
 Original Rust fixtures and documentation extend existing in-repo harness, budget and privacy references; no new external community code or dependency used. Keep existing credits and release audit.
+
+## Harness roadmap and compact voice-first chat (2026-11-29)
+Rechecked Agent Orchestration Setup, CLI-Anything, ACP Rust SDK and OpenHands SDK README evidence is recorded in HARNESS_UPSTREAM_ROADMAP.md. New candidates and research references (no installation, source reuse or full audit):
+- [agentclientprotocol/rust-sdk](https://github.com/agentclientprotocol/rust-sdk)
+- [modelcontextprotocol/rust-sdk](https://github.com/modelcontextprotocol/rust-sdk)
+- [tinyhumansai/tinyagents](https://github.com/tinyhumansai/tinyagents)
+- [oops-rs/basis](https://github.com/oops-rs/basis)
+- [MarkNygaard/ai-harness](https://github.com/MarkNygaard/ai-harness)
+- [AwakenWorks/awaken](https://github.com/AwakenWorks/awaken)
+- [kubernetes-sigs/agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox)
+- [google/gvisor](https://github.com/google/gvisor)
+Exact releases, licenses and actual adoption pending. No external code copied.
