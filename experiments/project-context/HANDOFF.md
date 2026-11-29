@@ -50,7 +50,7 @@ No credentials, arbitrary user data, conversation exports, binary models or
 environment files in this checkpoint. Even vectors can leak information:
 do not export private material without explicit authorization.
 lexical_index.cjs implements deterministic Unicode normalization, overlapping
-40-line chunks/32-line stride, sparse vectors and cosine ranking. Build/query
+40-line chunks/32-line stride, sparse vectors and query-bin coverage first, cosine ranking second. Build/query
 are pure; no network or process calls. Model/provider independent JSON.
 To query with Node locally:
 ```sh
@@ -65,3 +65,5 @@ files, ACL/sensitivity, content digest, local vector store and portable export.
 Do not mix embeddings from different models or send private code to cloud.
 Add verified current source, decisions, unresolved bugs, CI evidence and
 accepted GUI requirements at every checkpoint; retain previous pinned snapshots.
+
+Index checkpoint: 23 explicitly selected files, 113 chunks (14 docs initially; 9 docs/code added). Five real retrieval smoke queries: Darling runner compatibility, portable vector index, TimesFM forecast quantiles, voice attachment onboarding, citation manuscript evidence. Initial cosine-only ranking gave a false-positive top hit for Darling; corrected with multi-term coverage priority and regression test. Still lexical and collision-prone; not semantic accuracy certification. 16 reference assertions PASS in V8. Actual source refs in JSON intentionally precede the index commit; no self-reference. Rebuild selected corpus on later checkpoints; full source/issue corpus and local neural embeddings remain HOLD.
