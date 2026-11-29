@@ -121,6 +121,57 @@ pub fn check(
     Ok(())
 }
 
+/// Join the existing DAG and assignment fixtures before presenting a plan.
+/// No reservations, execution or grants. Member capacities are per proposed
+/// wave; actual admission still belongs to the existing runtime ledger.
+pub fn check_plan(
+    tasks: &[crate::agent_team::Task],
+    members: &[Member],
+    assignments: &[Assignment],
+    max_items: u16,
+    approved_targets: &BTreeSet<Digest>,
+) -> Result<Vec<Vec<u16>>, Error> {
+    use crate::agent_team::Compute;
+    check(members, assignments, max_items, approved_targets)?;
+    let waves = crate::agent_team::plan(tasks, max_items, approved_targets)
+        .map_err(|_| Error::Invalid)?;
+    if tasks.len() != assignments.len() {
+        return Err(Error::Unassigned);
+    }
+    let by_task: BTreeMap<_, _> = tasks.iter().map(|t| (t.id, t)).collect();
+    let by_member: BTreeMap<_, _> = members.iter().map(|m| (m.id, m)).collect();
+    let routing: BTreeMap<_, _> = assignments.iter().map(|a| (a.task, a)).collect();
+    for a in assignments {
+        let task = by_task.get(&a.task).ok_or(Error::Unassigned)?;
+        let member = by_member.get(&a.primary).ok_or(Error::Unassigned)?;
+        if task.model != member.route {
+            return Err(Error::Placement);
+        }
+        let compatible = match (task.compute, member.placement) {
+            (Compute::None, _) | (Compute::Local, Placement::Local(_)) => true,
+            (Compute::Ssh(a), Placement::Ssh(b)) => a == b,
+            _ => false,
+        };
+        if !compatible {
+            return Err(Error::Placement);
+        }
+    }
+    for wave in &waves {
+        let mut usage = BTreeMap::<u16, u16>::new();
+        for id in wave {
+            let a = routing.get(id).ok_or(Error::Unassigned)?;
+            let task = by_task.get(id).ok_or(Error::Unassigned)?;
+            let member = by_member.get(&a.primary).ok_or(Error::Unassigned)?;
+            let count = usage.entry(a.primary).or_default();
+            *count = count.checked_add(task.replicas).ok_or(Error::Limit)?;
+            if *count > member.replicas {
+                return Err(Error::Limit);
+            }
+        }
+    }
+    Ok(waves)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,6 +271,71 @@ mod tests {
                 &hosts,
             ),
             Err(Error::Conflict)
+        );
+    }
+
+    fn dag_task(id: u16, dependencies: Vec<u16>) -> crate::agent_team::Task {
+        crate::agent_team::Task {
+            id,
+            role: crate::agent_team::Role::SimulationEngineer,
+            model: ModelRoute::Local,
+            compute: crate::agent_team::Compute::Ssh([3; 32]),
+            replicas: 2,
+            dependencies,
+        }
+    }
+
+    #[test]
+    fn joined_plan_requires_every_task_and_exact_remote_target() {
+        let mut worker = member(1, Work::Compute);
+        worker.placement = Placement::Ssh([3; 32]);
+        worker.replicas = 2;
+        let task = dag_task(1, vec![]);
+        let a = Assignment {
+            task: 1,
+            work: Work::Compute,
+            primary: 1,
+            reviewer: None,
+        };
+        let hosts = BTreeSet::from([[3; 32], [4; 32]]);
+        assert_eq!(
+            check_plan(&[task.clone()], &[worker.clone()], &[a], 4, &hosts),
+            Ok(vec![vec![1]])
+        );
+        assert_eq!(
+            check_plan(&[task.clone()], &[worker.clone()], &[], 4, &hosts),
+            Err(Error::Unassigned)
+        );
+        worker.placement = Placement::Ssh([4; 32]);
+        assert_eq!(
+            check_plan(&[task], &[worker], &[a], 4, &hosts),
+            Err(Error::Placement)
+        );
+    }
+
+    #[test]
+    fn joined_plan_rejects_overbooked_wave_but_accepts_sequential_reuse() {
+        let mut worker = member(1, Work::Compute);
+        worker.placement = Placement::Ssh([3; 32]);
+        worker.replicas = 2;
+        let a = Assignment {
+            task: 1,
+            work: Work::Compute,
+            primary: 1,
+            reviewer: None,
+        };
+        let assignments = [a, Assignment { task: 2, ..a }];
+        let hosts = BTreeSet::from([[3; 32]]);
+        let members = [worker];
+        let tasks = [dag_task(1, vec![]), dag_task(2, vec![])];
+        assert_eq!(
+            check_plan(&tasks, &members, &assignments, 4, &hosts),
+            Err(Error::Limit)
+        );
+        let tasks = [dag_task(1, vec![]), dag_task(2, vec![1])];
+        assert_eq!(
+            check_plan(&tasks, &members, &assignments, 4, &hosts),
+            Ok(vec![vec![1], vec![2]])
         );
     }
 }
