@@ -10,12 +10,19 @@ const validRows = rows => Array.isArray(rows) && rows.length <= 256 &&
   rows.every(r => r && Number.isInteger(r.id) && r.id > 0 && r.id <= 65535 && E.includes(r.evidence)) &&
   new Set(rows.map(r=>r.id)).size === rows.length;
 const eligible = r => ["AbstractReviewed","FullTextReviewed"].includes(r.evidence);
+function bindChoices(identity, entries=[]) {
+  const map=new Map(entries);
+  Object.defineProperty(map,"identity",{value:Object.freeze({...identity})});
+  return map;
+}
 function project(review, live, choices) {
   const rows = review?.rows;
   const current = !!(live?.connected === true && live?.reviewVisible === true &&
     same(review?.identity,live?.identity) && validRows(rows));
   if (!current) return {state:"Held",rows:[],canPreview:false,accepted:0,reason:"Review unavailable or changed"};
-  const selected = choices instanceof Map ? choices : new Map();
+  if (!(choices instanceof Map) || !same(choices.identity,review.identity))
+    return {state:"Held",rows:[],canPreview:false,accepted:0,reason:"Decisions belong to another review"};
+  const selected = choices;
   const known = new Set(rows.map(r=>r.id));
   const foreign = [...selected.keys()].some(id=>!known.has(id));
   const mapped = rows.map(r=>{
@@ -36,7 +43,7 @@ function choose(review,live,choices,id,decision) {
   const p=project(review,live,choices);
   const row=p.rows.find(r=>r.id===id);
   if(!row||!D.includes(decision)||!row["can"+decision]) return null;
-  const next=new Map(choices instanceof Map?choices:[]);
+  const next=bindChoices(review.identity,choices);
   next.set(id,decision);
   return next;
 }
@@ -64,7 +71,7 @@ function runChecks(){
   const review={identity,rows};
   const live={identity,connected:true,reviewVisible:true,canDecide:true,canRequestPreview:true,
     canRequestFinalReview:true,diffId:"D1"};
-  const none=new Map(), choices=new Map([[1,"Reject"],[2,"Accept"],[3,"Later"],[4,"Reject"]]);
+  const none=bindChoices(identity), choices=bindChoices(identity,[[1,"Reject"],[2,"Accept"],[3,"Later"],[4,"Reject"]]);
   check(project(review,live,none).missing===4,"no implicit choice");
   check(!previewIntent(review,live,none),"incomplete blocked");
   check(choose(review,live,none,1,"Accept")===null,"metadata blocked");
@@ -81,9 +88,9 @@ function runChecks(){
   const intent=previewIntent(review,live,choices);
   check(intent.kind==="RequestCitationDiff","preview is not mutation");
   check(intent.decisions.length===4,"every decision sent");
-  check(!previewIntent(review,live,new Map([...choices,[99,"Later"]])),"foreign decision blocked");
-  check(!previewIntent(review,live,new Map([...choices,[1,"Accept"]])),"invalid acceptance blocked");
-  check(!previewIntent(review,live,new Map(rows.map(r=>[r.id,"Reject"]))),"empty accepted subset no edit");
+  check(!previewIntent(review,live,bindChoices(identity,[...choices,[99,"Later"]])),"foreign decision blocked");
+  check(!previewIntent(review,live,bindChoices(identity,[...choices,[1,"Accept"]])),"invalid acceptance blocked");
+  check(!previewIntent(review,live,bindChoices(identity,rows.map(r=>[r.id,"Reject"]))),"empty accepted subset no edit");
   check(!previewIntent(review,{...live,canRequestPreview:false},choices),"owner preview gate");
   for(const k of Object.keys(identity)){
     check(!previewIntent(review,{...live,identity:{...identity,[k]:"new"}},choices),"drift "+k);
@@ -92,16 +99,21 @@ function runChecks(){
   check(!previewIntent(review,{...live,reviewVisible:false},choices),"hidden review");
   check(!previewIntent({...review,rows:[rows[0],rows[0]]},live,choices),"duplicate id");
   check(!previewIntent({...review,rows:[{id:1,evidence:"unknown"}]},live,choices),"unknown evidence");
+  const nextIdentity={...identity,review:"Q2"};
+  check(!previewIntent({...review,identity:nextIdentity},{...live,identity:nextIdentity},choices),"old choices cannot carry into reused ids");
+  check(!choose({...review,identity:nextIdentity},{...live,identity:nextIdentity},choices,2,"Accept"),"stale decisions cannot be extended");
+  check(project({...review,identity:nextIdentity},{...live,identity:nextIdentity},bindChoices(nextIdentity)).missing===4,"fresh review explicitly resets choices");
+  check(!previewIntent(review,live,new Map(choices)),"unbound choices blocked");
   const diff={identity,decisions:intent.decisions,diffId:"D1",visible:true};
   check(diffPresentation(review,live,choices,diff).visible,"current diff");
   check(diffPresentation(review,live,choices,diff).intent.kind==="RequestFinalCitationReview","review only");
   check(!diffPresentation(review,live,choices,{...diff,diffId:"D0"}).visible,"old diff");
-  check(!diffPresentation(review,live,new Map([...choices,[3,"Accept"]]),diff).visible,"changed choices");
+  check(!diffPresentation(review,live,bindChoices(identity,[...choices,[3,"Accept"]]),diff).visible,"changed choices");
   check(!diffPresentation(review,live,choices,{...diff,visible:false}).visible,"revoked diff");
   check(!diffPresentation(review,{...live,canRequestFinalReview:false},choices,diff).intent,"approval gate");
   check(!diffPresentation(review,{...live,connected:false},choices,diff).visible,"disconnect hides diff");
   for(const a of [null,...D])for(const b of [null,...D])for(const c of [null,...D])for(const d of [null,...D]){
-    const vector=[a,b,c,d], map=new Map(vector.flatMap((v,i)=>v===null?[]:[[i+1,v]]));
+    const vector=[a,b,c,d], map=bindChoices(identity,vector.flatMap((v,i)=>v===null?[]:[[i+1,v]]));
     for(const connected of [true,false])for(const canRequestPreview of [true,false]){
       const expected=connected&&canRequestPreview&&vector.every(v=>v!==null)&&a!=="Accept"&&d!=="Accept"&&(b==="Accept"||c==="Accept");
       if(!!previewIntent(review,{...live,connected,canRequestPreview},map)!==expected)throw Error("matrix");
@@ -110,5 +122,5 @@ function runChecks(){
   }
   return {named:n,matrix};
 }
-if(typeof module!=="undefined")module.exports={project,choose,previewIntent,diffPresentation,runChecks};
+if(typeof module!=="undefined")module.exports={bindChoices,project,choose,previewIntent,diffPresentation,runChecks};
 if(typeof require!=="undefined"&&require.main===module)console.log(JSON.stringify(runChecks()));
