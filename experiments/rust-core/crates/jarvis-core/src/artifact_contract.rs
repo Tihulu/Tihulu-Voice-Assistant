@@ -302,7 +302,10 @@ impl OwnerPhase {
     }
 
     fn owns_namespace(self) -> bool {
-        matches!(self, Self::Running(_) | Self::Draining(_) | Self::Unknown(_))
+        matches!(
+            self,
+            Self::Running(_) | Self::Draining(_) | Self::Unknown(_)
+        )
     }
 }
 
@@ -712,7 +715,10 @@ mod tests {
             checked.owner_view(d(30), false, &rows, &[]),
             Err(Error::Contract)
         );
-        let rows = owner_rows(OwnerPhase::FailedDrained(d(41)), OwnerPhase::CancelledDrained(d(41)));
+        let rows = owner_rows(
+            OwnerPhase::FailedDrained(d(41)),
+            OwnerPhase::CancelledDrained(d(41)),
+        );
         assert_eq!(
             checked.owner_view(d(30), false, &rows, &[]),
             Err(Error::Receipt)
