@@ -54,6 +54,23 @@ under existing ledger. Role-definition digest/actual model binding,
 reviewer capacity, artifact/effect conflict checking, exact cost and
 durable lifecycle still require real integration. No readiness claim.
 
+### Artifact contracts — C2 initial reference
+The Rust artifact_contract module joins the DAG and assignment preflight
+with exact role/work and primary/reviewer definition/model pins, unique
+logical output slots, immutable external inputs and explicit producer
+edges with matching schemas. Every task needs an acceptance digest and
+at least one declared output (a report/receipt is a valid deliverable).
+Dependency readiness requires trusted accepted receipts and separately
+supplied exact owner attempt identities, matching plan revision,
+acceptance, pins and input/output content hashes; no downstream release
+on a bare completion claim. This is read-only and does not prove
+filesystem isolation, real hashes, independent review, drain or grant.
+Plan revision and acceptance digests are trusted opaque labels here,
+not computed canonical manifests. Actual durable owner integration,
+write leases, authenticated receipts and per-attempt reservation remain
+open. Reviewer must have a distinct definition as a conservative
+fixture rule; separate context/evidence and real identity still needed.
+
 ## 4. Execution and completion
 
 Proposed -> validated -> waiting dependency/approval/resource -> ready
