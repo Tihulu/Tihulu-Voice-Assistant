@@ -88,12 +88,12 @@ class CatalogView(Gtk.Box):
     def _refresh(self, *_args):
         prior = self.list.get_selected_row()
         selected = self._rows.get(prior)
-        terms = self.search.get_text().casefold().split()
+        terms = self.search.get_text().replace("_", " ").casefold().split()
         domain = self.domains[self.category.get_selected()]
         self._rebuilding = True
         try:
-            while self.list.get_first_child() is not None:
-                self.list.remove(self.list.get_first_child())
+            for row in tuple(self._rows):
+                self.list.remove(row)
             self._rows.clear()
             for t in self._records:
                 haystack = " ".join((t.adapter, t.intent, t.operation, t.domain))
