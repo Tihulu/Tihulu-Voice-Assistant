@@ -123,7 +123,7 @@ pub fn validate(p: Proposal<'_>) -> Result<Checked, Error> {
     for c in p.contracts {
         let t = tasks.get(&c.task).ok_or(Error::Contract)?;
         let a = routing.get(&c.task).ok_or(Error::Contract)?;
-        if contracts.insert(c.task, c.clone()).is_some()
+        if contracts.contains_key(&c.task)
             || c.role != t.role
             || c.work != a.work
             || !nonzero(c.acceptance)
@@ -147,6 +147,7 @@ pub fn validate(p: Proposal<'_>) -> Result<Checked, Error> {
             }
             _ => return Err(Error::Pin),
         }
+        contracts.insert(c.task, c.clone());
         for port in &c.outputs {
             if !nonzero(port.slot)
                 || !nonzero(port.schema)
@@ -239,9 +240,7 @@ impl Checked {
                 }
                 for input in &c.inputs {
                     let slot = input.port.slot;
-                    if r.inputs.get(&slot) != artifacts.get(&slot)
-                        || !r.inputs.contains_key(&slot)
-                    {
+                    if r.inputs.get(&slot) != artifacts.get(&slot) || !r.inputs.contains_key(&slot) {
                         return Err(Error::Receipt);
                     }
                 }
@@ -435,5 +434,32 @@ mod tests {
         let mut r = f.receipt(2);
         r.attempt = f.receipt(1).attempt;
         assert_eq!(checked.ready(&[f.receipt(1), r]), Err(Error::Receipt));
+    }
+
+    #[test]
+    fn receipt_schema_acceptance_and_pin_drift_are_refused() {
+        let f = Fixture::new();
+        let checked = f.check().unwrap();
+        let mut r = f.receipt(1);
+        r.outputs.get_mut(&d(11)).unwrap().schema = d(5);
+        assert_eq!(checked.ready(&[r]), Err(Error::Receipt));
+        let mut r = f.receipt(1);
+        r.acceptance = d(7);
+        assert_eq!(checked.ready(&[r]), Err(Error::Receipt));
+        let mut r = f.receipt(1);
+        r.primary.definition = d(7);
+        assert_eq!(checked.ready(&[r]), Err(Error::Receipt));
+    }
+
+    #[test]
+    fn role_work_and_duplicate_contract_drift_are_refused() {
+        let mut f = Fixture::new();
+        f.contracts[1].role = Role::Tester;
+        assert_eq!(f.check().unwrap_err(), Error::Contract);
+        f.contracts[1].role = Role::SoftwareEngineer;
+        f.contracts[1].work = Work::Test;
+        assert_eq!(f.check().unwrap_err(), Error::Contract);
+        f.contracts[1] = f.contracts[0].clone();
+        assert_eq!(f.check().unwrap_err(), Error::Contract);
     }
 }
