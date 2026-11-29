@@ -8,6 +8,7 @@ pub mod acp_v1;
 pub mod agent_team;
 pub mod approval;
 pub mod approval_broker;
+pub mod artifact_contract;
 pub mod auto_disclosure;
 pub mod auto_preset;
 pub mod budget;
