@@ -457,7 +457,6 @@ impl Checked {
         request: FirstWave<'_>,
         bindings: Vec<LocalBinding<'_>>,
     ) -> Result<Vec<crate::harness_wave::WorkerKey>, AdmissionError> {
-        use crate::harness::{Capability, Kind, Protocol, Route};
         let invalid = AdmissionError::Preflight;
         if request.revision != self.revision
             || !wave.fresh_scoped(request.project, request.session)
@@ -476,23 +475,9 @@ impl Checked {
         let mut seen = BTreeSet::new();
         let mut workers = Vec::with_capacity(bindings.len());
         for b in bindings {
-            let c = self.contracts.get(&b.task).ok_or(invalid)?;
-            let manifest = b.worker.current.manifest;
             if !seen.insert(b.task)
-                || !self.local_tasks.contains(&b.task)
                 || views.get(&b.task) != Some(&TaskView::Candidate)
-                || b.pin != c.primary
-                || b.worker.current.policy != request.policy
-                || request.reviewed_harnesses.get(&b.task) != Some(&manifest.pin)
-                || !nonzero(manifest.pin)
-                || manifest.kind != Kind::NativeJanQwen
-                || manifest.protocol != Protocol::NativeV1
-                || manifest.route != Route::Local
-                || b.worker.demand.worker != format!("task-{}", b.task)
-                || !b.worker.plan.requests(Capability::Chat)
-                || b.worker.plan.requests(Capability::HostShell)
-                || b.worker.plan.requests(Capability::IsolatedWork)
-                || b.worker.plan.requests(Capability::ObserveTerminal)
+                || !self.local_binding_valid(&b, request.policy, request.reviewed_harnesses)
             {
                 return Err(invalid);
             }
@@ -500,6 +485,32 @@ impl Checked {
         }
         wave.reserve(request.attempt, workers, request.now)
             .map_err(AdmissionError::Runtime)
+    }
+
+    fn local_binding_valid(
+        &self,
+        b: &LocalBinding<'_>,
+        policy: crate::harness_wave::PolicyStamp,
+        reviewed: &BTreeMap<u16, Digest>,
+    ) -> bool {
+        use crate::harness::{Capability, Kind, Protocol, Route};
+        let Some(c) = self.contracts.get(&b.task) else {
+            return false;
+        };
+        let manifest = b.worker.current.manifest;
+        self.local_tasks.contains(&b.task)
+            && b.pin == c.primary
+            && b.worker.current.policy == policy
+            && reviewed.get(&b.task) == Some(&manifest.pin)
+            && nonzero(manifest.pin)
+            && manifest.kind == Kind::NativeJanQwen
+            && manifest.protocol == Protocol::NativeV1
+            && manifest.route == Route::Local
+            && b.worker.demand.worker == format!("task-{}", b.task)
+            && b.worker.plan.requests(Capability::Chat)
+            && !b.worker.plan.requests(Capability::HostShell)
+            && !b.worker.plan.requests(Capability::IsolatedWork)
+            && !b.worker.plan.requests(Capability::ObserveTerminal)
     }
 }
 
