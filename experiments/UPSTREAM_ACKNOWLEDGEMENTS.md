@@ -210,3 +210,6 @@ Overleaf official Git integration and source/PDF download documentation: https:/
 
 ## Citation Assistant checkpoint (2026-11-29)
 Official Crossref REST API metadata documentation https://www.crossref.org/documentation/retrieve-metadata/rest-api ; SciX search documentation https://scixplorer.org/scixhelp/search-scix/ and API overview https://playground.scixplorer.org/scixhelp/api-scix/ ; Zotero CSL styles https://www.zotero.org/support/styles and https://www.zotero.org/styles ; CTAN CSL LaTeX package https://ctan.org/pkg/citation-style-language . Reviewed for optional discovery and formatting design only. No external code, style, metadata record, package or dependency adopted. Original Rust fixture under AGPL-3.0-only; exact style version/license, scientific evidence and toolchain validation pending.
+
+## TimesFM forecast checkpoint (2026-11-29)
+Google Research TimesFM official repository https://github.com/google-research/timesfm ; 2.5 model card https://huggingface.co/google/timesfm-2.5-200m-pytorch ; 3.0 license https://huggingface.co/google/timesfm-3.0-pytorch/blob/main/LICENSE . Consulted for interface, bounds and license design. No copied code, model weights, package or dependency adopted; 3.0 weights restricted to non-commercial/non-production use. Original AGPL-3.0-only fixture.

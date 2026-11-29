@@ -34,7 +34,7 @@ quotas, free space, resumable staged download, exact hash/signature and
 safe extraction, isolated build, license/SBOM, smoke, scientific validation,
 then explicit activation. Never trust release metadata alone. The fixture
 peak sum is a lower bound, not actual available-space or build-size proof.
-All 119 intent metadata entries discoverable in the experiment. Public
+All 120 intent metadata entries discoverable in the experiment. Public
 archive query entries are not installable packages. Actual local tool
 availability and model/data prerequisites require separate evidence.
 
@@ -81,3 +81,6 @@ actual transfer/cache/build/rollback, verified engine adapters, chat
 approval UI, real scientific DAGs and independent physical acceptance.
 Existing stable app untouched, no new packages downloaded or installed.
 Credits: update UPSTREAM_ACKNOWLEDGEMENTS.md at every checkpoint.
+
+## TimesFM
+Optional 2.5 checkpoint candidate with exact model repository, revision, Apache-2.0 license and matching safetensors digest; 3.0 local weights HOLD under separate restricted license. See [TimesFM](TIMESFM_FORECAST.md). No actual download or activation.

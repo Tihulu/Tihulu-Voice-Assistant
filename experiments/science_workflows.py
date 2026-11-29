@@ -50,6 +50,10 @@ WORKFLOWS = MappingProxyType({
         Stage("ocean_world_interior", ("reviewed_ocean_world_parameters",),
               "interior_model"),
     ),
+    "time_series_prediction": (
+        Stage("time_series_forecast", ("reviewed_regular_series_and_cutoff",),
+              "forecast_with_quantiles_and_validation"),
+    ),
     "observation_schedule": (
         Stage("astroplan_visibility", ("reviewed_target_site_time",), "visibility_windows"),
         Stage("temporal_planning", ("reviewed_temporal_constraints",), "schedule_proposal"),

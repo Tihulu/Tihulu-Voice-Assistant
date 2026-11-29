@@ -262,6 +262,8 @@ _TOOLS = (
                 "https://plutocode.ph.unito.it/pluto-gpu.html", "plasma"),
     ScienceTool("plasma_output_analysis", "pypluto", "analyze_recipe",
                 "https://pypluto.readthedocs.io/en/stable/", "plasma"),
+    ScienceTool("time_series_forecast", "timesfm", "forecast_recipe",
+                "https://github.com/google-research/timesfm", "time_series"),
 )
 SCIENCE_TOOLS = MappingProxyType({tool.intent: tool for tool in _TOOLS})
 

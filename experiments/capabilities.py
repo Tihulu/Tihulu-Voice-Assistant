@@ -208,6 +208,8 @@ CAPABILITIES = MappingProxyType({
     ("planit", "impact_analysis_recipe"): ("application_engine", "private", ("artifact", "digest", "output")),
     ("gpluto", "mhd_gpu_recipe"): ("application_engine", "private", ("artifact", "digest", "output")),
     ("pypluto", "analyze_recipe"): ("application_engine", "private", ("artifact", "digest", "output")),
+    ("timesfm", "forecast_recipe"): ("application_engine", "private",
+        ("artifact", "digest", "model_digest", "config_digest", "output")),
     ("artifact_store", "publish_conversion"): ("conversion_publish", "private",
                                                 ("artifact", "digest", "result_digest", "output")),
 })
