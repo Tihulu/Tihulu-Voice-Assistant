@@ -661,10 +661,9 @@ fn cooperating_parallel_waves_and_owner_reads_do_not_false_stop() {
         let start = std::sync::Barrier::new(3);
         std::thread::scope(|scope| {
             let mut handles = Vec::new();
-            for (mut wave, id, label) in [
-                (a, identity(P, S, 7), "one"),
-                (b, identity(Q, T, 8), "two"),
-            ] {
+            for (mut wave, id, label) in
+                [(a, identity(P, S, 7), "one"), (b, identity(Q, T, 8), "two")]
+            {
                 let start = &start;
                 handles.push(scope.spawn(move || {
                     let m = manifest();
@@ -678,8 +677,7 @@ fn cooperating_parallel_waves_and_owner_reads_do_not_false_stop() {
                         )
                         .unwrap();
                     assert!(!wave.stopped());
-                    wave.bind(&keys[0], &worker(&m).current, id, 101)
-                        .unwrap();
+                    wave.bind(&keys[0], &worker(&m).current, id, 101).unwrap();
                     assert!(wave.durable_usage().unwrap().is_some());
                     wave.stop();
                     wave.void_unstarted(&keys[0], id).unwrap();
