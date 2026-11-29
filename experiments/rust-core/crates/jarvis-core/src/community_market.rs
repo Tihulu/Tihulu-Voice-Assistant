@@ -164,6 +164,58 @@ pub fn recheck(
     Ok(())
 }
 
+/// Exact public export proposal. Provider account and destination are
+/// trusted observations, not a grant or proof of credential ownership.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PublishPlan {
+    pub provider: Provider,
+    pub instance: Digest,
+    pub upstream: Digest,
+    pub account: Digest,
+    pub namespace: Digest,
+    pub existing_fork: Option<Digest>,
+    pub fork_name: String,
+    pub package_slug: String,
+    pub manifest: Digest,
+    pub public: bool,
+}
+
+pub fn check_publish(plan: &PublishPlan, package: &Package) -> Result<(), Error> {
+    check(package)?;
+    if [
+        plan.instance,
+        plan.upstream,
+        plan.account,
+        plan.namespace,
+        plan.manifest,
+    ]
+    .contains(&[0; 32])
+        || plan.existing_fork == Some([0; 32])
+        || plan.existing_fork == Some(plan.upstream)
+        || !plan.public
+        || !valid_slug(&plan.fork_name)
+        || plan.package_slug != package.slug
+        || plan.manifest != package.manifest
+    {
+        return Err(Error::Source);
+    }
+    Ok(())
+}
+
+/// Bind review to the whole typed export proposal. Actual publishing needs
+/// separate one-use owner consent, provider permissions and content checks.
+pub fn recheck_publish(
+    reviewed: &PublishPlan,
+    observed: &PublishPlan,
+    package: &Package,
+) -> Result<(), Error> {
+    check_publish(observed, package)?;
+    if reviewed != observed {
+        return Err(Error::Drift);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,5 +297,32 @@ mod tests {
         };
         assert!(preview(other, [2; 32], &p).is_ok());
         assert_eq!(recheck(reviewed, other, [2; 32], &p), Err(Error::Drift));
+    }
+
+    #[test]
+    fn public_export_review_binds_account_namespace_and_manifest() {
+        let p = theme();
+        let plan = PublishPlan {
+            provider: Provider::GitLab,
+            instance: [1; 32],
+            upstream: [2; 32],
+            account: [4; 32],
+            namespace: [10; 32],
+            existing_fork: None,
+            fork_name: "jarvis-observatory".into(),
+            package_slug: p.slug.clone(),
+            manifest: p.manifest,
+            public: true,
+        };
+        assert_eq!(recheck_publish(&plan, &plan, &p), Ok(()));
+        let mut changed = plan.clone();
+        changed.namespace = [11; 32];
+        assert_eq!(recheck_publish(&plan, &changed, &p), Err(Error::Drift));
+        changed = plan.clone();
+        changed.existing_fork = Some(plan.upstream);
+        assert_eq!(check_publish(&changed, &p), Err(Error::Source));
+        changed = plan.clone();
+        changed.manifest = [12; 32];
+        assert_eq!(check_publish(&changed, &p), Err(Error::Source));
     }
 }
