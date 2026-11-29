@@ -186,8 +186,7 @@ fn read_pending(db: &Connection) -> Result<Vec<Pending>, Error> {
                 unresolved: Unresolved { attempt, peers },
                 demand,
                 policy: PolicyStamp {
-                    generation: u64::try_from(row.get::<_, i64>(8)?)
-                        .map_err(|_| Error::Schema)?,
+                    generation: u64::try_from(row.get::<_, i64>(8)?).map_err(|_| Error::Schema)?,
                     local_only: row.get(9)?,
                 },
             });
