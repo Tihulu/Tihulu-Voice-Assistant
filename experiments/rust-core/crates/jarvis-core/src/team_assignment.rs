@@ -276,6 +276,7 @@ mod tests {
             Err(Error::Conflict)
         );
     }
+
     fn dag_task(id: u16, dependencies: Vec<u16>) -> crate::agent_team::Task {
         crate::agent_team::Task {
             id,
@@ -323,7 +324,13 @@ mod tests {
         let mut no_compute = task.clone();
         no_compute.compute = crate::agent_team::Compute::None;
         assert_eq!(
-            check_plan(&[no_compute], &[worker.clone()], &[a], 4, &hosts),
+            check_plan(
+                &[no_compute],
+                std::slice::from_ref(&worker),
+                &[a],
+                4,
+                &hosts
+            ),
             Err(Error::Placement)
         );
         worker.placement = Placement::Ssh([4; 32]);
