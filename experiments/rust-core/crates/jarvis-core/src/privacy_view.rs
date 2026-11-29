@@ -93,6 +93,9 @@ fn root_scoped(access: Access) -> bool {
             | Access::ShellBackground
             | Access::ProcessLaunch
             | Access::GitWrite
+            | Access::FileUpload
+            | Access::FileDownload
+            | Access::RemoteTransfer
     )
 }
 
@@ -141,6 +144,8 @@ pub fn project_view(subject: Subject, layers: [&Scope; 5], request: Request) -> 
         let parent = match request.access {
             Access::ShellInteractive | Access::ShellBackground => Some(Access::Shell),
             Access::AudioRecording => Some(Access::Microphone),
+            Access::FileUpload | Access::RemoteTransfer => Some(Access::FileRead),
+            Access::FileDownload | Access::GitWrite => Some(Access::FileWrite),
             _ => None,
         };
         for access in [Some(request.access), parent].into_iter().flatten() {
@@ -355,6 +360,27 @@ mod tests {
         layers[3].allowed.remove(&Access::Microphone);
         assert_eq!(
             view(subject, &layers, Access::AudioRecording, None),
+            Decision::Denied
+        );
+    }
+
+    #[test]
+    fn transfers_need_independent_permission_and_exact_root() {
+        let (subject, mut layers) = fixture();
+        for scope in &mut layers {
+            scope.allowed.insert(Access::FileUpload);
+        }
+        assert_eq!(
+            view(subject, &layers, Access::FileUpload, Some([9; 32])),
+            Decision::WithinCeilings
+        );
+        assert_eq!(
+            view(subject, &layers, Access::FileUpload, None),
+            Decision::Denied
+        );
+        layers[3].allowed.remove(&Access::FileRead);
+        assert_eq!(
+            view(subject, &layers, Access::FileUpload, Some([9; 32])),
             Decision::Denied
         );
     }
