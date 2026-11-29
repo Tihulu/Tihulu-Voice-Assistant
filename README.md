@@ -48,6 +48,16 @@ stable installer.
 - Reproducible scientific provenance, pinned dependencies, cancellation,
   staged artifacts and independently verified acceptance.
 
+## License
+
+Tihulu-Jarvis's own project code is licensed under **GNU Affero General
+Public License v3.0 only (AGPL-3.0-only)**; see [LICENSE](LICENSE).
+Python and Rust package metadata use the same SPDX identifier.
+Third-party libraries, independent engines, models, data and tools
+retain their respective licenses and required notices; availability
+in the Market is not a grant to redistribute them. See the
+[licensing and attribution policy](experiments/LICENSING.md).
+
 ## Documentation and contributions
 
 Update affected README/Markdown documentation with every relevant change.
