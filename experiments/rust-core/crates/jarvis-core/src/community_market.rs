@@ -86,7 +86,10 @@ pub fn check(package: &Package) -> Result<(), Error> {
         || !valid_slug(&package.slug)
         || package.manifest == [0; 32]
         || package.version == [0; 3]
-        || !matches!(package.license.as_str(), "AGPL-3.0-only" | "CC0-1.0" | "MIT")
+        || !matches!(
+            package.license.as_str(),
+            "AGPL-3.0-only" | "CC0-1.0" | "MIT"
+        )
         || package.items.is_empty()
         || package.items.len() > 9
     {
