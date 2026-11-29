@@ -54,6 +54,9 @@ class RemoteComputeTests(unittest.TestCase):
         with self.assertRaises(Refused):
             t.observe(self.r, 2, "queued")
         t.cancel_requested()
+        t.disconnected()
+        with self.assertRaises(Refused):
+            t.observe(self.r, 2, "queued")
         self.assertEqual(t.observe(self.r, 2, "running"), "cancel_requested")
         with self.assertRaises(Refused):
             t.observe(self.r, 2, "cancelled")
