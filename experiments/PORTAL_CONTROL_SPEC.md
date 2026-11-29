@@ -121,6 +121,19 @@ Installed discovers existing assets; private Git links create local drafts.
 See [Configuration recovery](CONFIGURATION_RECOVERY.md). No active grants
 or licensed binaries in lightweight snapshots.
 
+## Setup conversation and final review
+Configuration Studio offers Detailed (default), Guided and Quick. Ask
+adaptive questions with recommended defaults, keep/not-applicable options,
+and let users delegate routine choices explicitly. All modes end at the
+same exact itemized final approval screen; no effects during conversation.
+Show decision provenance, old/new values, resources reused, downloads,
+cost/storage, permissions, affected jobs, backup and rollback limits.
+Edit, save inactive draft, cancel and explicit approve/apply are distinct.
+Approval drift invalidates review. Existing per-effect consent and
+verified pre-change snapshot still required. See
+[Configuration recovery](CONFIGURATION_RECOVERY.md).
+Native UI and durable transaction integration remain pending.
+
 ## Documentation maintenance (owner requirement)
 Each development PR/checkpoint updates root README and/or relevant
 linked Markdown where user-visible scope, behavior, command, setup,

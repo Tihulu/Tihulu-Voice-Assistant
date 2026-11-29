@@ -195,3 +195,6 @@ GitHub Docs — REST forks and GitHub Apps permission model: https://docs.github
 
 ## Configuration recovery and local asset reuse (2026-11-29)
 Jan community official model management and data folder documentation: https://docs.jan.ai/desktop/manage-models ; https://docs.jan.ai/desktop/data-folder . Ollama official list-models API: https://docs.ollama.com/api/tags . Wolfram Research official WolframScript and installation documentation: https://reference.wolfram.com/language/ref/program/wolframscript.html ; https://reference.wolfram.com/language/workflow/InstallWolframScript.html . Consulted for discovery/linking design only; no SDK, model, commercial binaries, code or new dependency adopted. External applications require rights, local entitlement and interface validation; existing credits retained.
+
+## Guided configuration approval checkpoint (2026-11-29)
+Original Rust review/preflight and setup UX specification reuse the existing in-repo approval Registry and configuration contracts. No new upstream source, code or dependency adopted; existing acknowledgements retained.

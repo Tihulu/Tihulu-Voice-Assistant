@@ -25,6 +25,69 @@ and rollback to prior app artifact; no live self-modification or generated
 plugin execution. Recovery mode must work without the LLM, e.g. native
 settings UI or minimal offline CLI.
 
+## Mandatory conversational setup and final approval — owner requirement
+For every first-run setup, configuration change, private/public import,
+restore and AI-assisted customization, ask the user before effects.
+Detailed is the default: discuss each relevant setting, present a
+recommended default, alternatives, why, dependencies and tradeoffs.
+Guided groups related choices; Quick is explicit delegation of routine
+decisions, not authorization. Offer these modes at the start and allow
+switching while drafting. Ask about goals, models, agents, tools/engines,
+voice, appearance, privacy, connections, compute, storage, budget and
+recovery. Preserve unrelated settings: compactly show unchanged or
+not-applicable with a clear keep/default answer; do not repeatedly ask
+answered questions. Follow-up questions are adaptive to unknown choices.
+No implicit default from silence, timeout or closing the window.
+The user may explicitly accept recommended defaults as a group in Quick;
+privacy and sensitive decisions remain separately reviewed. Present an
+offline/manual route if the local model cannot run.
+
+Conversation creates an inactive draft only. Read-only discovery uses
+existing scopes; any additional read access (including private repos)
+requires its own authorization before the read. Never download/install,
+change active config, start a service, write Git, delete files, request
+privilege or publish during the conversation. A proposal to link a
+resource is not an active link. When the user finishes the discussion,
+compile the complete typed candidate and exact diff from the trusted
+settings owner, not a model-written narrative. Final review enumerates
+all added/changed/removed settings, old/new values, decision provenance,
+existing resources reused, downloads with versions/source/size, storage
+and compute targets, costs or unknown estimates, dependencies, requested
+permissions (not grants), privacy/egress, external apps/entitlement,
+service restarts and affected sessions, unavailable resources, backup
+location and rollback limits. Show all material actions individually,
+not a hidden collapsed list of effects; expandable technical details
+may supplement this. Clearly distinguish no changes from missing data.
+Offer Edit / Save inactive draft / Cancel / explicit Approve & apply.
+No automatic apply, even Quick or a model claiming user approval.
+Editing, new dependency resolution, changed policy, stale inventory or
+changed plan after review invalidates consent and requires a new review.
+Final approval binds exact canonical plan, scope, target revision,
+effect arguments, limits and expiry using existing approval owner.
+Separate download/package/OS authentication, disclosure, paid purchase,
+Git publication, destructive or source deployment grants still apply;
+a single configuration approval cannot override them. After approval,
+verify exact pre-change backup before any configuration mutation; stage,
+validate and atomically commit; stop/reconcile on unknown outcome.
+External effects are not all reversible; disclose limits before consent.
+Never restore permissions or silently modify the running application's code.
+
+The config_review.rs reference checks 12 topic coverage, explicit or
+recommended choices, explicit permitted delegation, per-target typed
+change rows and exact whole-review drift. Resolved choices retain their
+provenance. Privacy may not be delegated; permission requests, removal,
+publication and source build changes cannot use delegated choices.
+A verified backup observation must refer to the original config.
+Seven pure tests include a composition with the existing approval
+Registry showing a review leaves the request pending and separate
+synthetic approval is consumed once. No new approval authority.
+Trusted opaque digests and typed labels are not proof that a real diff,
+choice, manifest, backup, owner decision or permission is authentic.
+The fixture conservatively requires one row per target; actual compiler
+must enumerate complete effects and bind canonical content, verify
+backup bytes and integrate existing durable owner. No actual setup
+dialog, file write, installation, activation or real approval in this PR.
+
 ## Lightweight text snapshot format
 Human-readable UTF-8 versioned JSON (with optional Markdown summary).
 Proposed extension .jarvis-config.json. Save actual complete declarative
