@@ -909,12 +909,8 @@ mod tests {
             generated: 64,
             prompt: 448,
         };
-        HarnessWave::new_scoped(
-            Session::new(capacity, 100, 100, 20).unwrap(),
-            d(61),
-            d(62),
-        )
-        .unwrap()
+        HarnessWave::new_scoped(Session::new(capacity, 100, 100, 20).unwrap(), d(61), d(62))
+            .unwrap()
     }
 
     fn first_wave<'a>(
@@ -1000,11 +996,7 @@ mod tests {
         let mut request = first_wave(&rows, &pins);
         request.session = d(63);
         assert!(matches!(
-            checked.reserve_first_local_wave(
-                &mut wave,
-                request,
-                vec![local_binding(&f, 1, &m)]
-            ),
+            checked.reserve_first_local_wave(&mut wave, request, vec![local_binding(&f, 1, &m)]),
             Err(AdmissionError::Preflight)
         ));
         assert!(wave.idle());
