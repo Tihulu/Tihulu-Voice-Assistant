@@ -231,3 +231,6 @@ CopilotKit OpenBot https://github.com/CopilotKit/OpenBot ; OpenFuse (formerly Op
 
 ## Local resource telemetry and context retrieval checkpoint (2026-11-29)
 No new upstream libraries, sources or copied implementation. Uses existing Python standard library OS interfaces and Rust standard library; original AGPL-3.0-only code. Prior Colibri, AG-UI and agent-platform research acknowledgements unchanged. Linux telemetry is local read-only; no real upstream runtime adoption.
+
+## QFitsView/DPUSER and legacy qfits (2026-11-29)
+Thomas Ott/MPE QFitsView and DPUSER https://www.mpe.mpg.de/~ott/QFitsView/ ; https://www.mpe.mpg.de/~ott/dpuser/index.html ; Debian Astro Team package source dpuser https://packages.debian.org/source/stable/dpuser ; Ubuntu package maintainers https://packages.ubuntu.com/noble/qfitsview ; ESO qfits https://www.eso.org/sci/software/eclipse/qfits/index.html . Official docs and package metadata used for private proposal catalog only; exact upstream and repackaged license/notice review pending, no code/binaries imported. Distinguish legacy ESO qfits from QFitsView. Cite scientific methods separately when used.
