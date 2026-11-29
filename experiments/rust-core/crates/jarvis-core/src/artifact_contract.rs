@@ -648,12 +648,17 @@ impl LocalSequence {
 
     pub fn dispatch(
         &mut self,
+        attempt: Digest,
         current: &crate::harness_wave::Current<'_>,
         now: u64,
     ) -> Result<(), AdmissionError> {
         let invalid = AdmissionError::Preflight;
         let a = self.active.as_mut().ok_or(invalid)?;
-        if a.dispatched || current.policy != self.policy {
+        if a.attempt != attempt || a.dispatched {
+            return Err(invalid);
+        }
+        if current.policy != self.policy {
+            self.wave.stop();
             return Err(invalid);
         }
         let key = a.key.as_ref().ok_or(invalid)?;
@@ -666,6 +671,7 @@ impl LocalSequence {
 
     pub fn record(
         &mut self,
+        attempt: Digest,
         current: &crate::harness_wave::Current<'_>,
         now: u64,
         sequence: u64,
@@ -673,7 +679,7 @@ impl LocalSequence {
     ) -> Result<(), AdmissionError> {
         let invalid = AdmissionError::Preflight;
         let a = self.active.as_ref().ok_or(invalid)?;
-        if !a.dispatched {
+        if a.attempt != attempt || !a.dispatched {
             return Err(invalid);
         }
         let key = a.key.as_ref().ok_or(invalid)?;
@@ -686,6 +692,7 @@ impl LocalSequence {
     /// opens the separate receipt review step, not the downstream task.
     pub fn settle(
         &mut self,
+        attempt: Digest,
         current: &crate::harness_wave::Current<'_>,
         now: u64,
         measured: Option<(u64, u64)>,
@@ -693,7 +700,7 @@ impl LocalSequence {
         use crate::harness_wave::ResultState;
         let invalid = AdmissionError::Preflight;
         let a = self.active.as_mut().ok_or(invalid)?;
-        if !a.dispatched {
+        if a.attempt != attempt || !a.dispatched {
             return Err(invalid);
         }
         let key = a.key.as_ref().ok_or(invalid)?;
@@ -727,11 +734,16 @@ impl LocalSequence {
             || self.wave.stopped()
             || receipt.task != a.task
             || receipt.attempt != a.attempt
-            || policy != self.policy
         {
             return Err(invalid);
         }
-        self.wave.tick(now, policy).map_err(AdmissionError::Runtime)?;
+        if policy != self.policy {
+            self.stop();
+            return Err(invalid);
+        }
+        self.wave
+            .tick(now, policy)
+            .map_err(AdmissionError::Runtime)?;
         let mut rows = self.rows.clone();
         rows.get_mut(&a.task).expect("checked task").phase = OwnerPhase::Accepted(a.attempt);
         let snapshot: Vec<_> = rows.values().copied().collect();
@@ -758,10 +770,10 @@ impl LocalSequence {
     }
 
     /// Only after trusted never-started evidence, not merely a stop request.
-    pub fn void_unstarted(&mut self) -> Result<(), AdmissionError> {
+    pub fn void_unstarted(&mut self, attempt: Digest) -> Result<(), AdmissionError> {
         let invalid = AdmissionError::Preflight;
         let a = self.active.as_ref().ok_or(invalid)?;
-        if a.dispatched {
+        if a.attempt != attempt || a.dispatched {
             return Err(invalid);
         }
         let key = a.key.as_ref().ok_or(invalid)?;
