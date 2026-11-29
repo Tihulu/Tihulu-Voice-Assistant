@@ -36,9 +36,9 @@ fn path_valid(path: &str) -> bool {
                 && part != "."
                 && part != ".."
                 && !part.starts_with('.')
-                && part.bytes().all(|b| {
-                    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')
-                })
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
         })
 }
 
@@ -221,7 +221,13 @@ mod tests {
 
     #[test]
     fn unsafe_or_ambiguous_paths_refused() {
-        for path in ["../main.tex", "/main.tex", "x//a.tex", "MAIN.TEX", "main.tex/a"] {
+        for path in [
+            "../main.tex",
+            "/main.tex",
+            "x//a.tex",
+            "MAIN.TEX",
+            "main.tex/a",
+        ] {
             let mut source = paper();
             source.files.insert(path.into(), [9; 32]);
             assert_eq!(source.validate(), Err(Error::Invalid));
@@ -240,15 +246,30 @@ mod tests {
         };
         assert_eq!(current_pdf(&request, &paper(), 1, &report), Ok([10; 32]));
         let changed = preview_edit(&paper(), &edit()).unwrap();
-        assert_eq!(current_pdf(&request, &changed, 1, &report), Err(Error::Drift));
-        assert_eq!(current_pdf(&request, &paper(), 2, &report), Err(Error::Drift));
+        assert_eq!(
+            current_pdf(&request, &changed, 1, &report),
+            Err(Error::Drift)
+        );
+        assert_eq!(
+            current_pdf(&request, &paper(), 2, &report),
+            Err(Error::Drift)
+        );
         report.drained = false;
-        assert_eq!(current_pdf(&request, &paper(), 1, &report), Err(Error::Held));
+        assert_eq!(
+            current_pdf(&request, &paper(), 1, &report),
+            Err(Error::Held)
+        );
         report.drained = true;
         report.successful = false;
-        assert_eq!(current_pdf(&request, &paper(), 1, &report), Err(Error::Held));
+        assert_eq!(
+            current_pdf(&request, &paper(), 1, &report),
+            Err(Error::Held)
+        );
         report.successful = true;
         report.build.attempt = [12; 32];
-        assert_eq!(current_pdf(&request, &paper(), 1, &report), Err(Error::Drift));
+        assert_eq!(
+            current_pdf(&request, &paper(), 1, &report),
+            Err(Error::Drift)
+        );
     }
 }

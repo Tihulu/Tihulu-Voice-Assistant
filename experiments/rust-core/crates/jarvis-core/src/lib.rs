@@ -14,6 +14,7 @@ pub mod auto_preset;
 pub mod budget;
 pub mod chat;
 pub mod chat_orchestration;
+pub mod citation_review;
 pub mod community_market;
 pub mod config_recovery;
 pub mod config_review;
