@@ -49,3 +49,7 @@ jobs:
           PYTHONPATH: src:experiments
           PYTHONDONTWRITEBYTECODE: '1'
         run: python -m unittest discover -s experiments -p 'test_*.py' -v
+      - name: Check portable lexical context reference and committed index
+        run: |
+          node experiments/project-context/lexical_index.cjs
+          node -e 'const m=require("./experiments/project-context/lexical_index.cjs");const i=require("./experiments/project-context/index.json");for(const [q,p] of [["Darling runner compatibility","experiments/compatibility_market.py"],["portable vector index","experiments/project-context/HANDOFF.md"],["TimesFM forecast quantiles","experiments/TIMESFM_FORECAST.md"],["voice attachment onboarding","experiments/gui-ux/EVERYDAY_CHAT_VOICE_D07.md"],["citation manuscript evidence","experiments/PAPER_STUDIO.md"]]){if(m.query(i,q,1)[0]?.path!==p)throw Error("retrieval regression: "+q)};console.log("Committed index retrieval checks passed")'
