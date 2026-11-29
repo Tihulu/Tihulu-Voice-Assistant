@@ -160,6 +160,13 @@ labels, PDF/TeX/project ZIP export and optional Overleaf Git/manual ZIP.
 See [Paper Studio](PAPER_STUDIO.md). Main owns trusted state/intents;
 GUI owns presentation. No real editor or compiler in P0.
 
+## Paper Studio citations panel
+Expose automatic missing-citation candidate scan, source evidence,
+style selector and individual tick/cross/later review. Show actual
+selected sentence, provenance and evidence limitations, pending versus
+accepted, exact TeX/BibTeX diff and undo; no silent insertion. No live
+search or rendering in the initial fixture. See [Paper Studio](PAPER_STUDIO.md).
+
 ## Documentation maintenance (owner requirement)
 Each development PR/checkpoint updates root README and/or relevant
 linked Markdown where user-visible scope, behavior, command, setup,
