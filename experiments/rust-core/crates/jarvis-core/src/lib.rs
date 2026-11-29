@@ -16,6 +16,7 @@ pub mod chat;
 pub mod chat_orchestration;
 pub mod community_market;
 pub mod config_recovery;
+pub mod config_review;
 
 pub mod deadline;
 pub mod harness;
