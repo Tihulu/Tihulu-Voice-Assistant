@@ -144,6 +144,9 @@ pub fn check_plan(
     for a in assignments {
         let task = by_task.get(&a.task).ok_or(Error::Unassigned)?;
         let member = by_member.get(&a.primary).ok_or(Error::Unassigned)?;
+        if matches!(a.work, Work::Operate | Work::Compute) && task.compute == Compute::None {
+            return Err(Error::Placement);
+        }
         if task.model != member.route {
             return Err(Error::Placement);
         }
@@ -273,7 +276,6 @@ mod tests {
             Err(Error::Conflict)
         );
     }
-
     fn dag_task(id: u16, dependencies: Vec<u16>) -> crate::agent_team::Task {
         crate::agent_team::Task {
             id,
@@ -305,6 +307,12 @@ mod tests {
         assert_eq!(
             check_plan(&[task.clone()], &[worker.clone()], &[], 4, &hosts),
             Err(Error::Unassigned)
+        );
+        let mut no_compute = task.clone();
+        no_compute.compute = crate::agent_team::Compute::None;
+        assert_eq!(
+            check_plan(&[no_compute], &[worker.clone()], &[a], 4, &hosts),
+            Err(Error::Placement)
         );
         worker.placement = Placement::Ssh([4; 32]);
         assert_eq!(
