@@ -82,6 +82,12 @@ coverage, consistent model route and target, and per-wave replica bounds.
 This is a pure check, not runtime admission or evidence of independent
 review, actual capacity or artifact ownership.
 
+## Artifact ownership preflight
+The C2 artifact contract reference rejects duplicate logical output slots,
+external input overwrite, missing producer edges, wrong schema and stale
+accepted receipts. See [Coordination architecture](COORDINATION_ARCHITECTURE.md).
+Real filesystem leases and trusted runtime evidence remain open.
+
 ## Anti-slop acceptance
 
 Start with useful templates and editable table, not a mandatory node
