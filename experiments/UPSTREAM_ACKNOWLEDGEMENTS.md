@@ -99,3 +99,16 @@ No upstream code was copied in this proposal; no new dependency installed.
 - [dask/dask](https://github.com/dask/dask)
 
 Research and architecture references only; exact usage, licenses and pins pending. GNU Fortran was used for the original local orbit fixture, not copied source; record toolchain version and compiler license separately. VS Code Remote-SSH is a product/interface reference, not permission to redistribute its extension.
+
+
+## On-demand engine market and PLUTO references (2026-11-29)
+Research and architecture references, not installed or copied:
+- [plaNETic](https://github.com/joannegger/plaNETic) — Joanne Egger and collaborators; planetary interior inference.
+- [NASA EUROPA](https://github.com/nasa/europa) — NASA Ames planning; owner name ambiguous, candidate only.
+- [PlanetProfile](https://github.com/vancesteven/PlanetProfile) — planetary interiors.
+- [MESPA](https://github.com/uzhplanets/mespa) — planet structure.
+- [Planit](https://github.com/PhilJCarter/planit) — impact simulation analysis.
+- [PLUTO official](https://plutocode.ph.unito.it/) — Andrea Mignone and PLUTO development team; public GPL source, exact version/license audit pending; official download page identifies 4.4-patch4 (June 2026). [Original paper](https://arxiv.org/abs/astro-ph/0701854).
+- [gPLUTO](https://plutocode.ph.unito.it/pluto-gpu.html) — PLUTO team / SPACE CoE, C++ OpenACC GPU engine; separate release and license audit.
+- [PyPLUTO](https://pypluto.readthedocs.io/en/stable/) — output analysis; [paper](https://arxiv.org/abs/2501.09748). Exact repository, authors, pin and license to be verified before use.
+No new third-party source downloaded or executed. Official URLs and documentation are references; not a license or source audit. Retain required scientific citations separately from About thanks.

@@ -201,6 +201,13 @@ CAPABILITIES = MappingProxyType({
     ("proteus", "evolution_recipe"): ("application_engine", "private", ("artifact", "digest", "output")),
     ("nasa_emac", "public_tool_search"): ("research", "public", ("query_digest",)),
     ("ascl", "public_tool_search"): ("research", "public", ("query_digest",)),
+    ("planetic", "interior_recipe"): ("application_engine", "private", ("artifact", "digest", "output")),
+    ("nasa_europa", "constraint_plan_recipe"): ("application_engine", "private", ("artifact", "digest", "output")),
+    ("planetprofile", "interior_recipe"): ("application_engine", "private", ("artifact", "digest", "output")),
+    ("mespa", "structure_recipe"): ("application_engine", "private", ("artifact", "digest", "output")),
+    ("planit", "impact_analysis_recipe"): ("application_engine", "private", ("artifact", "digest", "output")),
+    ("gpluto", "mhd_gpu_recipe"): ("application_engine", "private", ("artifact", "digest", "output")),
+    ("pypluto", "analyze_recipe"): ("application_engine", "private", ("artifact", "digest", "output")),
     ("artifact_store", "publish_conversion"): ("conversion_publish", "private",
                                                 ("artifact", "digest", "result_digest", "output")),
 })
