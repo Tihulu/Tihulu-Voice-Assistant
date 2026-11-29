@@ -101,3 +101,10 @@ credentials broker, GTK portal, model connection/engine conversion
 workflows, adversarial and independent physical acceptance. Keep prior
 35-gate ledger unchanged. No actual application conversion, install,
 token collection, OAuth, screen/device access or production activation.
+
+## Expanded portal controls (owner follow-up)
+See [Portal control specification](PORTAL_CONTROL_SPEC.md) for explicit
+per-model shell, interactive/background shell, process launch, directory
+scopes, transfers, memory and recording, and cross-portal management.
+The read-only Rust fixture now covers 30 access kinds. No changes to
+host executor eligibility or actual OS authority.
