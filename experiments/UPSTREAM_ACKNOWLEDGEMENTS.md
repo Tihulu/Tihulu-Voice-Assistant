@@ -186,3 +186,6 @@ Original changes reuse in-repo Rust coordination and native SQLite/rusqlite repl
 
 ## Checked durable ACP root checkpoint (2026-11-29)
 Original Rust bridge reuses existing in-repo checked contracts, ACP v1 fixtures and native SQLite owner. No new external code, source, version or dependency adopted. Existing acknowledgements retained.
+
+## Sequential durable ACP pilot checkpoint (2026-11-29)
+Original Rust composition reuses in-repo typed ACP v1 and SQLite/rusqlite owner contracts. No new external source, version, code or dependency adopted. Existing acknowledgements retained.
