@@ -219,3 +219,6 @@ Official PyPI JSON API https://docs.pypi.org/api/json/ ; PyPI yanking https://do
 
 ## Universal compatibility and portable context checkpoint (2026-11-29)
 WineHQ https://www.winehq.org/ ; Valve Proton https://github.com/ValveSoftware/Proton ; Bottles official runners https://docs.usebottles.com/components/runners ; Darling https://github.com/darlinghq/darling and known limitations https://docs.darlinghq.org/known-nonfunctional-software.html ; QEMU https://www.qemu.org/ ; libvirt https://libvirt.org/ . Upstream metadata consulted for integration planning; DXVK, VKD3D-Proton and UMU candidate sources identified separately. No upstream code, binary, proprietary image or dependency adopted. Original compatibility fixture and deterministic hashed lexical vector reference under AGPL-3.0-only.
+
+## Professional native design study (2026-11-29)
+COSMIC Store and libcosmic, GNOME Builder and libadwaita, JupyterLab and Lumino, LabPlot and KDE HIG reviewed for UI architecture and standard interaction patterns. Exact observed source blobs and links in native-market-slice/UPSTREAM_DESIGN_STUDY.md. No upstream code/assets copied, no additional library adopted. Original standalone PyGObject GTK4 catalog pilot under AGPL-3.0-only; existing GTK runtime only. License compatibility and pinned transitive audit required before any later reuse.
