@@ -28,6 +28,8 @@ stable installer.
 | Scientific tools, archives and workflows | [Science & Research](experiments/SCIENCE_RESEARCH.md), [On-demand engines](experiments/ON_DEMAND_ENGINE_MARKET.md) |
 | Optional TimesFM time-series forecasting | [TimesFM](experiments/TIMESFM_FORECAST.md) |
 | SSH/HPC, Fortran and portable projects | [Remote Compute & Workspace](experiments/REMOTE_COMPUTE_WORKSPACE.md) |
+| Universal scientific/application compatibility and runner updates | [Universal Market](experiments/UNIVERSAL_COMPATIBILITY_MARKET.md) |
+| Portable development context and vector index | [Handoff](experiments/project-context/HANDOFF.md) |
 | Models, libraries, packages, dynamic discovery and updates | [Unified Market](experiments/UNIFIED_MARKET.md) |
 | Model permissions, OAuth and token storage | [Privacy & Connections](experiments/PRIVACY_CONNECTIONS.md) |
 | General-purpose agent teams and chat presets | [Agent Orchestration & Auto 1](experiments/AGENT_ORCHESTRATION.md) |
