@@ -104,11 +104,7 @@ impl ClientView {
     }
 
     /// Recheck live display authority even in the absence of new events.
-    pub fn visible(
-        &mut self,
-        current: Scope,
-        display_allowed: bool,
-    ) -> Option<&Snapshot> {
+    pub fn visible(&mut self, current: Scope, display_allowed: bool) -> Option<&Snapshot> {
         if current != self.scope || !display_allowed {
             self.disconnect();
         }
