@@ -33,7 +33,10 @@ class CatalogView(Gtk.Box):
         header.append(label("Offline catalog • discovery only • availability not verified",
                             "dim-label", True))
         self.search = Gtk.SearchEntry()
-        self.search.set_placeholder_text("Search tools, operations or domains")
+        if self.search.find_property("placeholder-text") is not None:
+            self.search.set_property("placeholder-text", "Search tools, operations or domains")
+        else:
+            header.append(label("Search tools, operations or domains", wrap=True))
         self.search.update_property([Gtk.AccessibleProperty.LABEL],
                                     ["Search scientific tools"])
         header.append(self.search)
