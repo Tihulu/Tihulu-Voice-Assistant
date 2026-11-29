@@ -216,3 +216,6 @@ Google Research TimesFM official repository https://github.com/google-research/t
 
 ## Dynamic Market discovery checkpoint (2026-11-29)
 Official PyPI JSON API https://docs.pypi.org/api/json/ ; PyPI yanking https://docs.pypi.org/project-management/yanking/ ; GitHub releases REST https://docs.github.com/en/rest/releases/releases ; Hugging Face Hub API https://huggingface.co/docs/huggingface_hub/en/package_reference/hf_api . Consulted for read-only source design. No upstream code or dependency adopted, no runtime fetch or package installation. Original AGPL-3.0-only metadata fixture.
+
+## Universal compatibility and portable context checkpoint (2026-11-29)
+WineHQ https://www.winehq.org/ ; Valve Proton https://github.com/ValveSoftware/Proton ; Bottles official runners https://docs.usebottles.com/components/runners ; Darling https://github.com/darlinghq/darling and known limitations https://docs.darlinghq.org/known-nonfunctional-software.html ; QEMU https://www.qemu.org/ ; libvirt https://libvirt.org/ . Upstream metadata consulted for integration planning; DXVK, VKD3D-Proton and UMU candidate sources identified separately. No upstream code, binary, proprietary image or dependency adopted. Original compatibility fixture and deterministic hashed lexical vector reference under AGPL-3.0-only.
