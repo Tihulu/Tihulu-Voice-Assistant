@@ -88,6 +88,12 @@ external input overwrite, missing producer edges, wrong schema and stale
 accepted receipts. See [Coordination architecture](COORDINATION_ARCHITECTURE.md).
 Real filesystem leases and trusted runtime evidence remain open.
 
+## Owner task view
+Show waiting dependency, waiting namespace, replica evidence required,
+running, draining, reconcile, held, failed, cancelled and accepted from
+trusted runtime state. Candidate means preflight eligibility, not execution.
+See [Coordination architecture](COORDINATION_ARCHITECTURE.md).
+
 ## Anti-slop acceptance
 
 Start with useful templates and editable table, not a mandatory node
