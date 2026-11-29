@@ -787,7 +787,9 @@ impl CoordinationPilot {
             .local_acp_ready_label(&binding, pin, &self.receipts, &self.accepted)
             .map_err(|_| AdmissionError::Invalid)?;
         let planned = BTreeMap::from([(binding.worker.demand.worker.clone(), identity)]);
-        let mut keys = self.wave.prepare(&label, vec![binding.worker], planned, now)?;
+        let mut keys = self
+            .wave
+            .prepare(&label, vec![binding.worker], planned, now)?;
         let key = keys.pop().expect("one worker prepared");
         self.active = Some(PilotAttempt {
             task,
@@ -824,7 +826,8 @@ impl CoordinationPilot {
             return Err(AdmissionError::Invalid);
         }
         let key = a.key.as_ref().ok_or(AdmissionError::Invalid)?;
-        self.wave.dispatch_acp_v1(key, current, source, adapter, now)
+        self.wave
+            .dispatch_acp_v1(key, current, source, adapter, now)
     }
 
     pub fn record(
@@ -918,4 +921,3 @@ impl CoordinationPilot {
         Ok(())
     }
 }
-
