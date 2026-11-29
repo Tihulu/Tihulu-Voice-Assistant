@@ -133,8 +133,8 @@ pub fn check_plan(
 ) -> Result<Vec<Vec<u16>>, Error> {
     use crate::agent_team::Compute;
     check(members, assignments, max_items, approved_targets)?;
-    let waves = crate::agent_team::plan(tasks, max_items, approved_targets)
-        .map_err(|_| Error::Invalid)?;
+    let waves =
+        crate::agent_team::plan(tasks, max_items, approved_targets).map_err(|_| Error::Invalid)?;
     if tasks.len() != assignments.len() {
         return Err(Error::Unassigned);
     }
@@ -241,7 +241,7 @@ mod tests {
         worker.placement = Placement::Ssh([3; 32]);
         let hosts = BTreeSet::from([[3; 32]]);
         assert_eq!(
-            check(&[worker.clone()], &[], 1, &hosts),
+            check(std::slice::from_ref(&worker), &[], 1, &hosts),
             Err(Error::Placement)
         );
         worker.route = ModelRoute::Local;
@@ -276,6 +276,7 @@ mod tests {
             Err(Error::Conflict)
         );
     }
+
     fn dag_task(id: u16, dependencies: Vec<u16>) -> crate::agent_team::Task {
         crate::agent_team::Task {
             id,
@@ -301,17 +302,35 @@ mod tests {
         };
         let hosts = BTreeSet::from([[3; 32], [4; 32]]);
         assert_eq!(
-            check_plan(&[task.clone()], &[worker.clone()], &[a], 4, &hosts),
+            check_plan(
+                std::slice::from_ref(&task),
+                std::slice::from_ref(&worker),
+                &[a],
+                4,
+                &hosts
+            ),
             Ok(vec![vec![1]])
         );
         assert_eq!(
-            check_plan(&[task.clone()], &[worker.clone()], &[], 4, &hosts),
+            check_plan(
+                std::slice::from_ref(&task),
+                std::slice::from_ref(&worker),
+                &[],
+                4,
+                &hosts
+            ),
             Err(Error::Unassigned)
         );
         let mut no_compute = task.clone();
         no_compute.compute = crate::agent_team::Compute::None;
         assert_eq!(
-            check_plan(&[no_compute], &[worker.clone()], &[a], 4, &hosts),
+            check_plan(
+                &[no_compute],
+                std::slice::from_ref(&worker),
+                &[a],
+                4,
+                &hosts
+            ),
             Err(Error::Placement)
         );
         worker.placement = Placement::Ssh([4; 32]);
