@@ -40,6 +40,62 @@ or providers automatically. Support general articles, reports, theses,
 AASTeX, A&A, MNRAS, IEEE and REVTeX as candidate on-demand templates,
 after official version/license and real compile compatibility review.
 
+## Citation Assistant — individual review and style control
+Scan the selected manuscript revision for potentially unsupported claims,
+methods/software/data acknowledgements, numerical assertions, unresolved
+citation keys, incomplete bibliography and possible duplicate references.
+Mark candidates, not automatic errors: original results, common knowledge,
+and author interpretation may need different treatment. Offer manual
+selection and whole-document scan, with coverage and unknowns reported.
+Use existing approved literature connectors (Crossref DOI/bibliographic
+metadata, NASA ADS/SciX for astronomy, OpenAlex, arXiv and local Zotero
+library as eligible adapters). Prefer existing references before online
+search. Query only approved minimized terms; never upload an unpublished
+manuscript or private data without explicit disclosure review. Show
+provider, retrieval date, stable DOI/bibcode or other identifier, title,
+authors, year, source version, corrections/retractions where available,
+access limits, and actual relevant passage/page or abstract. Distinguish
+metadata match, abstract reviewed, full text reviewed, and contradictory
+evidence. Abstract alone may be inadequate for a precise claim; do not
+infer unseen content. No invented identifiers, author lists or quotes.
+No automatic source substitution or forced citation count.
+
+Citations panel shows each marked sentence, proposed source(s), reason,
+evidence and limitations, and Accept (tick), Reject (cross), Later,
+Open source, and Choose alternative. Allow keyboard review and undo.
+Reject is scoped to claim/source/revision, not a global source blacklist;
+do not repeat unchanged rejected suggestions without explicit rescan.
+Unanswered remains pending; explicit Later lets the reviewed subset
+proceed. No insertion until user has selected items and reviewed exact
+source + bibliography diff. Approved changes must be atomic through
+existing manuscript owner; preserve manual edits, keys and other files.
+If text or evidence changes, re-review; no stale offset writes.
+Keep rejection/defer history local; no learning/egress by default.
+A checked metadata record alone cannot be accepted by the initial
+insertion fixture; contrary evidence is shown separately for discussion.
+
+Style selector: APA 7, IEEE, Harvard variants, Vancouver, Chicago,
+astronomy/journal-native styles and approved custom CSL or publisher
+templates. Stable bibliographic identity and cite keys independent of
+style; use the selected template's BibTeX/natbib, BibLaTeX/Biber or
+reviewed CSL-compatible engine. Do not assume arbitrary CSL maps to
+BibTeX or that all journal styles are interchangeable. Preview rendered
+in-text and bibliography formatting, pin exact style and toolchain,
+validate journal requirements, preserve existing citations, recompile.
+Export .bib and source; optional RIS/CSL JSON later. Style changes do not
+search for replacement sources; pending review must bind current style.
+No silent package installs, external transfers or arbitrary style code.
+
+Initial citation_review.rs fixture validates bounded per-claim anchors,
+trusted work/metadata/passage digests, pinned style, unique suggestion
+IDs and consistent citation keys across repeated works; returns only
+explicitly accepted abstract/full-text-reviewed candidates with exact
+manuscript/review match. Reject/defer do not insert. Four regression
+methods. No actual search, evidence validation, byte/UTF-8 offset check,
+existing bibliography parsing, persistent decisions, rendering, atomic
+edit or authenticated approval yet. Trusted observations are not proof.
+Track within P3, with P4 GUI and P6 acceptance; no new stage count.
+
 ## Compile and export
 Reuse existing installed TeX Live/latexmk with reviewed fixed invocation
 or optional Tectonic with exact toolchain and cached bundle. PDFLaTeX,
