@@ -650,3 +650,61 @@ fn owned_wave_retains_path_identity_after_owner_drop() {
     assert!(recovered.pending().unwrap().is_empty());
     assert!(recovered.wave(runtime(), P, S).is_ok());
 }
+
+#[test]
+fn cooperating_parallel_waves_and_owner_reads_do_not_false_stop() {
+    for _ in 0..8 {
+        let f = Fixture::new();
+        let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S), (Q, T)]).unwrap();
+        let a = owner.wave(runtime(), P, S).unwrap();
+        let b = owner.wave(runtime(), Q, T).unwrap();
+        let start = std::sync::Barrier::new(3);
+        std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for (mut wave, id, label) in [
+                (a, identity(P, S, 7), "one"),
+                (b, identity(Q, T, 8), "two"),
+            ] {
+                let start = &start;
+                handles.push(scope.spawn(move || {
+                    let m = manifest();
+                    start.wait();
+                    let keys = wave
+                        .prepare(
+                            label,
+                            vec![worker(&m)],
+                            BTreeMap::from([("a".into(), id)]),
+                            100,
+                        )
+                        .unwrap();
+                    assert!(!wave.stopped());
+                    wave.bind(&keys[0], &worker(&m).current, id, 101)
+                        .unwrap();
+                    assert!(wave.durable_usage().unwrap().is_some());
+                    wave.stop();
+                    wave.void_unstarted(&keys[0], id).unwrap();
+                    wave.finish().unwrap();
+                }));
+            }
+            start.wait();
+            for _ in 0..64 {
+                assert!(!owner.stopped().unwrap());
+                assert!(owner.policy().unwrap().local_only);
+                assert!(owner.pending().unwrap().len() <= 2);
+                assert!(owner.usage().unwrap().held_and_charged.workers <= 2);
+                std::thread::yield_now();
+            }
+            for handle in handles {
+                handle.join().unwrap();
+            }
+        });
+        assert!(owner.pending().unwrap().is_empty());
+        let usage = owner.usage().unwrap().held_and_charged;
+        assert_eq!(usage.amount.ram, 0);
+        assert_eq!(usage.amount.vram, 0);
+        assert_eq!(usage.workers, 0);
+        assert_eq!(usage.amount.generated, capacity().amount.generated);
+        assert_eq!(usage.amount.prompt, capacity().amount.prompt);
+        assert!(!owner.stopped().unwrap());
+    }
+}
