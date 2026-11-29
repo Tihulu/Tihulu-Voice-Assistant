@@ -708,3 +708,36 @@ fn cooperating_parallel_waves_and_owner_reads_do_not_false_stop() {
         assert!(!owner.stopped().unwrap());
     }
 }
+
+#[test]
+fn optional_sidecars_still_reject_symlinks_hardlinks_and_public_files() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new();
+    let owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).unwrap();
+    let target = f.0.join("outside-marker");
+    fs::write(&target, b"untouched").unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+    for name in [
+        "fixture.sqlite-journal",
+        "fixture.sqlite-wal",
+        "fixture.sqlite-shm",
+    ] {
+        let path = f.0.join(name);
+        symlink(&target, &path).unwrap();
+        assert!(matches!(owner.usage(), Err(Error::Invalid)), "{name}");
+        fs::remove_file(&path).unwrap();
+
+        fs::hard_link(&target, &path).unwrap();
+        assert!(matches!(owner.usage(), Err(Error::Invalid)), "{name}");
+        fs::remove_file(&path).unwrap();
+
+        fs::write(&path, b"invalid fixture").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(matches!(owner.usage(), Err(Error::Invalid)), "{name}");
+        fs::remove_file(&path).unwrap();
+
+        assert_eq!(fs::read(&target).unwrap(), b"untouched");
+        assert!(owner.usage().is_ok());
+    }
+}
