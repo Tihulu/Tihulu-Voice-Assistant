@@ -174,3 +174,6 @@ Original Rust integration reuses the existing in-repo HarnessWave, Session and b
 
 ## Local sequential coordination checkpoint (2026-11-29)
 Original Rust pilot reuses the in-repo task contracts and HarnessWave/Session ledger. No new external code, dependency or research source adopted; existing credits retained.
+
+## Sequential heartbeat checkpoint (2026-11-29)
+Original Rust changes reuse the existing in-repo deadline, HarnessWave and artifact contracts. No new external source, code or dependency adopted; existing credits retained.
