@@ -112,3 +112,14 @@ Research and architecture references, not installed or copied:
 - [gPLUTO](https://plutocode.ph.unito.it/pluto-gpu.html) — PLUTO team / SPACE CoE, C++ OpenACC GPU engine; separate release and license audit.
 - [PyPLUTO](https://pypluto.readthedocs.io/en/stable/) — output analysis; [paper](https://arxiv.org/abs/2501.09748). Exact repository, authors, pin and license to be verified before use.
 No new third-party source downloaded or executed. Official URLs and documentation are references; not a license or source audit. Retain required scientific citations separately from About thanks.
+
+
+## Unified Market native authorization references (2026-11-29)
+- [polkit-org/polkit](https://github.com/polkit-org/polkit) — freedesktop.org
+  authorization framework; official reference manual informed the
+  OS-owned authentication boundary.
+- [PackageKit/PackageKit](https://github.com/PackageKit/PackageKit) —
+  PackageKit community, freedesktop.org D-Bus transaction and security
+  documentation informed the proposed system-package adapter.
+Research/design references only; no code copied or dependency installed.
+Exact version, license and integration evidence pending.

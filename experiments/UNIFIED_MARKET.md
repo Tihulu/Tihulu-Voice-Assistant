@@ -1,0 +1,95 @@
+# Tihulu-Jarvis Unified Market & Package Manager
+
+Owner extension, 2026-11-29. A single portal over existing AI Market,
+Engine Foundry, on-demand science catalog and Remote Compute/Workspace.
+Do not replace their registries or create an authorization bypass.
+Existing #99 transport HOLD and #79 stable acceptance remain.
+
+## Portal and chat use the same transaction
+
+Discover, Installed, Updates, Downloads, Storage, Sources, Settings.
+Categories: AI models, scientific libraries, frameworks, engines,
+applications, MCP servers, reference data, developer tools. Search by name,
+source, category, version, compatibility, location, installed status and
+license; remote scientific services separately listed as connections, not
+installable packages. Cards show version, verified release/source, size
+(download/installed/staging), dependencies, supported operations, actual
+readiness, used-by projects/jobs, storage and compute location. Unknown
+metadata remains unknown. No catalog search downloads package contents.
+Use existing registered AI model and science catalog data via reviewed
+read-only projection; no new competing source of truth.
+
+Actions: show plan, install, import/link existing, check update, update
+side-by-side, select default version per project, rollback, disable, move,
+unlink, remove, cancel/reconcile. Same exact transaction and consent UI
+from chat or portal; no terminal required. Keep default install lightweight.
+Use official signed repository/package metadata and approved sources;
+do not install arbitrary source scripts, model code or unreviewed manifests.
+Native package manager, isolated user-scope environment, model store and
+remote executor are distinct adapters. System packages cannot be relocated
+like model files. User-scope package install is preferred where possible.
+System update/removal previews exact dependency closure and conflicts,
+revalidate plan before execution. Do not remove externally owned assets,
+active job dependencies, or shared project references. Allow separate
+unlink without deletion and reviewed move with project pointer migration
+after quiescence; initial fixture conservatively refuses referenced moves.
+Use content-addressed reuse, quota, actual free space, volume identity,
+staged verification, rollback and recovery per #652/#653. No auto-delete,
+global cleanup or silent upgrades. SSH/HPC packages use approved remote
+profile and site's policy; no local privilege authorization grants remote
+authority. Web/mobile view may request local owner review; it never
+collects native credentials.
+
+## Native administrative authentication
+
+Linux Pop!_OS/COSMIC target: use the registered OS Polkit authentication
+agent, normally a desktop dialog; use PackageKit D-Bus where a supported
+backend and policy allow trusted system package transactions. Assess
+actual Pop!_OS integration and capability on the physical host. Use
+fixed, narrowly scoped audited privileged mechanism only where necessary;
+no general pkexec shell, sudo -S, sudo -A custom password collector, root
+LLM process, arbitrary command, privilege cache handed to model or sudoers
+changes. If no trusted native agent is available, HOLD; no fallback to
+chat/voice/terminal credential capture. For macOS/Windows evaluate native
+OS authorization flows separately; remote SSH/MFA stays in trusted remote
+auth mechanism, not local Polkit and not a password relayed by AI.
+
+1. Local broker shows exact signed package transaction preview, origin,
+   dependencies, impact, target host, owner session and requested scope.
+2. Local human reviews; application policy still applies. AI proposal is
+   not a grant. On accept, native mechanism initiates OS auth for this
+   exact reviewed operation, with OS-native UI only. Password/biometrics
+   go to OS, not the assistant, chat, application form or model provider.
+3. Suppress computer-use capture, screenshots, accessibility reads, input
+   injection, voice capture and remote streaming over auth UI; do not
+   rely on redaction after capture. Actual compositor/portal boundary
+   proof and negative tests needed; if isolation cannot be verified HOLD.
+4. Bind transaction to exact owner session/generation, host, package
+   resolution manifest and operation; verify trusted OS IPC transaction
+   identity and authority; recheck existing runtime policy immediately
+   before effect. OS approval is not permission for later arbitrary tasks.
+   Never expose an auth cookie, password, token, credential field or raw
+   sudo output to model; only authorized/denied/cancelled/unavailable and
+   sanitized transaction progress. Avoid retained broad auth; OS policy
+   may permit authorization without a password prompt.
+5. Denial, dismissal, timeout, missing agent, changed dependency plan,
+   revoked policy, restart or unknown result => stop/reconcile, no retry
+   without review, no fallback to unsafe sudo. Actual PackageKit atomicity,
+   cancellation phases, partial failure and durable recovery separately
+   reviewed. System changes must not be undone by guessed shell commands.
+
+Official references:
+https://polkit.pages.freedesktop.org/polkit/polkit.8.html
+https://polkit.pages.freedesktop.org/polkit/pkexec.1.html
+https://packagekit.freedesktop.org/doc/security.html
+https://packagekit.freedesktop.org/doc/dbus-org.freedesktop.packagekit1.Transaction.html
+
+## Evidence
+Initial pure reference: searchable typed catalog and inventory, package
+maintenance target, active/reference/linked asset refusal, native
+transaction state machine (synthetic owner consent and native observation,
+no real authority), one-use receipt, revocation and malformed transaction
+fail closed. Existing actual registry projection, GTK UI, auth agent,
+D-Bus package operations, source refresh, download, install/update/remove,
+move, persistent storage and physical tests are not implemented here.
+No real password, privilege or installation attempted. No main change.
