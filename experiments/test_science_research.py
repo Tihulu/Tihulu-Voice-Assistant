@@ -28,7 +28,7 @@ class ScienceResearchTests(unittest.TestCase):
                               clock=profiles.PolicyClock())
 
     def test_catalog_is_closed_and_all_proposals_use_existing_gateway(self):
-        self.assertEqual(len(SCIENCE_TOOLS), 82)
+        self.assertEqual(len(SCIENCE_TOOLS), 112)
         for intent, tool in SCIENCE_TOOLS.items():
             with self.subTest(intent=intent):
                 call = propose(intent, "fixture-v1", args_for(intent))
