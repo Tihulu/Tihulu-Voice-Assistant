@@ -116,6 +116,8 @@ pub struct GuardedWave {
     _owner_lock: Option<std::sync::Arc<std::fs::File>>,
     #[cfg(target_os = "linux")]
     _scope_owner: Option<std::sync::Arc<()>>,
+    #[cfg(target_os = "linux")]
+    fixture_path: Option<crate::replay::budget_owner::FixturePath>,
 }
 
 /// Explicit injective mapping from existing 16-byte DB namespaces to
@@ -194,6 +196,8 @@ impl GuardedWave {
             _owner_lock: None,
             #[cfg(target_os = "linux")]
             _scope_owner: None,
+            #[cfg(target_os = "linux")]
+            fixture_path: None,
         })
     }
 
@@ -209,10 +213,12 @@ impl GuardedWave {
         lock: std::sync::Arc<std::fs::File>,
         scope: std::sync::Arc<()>,
         stop_gate: Arc<Mutex<bool>>,
+        fixture_path: crate::replay::budget_owner::FixturePath,
     ) -> Self {
         self._owner_lock = Some(lock);
         self._scope_owner = Some(scope);
         self.stop_gate = Some(stop_gate);
+        self.fixture_path = Some(fixture_path);
         self
     }
 
@@ -220,7 +226,18 @@ impl GuardedWave {
         self.wave.snapshot()
     }
 
+    // Metadata only. Trusted stable directory remains a fixture prerequisite.
+    fn check_fixture_path(&self) -> Result<(), Error> {
+        #[cfg(target_os = "linux")]
+        if let Some(path) = &self.fixture_path {
+            path.check(self._owner_lock.as_ref().ok_or(Error::Invalid)?)?;
+        }
+        Ok(())
+    }
+
     pub fn durable_usage(&self) -> Result<Option<Usage>, AdmissionError> {
+        self.check_fixture_path()
+            .map_err(AdmissionError::Storage)?;
         match &self.store {
             AdmissionStore::Legacy(_) => Ok(None),
             AdmissionStore::Budgeted(s) => s.usage().map(Some).map_err(AdmissionError::Storage),
@@ -252,6 +269,10 @@ impl GuardedWave {
         if guard.as_ref().is_some_and(|stopped| **stopped) {
             self.wave.stop();
             return Err(AdmissionError::OwnerStopped);
+        }
+        if let Err(error) = self.check_fixture_path() {
+            self.wave.stop();
+            return Err(AdmissionError::Storage(error));
         }
         if let AdmissionStore::Budgeted(store) = &self.store {
             match store.stopped() {
@@ -617,6 +638,10 @@ impl GuardedWave {
         let active = self.active.as_ref().ok_or(AdmissionError::Invalid)?;
         if !self.wave.idle() {
             return Err(AdmissionError::Busy);
+        }
+        if let Err(error) = self.check_fixture_path() {
+            self.wave.stop();
+            return Err(AdmissionError::Storage(error));
         }
         if let Err(error) = self
             .store
