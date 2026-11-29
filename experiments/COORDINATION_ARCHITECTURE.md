@@ -136,6 +136,24 @@ No timer thread, live supervisor, persistent owner, actual credential or
 process evidence is implemented. Exact #669 rustfmt diagnostics corrected;
 new CI required. No generic policy or production changes.
 
+### C3 durable recovery inspection
+The existing native v7 BudgetStore now reads capacity, lifetime token
+charges, unresolved memory/worker reservations, current policy and
+persisted stop in one SQLite transaction. RecoveryView cross-checks
+pending claims against the totals and current epoch. The cooperating
+BudgetOwner exposes that view under its existing path checks and stop
+gate, distinguishing an effective in-memory stop from a persisted stop.
+A failed stop write is NOT proof of restart-safe cancellation. Pending
+attempt and peer identities survive reopen; a new wrapper cannot adopt
+an unresolved session. Observed drain releases memory/workers, never
+refunds the lifetime admitted token ceiling. Three native tests cover
+reopen and exact cleanup, failed stop persistence and sidecar rejection.
+No schema migration or new ledger; no new authority or automatic replay.
+This is diagnostic owner-only inspection, not yet durable task/artifact
+ownership, authenticated process evidence or integration with LocalSequence.
+Real task-to-attempt linkage, owner-approved receipt persistence, restart
+reconciliation, and physical isolation remain open.
+
 ## 4. Execution and completion
 
 Proposed -> validated -> waiting dependency/approval/resource -> ready

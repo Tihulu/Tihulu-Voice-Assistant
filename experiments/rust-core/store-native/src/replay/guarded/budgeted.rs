@@ -60,6 +60,15 @@ pub struct Pending {
     pub policy: PolicyStamp,
 }
 
+/// Owner inspection only; even an empty pending list is not authorization.
+#[derive(Debug, Eq, PartialEq)]
+pub struct RecoveryView {
+    pub usage: Usage,
+    pub policy: PolicyStamp,
+    pub durable_stopped: bool,
+    pub pending: Vec<Pending>,
+}
+
 pub struct BudgetStore {
     guarded: GuardedReplayStore,
 }
@@ -137,6 +146,57 @@ fn reference_v4() -> Result<GuardedReplayStore, Error> {
     let v2 = ReplayStore::upgrade_fixture(v1.db)?;
     let v3 = GuardedReplayStore::upgrade_fixture(v2.db)?;
     GuardedReplayStore::upgrade_serial_fixture(v3.store.db)
+}
+
+fn read_pending(db: &Connection) -> Result<Vec<Pending>, Error> {
+    let mut result = Vec::new();
+    {
+        let mut stmt = db.prepare(
+            "SELECT w.project_id,b.session_id,b.attempt,
+                    b.ram,b.vram,b.generated,b.prompt,b.workers,p.generation,p.local_only
+             FROM harness_budget_claim b JOIN harness_policy_claim p
+             ON b.session_id=p.session_id AND b.attempt=p.attempt
+             JOIN harness_wave_replay w
+             ON w.session_id=b.session_id AND w.attempt=b.attempt
+             JOIN harness_recovery r
+             ON r.session_id=b.session_id AND r.attempt=b.attempt
+             WHERE r.state='unresolved' ORDER BY b.session_id,b.attempt LIMIT 11",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let project: Id = row.get(0)?;
+            let session: Id = row.get(1)?;
+            let attempt: Digest = row.get(2)?;
+            let demand = Budget {
+                amount: Amount {
+                    ram: u64::from(row.get::<_, u32>(3)?),
+                    vram: u64::from(row.get::<_, u32>(4)?),
+                    generated: u64::from(row.get::<_, u32>(5)?),
+                    prompt: u64::from(row.get::<_, u32>(6)?),
+                },
+                workers: u64::from(row.get::<_, u32>(7)?),
+            };
+            let peers = peers_for(db, session, attempt)?;
+            if !demand.valid() || peers.len() as u64 != demand.workers {
+                return Err(Error::Schema);
+            }
+            result.push(Pending {
+                project,
+                session,
+                unresolved: Unresolved { attempt, peers },
+                demand,
+                policy: PolicyStamp {
+                    generation: u64::try_from(row.get::<_, i64>(8)?)
+                        .map_err(|_| Error::Schema)?,
+                    local_only: row.get(9)?,
+                },
+            });
+        }
+    }
+    if result.len() > 10 {
+        return Err(Error::Schema);
+    }
+    Ok(result)
 }
 
 impl BudgetStore {
@@ -428,55 +488,51 @@ impl BudgetStore {
         if version(&tx)? != VERSION {
             return Err(Error::Schema);
         }
-        let mut result = Vec::new();
-        {
-            let mut stmt = tx.prepare(
-                "SELECT w.project_id,b.session_id,b.attempt,
-                        b.ram,b.vram,b.generated,b.prompt,b.workers,p.generation,p.local_only
-                 FROM harness_budget_claim b JOIN harness_policy_claim p
-                 ON b.session_id=p.session_id AND b.attempt=p.attempt
-                 JOIN harness_wave_replay w
-                 ON w.session_id=b.session_id AND w.attempt=b.attempt
-                 JOIN harness_recovery r
-                 ON r.session_id=b.session_id AND r.attempt=b.attempt
-                 WHERE r.state='unresolved' ORDER BY b.session_id,b.attempt LIMIT 11",
-            )?;
-            let mut rows = stmt.query([])?;
-            while let Some(row) = rows.next()? {
-                let project: Id = row.get(0)?;
-                let session: Id = row.get(1)?;
-                let attempt: Digest = row.get(2)?;
-                let demand = Budget {
-                    amount: Amount {
-                        ram: u64::from(row.get::<_, u32>(3)?),
-                        vram: u64::from(row.get::<_, u32>(4)?),
-                        generated: u64::from(row.get::<_, u32>(5)?),
-                        prompt: u64::from(row.get::<_, u32>(6)?),
-                    },
-                    workers: u64::from(row.get::<_, u32>(7)?),
-                };
-                let peers = peers_for(&tx, session, attempt)?;
-                if !demand.valid() || peers.len() as u64 != demand.workers {
-                    return Err(Error::Schema);
-                }
-                result.push(Pending {
-                    project,
-                    session,
-                    unresolved: Unresolved { attempt, peers },
-                    demand,
-                    policy: PolicyStamp {
-                        generation: u64::try_from(row.get::<_, i64>(8)?)
-                            .map_err(|_| Error::Schema)?,
-                        local_only: row.get(9)?,
-                    },
-                });
-            }
+        let result = read_pending(&tx)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    /// Read all recovery facts at one SQLite snapshot. Never releases a
+    /// claim or returns a launch ticket.
+    pub fn recovery_view(&self) -> Result<RecoveryView, Error> {
+        let tx = self.guarded.store.db.unchecked_transaction()?;
+        if version(&tx)? != VERSION {
+            return Err(Error::Schema);
         }
-        if result.len() > 10 {
+        let usage = usage(&tx)?;
+        let policy = read_policy(&tx)?;
+        let durable_stopped = read_stop(&tx)?;
+        let pending = read_pending(&tx)?;
+        let mut held = Amount::default();
+        let mut workers = 0;
+        for row in &pending {
+            if row.policy != policy {
+                return Err(Error::Schema);
+            }
+            // Each row is bounded by MAX_DIM, and there are at most 10.
+            held.ram += row.demand.amount.ram;
+            held.vram += row.demand.amount.vram;
+            held.generated += row.demand.amount.generated;
+            held.prompt += row.demand.amount.prompt;
+            workers += row.demand.workers;
+        }
+        let charged = usage.held_and_charged;
+        if held.ram != charged.amount.ram
+            || held.vram != charged.amount.vram
+            || workers != charged.workers
+            || held.generated > charged.amount.generated
+            || held.prompt > charged.amount.prompt
+        {
             return Err(Error::Schema);
         }
         tx.commit()?;
-        Ok(result)
+        Ok(RecoveryView {
+            usage,
+            policy,
+            durable_stopped,
+            pending,
+        })
     }
 
     pub(crate) fn verify_scope(&self, project: Id, session: Id) -> Result<(), Error> {

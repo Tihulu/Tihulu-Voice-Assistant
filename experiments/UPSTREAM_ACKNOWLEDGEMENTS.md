@@ -177,3 +177,6 @@ Original Rust pilot reuses the in-repo task contracts and HarnessWave/Session le
 
 ## Sequential heartbeat checkpoint (2026-11-29)
 Original Rust changes reuse the existing in-repo deadline, HarnessWave and artifact contracts. No new external source, code or dependency adopted; existing credits retained.
+
+## Durable recovery inspection checkpoint (2026-11-29)
+Original changes extend the existing native SQLite budget owner and its existing rusqlite dependency. No new upstream code, version, research source or dependency added; existing credits retained.

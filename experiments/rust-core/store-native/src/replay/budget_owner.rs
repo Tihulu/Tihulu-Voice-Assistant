@@ -2,7 +2,7 @@
 //! Cooperating Linux owner for one private v7 fixture database. One advisory
 //! file lock survives until the last owned wave drops. Not a host-wide lock,
 //! hostile-filesystem sandbox, authorization or process-exit proof.
-use super::guarded::budgeted::{Budget, BudgetStore, Pending, Usage};
+use super::guarded::budgeted::{Budget, BudgetStore, Pending, RecoveryView, Usage};
 use super::guarded::{GuardedReplayStore, Peer};
 use super::{Digest, ReplayStore};
 use crate::admission::{AdmissionError, GuardedWave};
@@ -15,6 +15,13 @@ use std::fs::{self, File};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
+
+/// Owner-only diagnostic facts, never a resume or dispatch permit.
+#[derive(Debug, Eq, PartialEq)]
+pub struct OwnerRecovery {
+    pub effective_stopped: bool,
+    pub durable: RecoveryView,
+}
 
 pub struct BudgetOwner {
     store: BudgetStore,
@@ -160,6 +167,18 @@ impl BudgetOwner {
     pub fn pending(&self) -> Result<Vec<Pending>, Error> {
         self.check_path_identity()?;
         self.store.pending()
+    }
+
+    /// One durable read plus the cooperating owner's in-memory stop gate.
+    /// The latter can be closed even if the stop write failed.
+    pub fn recovery_view(&self) -> Result<OwnerRecovery, Error> {
+        let stopped = self.stop_gate.lock().map_err(|_| Error::Conflict)?;
+        self.check_path_identity()?;
+        let durable = self.store.recovery_view()?;
+        Ok(OwnerRecovery {
+            effective_stopped: *stopped || durable.durable_stopped,
+            durable,
+        })
     }
 
     fn check_path_identity(&self) -> Result<(), Error> {

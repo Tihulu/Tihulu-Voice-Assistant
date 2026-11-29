@@ -650,3 +650,82 @@ fn owned_wave_retains_path_identity_after_owner_drop() {
     assert!(recovered.pending().unwrap().is_empty());
     assert!(recovered.wave(runtime(), P, S).is_ok());
 }
+
+#[test]
+fn recovery_view_preserves_pending_claims_and_lifetime_charge_across_reopen() {
+    let f = Fixture::new();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S), (Q, T)]).unwrap();
+    let initial = owner.recovery_view().unwrap();
+    assert!(!initial.effective_stopped);
+    assert!(initial.durable.pending.is_empty());
+    assert_eq!(initial.durable.usage.capacity, capacity());
+    let mut a = owner.wave(runtime(), P, S).unwrap();
+    let mut b = owner.wave(runtime(), Q, T).unwrap();
+    let m = manifest();
+    let first = identity(P, S, 7);
+    let second = identity(Q, T, 8);
+    for (wave, id, label) in [(&mut a, first, "one"), (&mut b, second, "two")] {
+        wave.prepare(
+            label,
+            vec![worker(&m)],
+            BTreeMap::from([("a".into(), id)]),
+            100,
+        )
+        .unwrap();
+    }
+    let before = owner.recovery_view().unwrap();
+    assert_eq!(before.durable.pending.len(), 2);
+    assert_eq!(before.durable.usage.held_and_charged, capacity());
+    assert_eq!(before.durable.pending[0].unresolved.attempt, first.attempt);
+    drop(a);
+    drop(b);
+    drop(owner);
+    let mut owner = BudgetOwner::reopen(&f.0).unwrap();
+    assert_eq!(owner.recovery_view().unwrap(), before);
+    assert!(matches!(
+        owner.wave(runtime(), P, S),
+        Err(AdmissionError::Busy)
+    ));
+    owner
+        .observe_drained(S, first.attempt, &[(first.worker, first.connection)])
+        .unwrap();
+    let after = owner.recovery_view().unwrap();
+    assert_eq!(after.durable.pending.len(), 1);
+    assert_eq!(after.durable.pending[0].unresolved.attempt, second.attempt);
+    assert_eq!(after.durable.usage.held_and_charged.amount.ram, 16);
+    assert_eq!(after.durable.usage.held_and_charged.amount.generated, 32);
+    assert_eq!(after.durable.usage.held_and_charged.workers, 1);
+}
+
+#[test]
+fn recovery_view_distinguishes_current_stop_from_durable_stop() {
+    let f = Fixture::new();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).unwrap();
+    let blocker = rusqlite::Connection::open(f.0.join("fixture.sqlite")).unwrap();
+    blocker.execute_batch("BEGIN IMMEDIATE;").unwrap();
+    assert_eq!(owner.stop_all(), Err(Error::Database));
+    blocker.execute_batch("ROLLBACK;").unwrap();
+    let held = owner.recovery_view().unwrap();
+    assert!(held.effective_stopped);
+    assert!(!held.durable.durable_stopped);
+    owner.stop_all().unwrap();
+    let stopped = owner.recovery_view().unwrap();
+    assert!(stopped.effective_stopped && stopped.durable.durable_stopped);
+    drop(owner);
+    let owner = BudgetOwner::reopen(&f.0).unwrap();
+    assert_eq!(owner.recovery_view().unwrap(), stopped);
+}
+
+#[test]
+fn recovery_view_rechecks_sidecar_identity_before_sqlite_read() {
+    let f = Fixture::new();
+    let owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).unwrap();
+    let target = f.0.join("target");
+    fs::write(&target, b"untouched").unwrap();
+    let sidecar = f.0.join("fixture.sqlite-journal");
+    symlink(&target, &sidecar).unwrap();
+    assert_eq!(owner.recovery_view(), Err(Error::Invalid));
+    assert_eq!(fs::read(&target).unwrap(), b"untouched");
+    fs::remove_file(sidecar).unwrap();
+    assert!(owner.recovery_view().is_ok());
+}
