@@ -29,6 +29,7 @@ stable installer.
 | Optional TimesFM time-series forecasting | [TimesFM](experiments/TIMESFM_FORECAST.md) |
 | SSH/HPC, Fortran and portable projects | [Remote Compute & Workspace](experiments/REMOTE_COMPUTE_WORKSPACE.md) |
 | Universal scientific/application compatibility and runner updates | [Universal Market](experiments/UNIVERSAL_COMPATIBILITY_MARKET.md) |
+| Professional native UI and upstream design study | [Native catalog pilot](experiments/native-market-slice/UPSTREAM_DESIGN_STUDY.md) |
 | Portable development context and vector index | [Handoff](experiments/project-context/HANDOFF.md) |
 | Models, libraries, packages, dynamic discovery and updates | [Unified Market](experiments/UNIFIED_MARKET.md) |
 | Model permissions, OAuth and token storage | [Privacy & Connections](experiments/PRIVACY_CONNECTIONS.md) |
