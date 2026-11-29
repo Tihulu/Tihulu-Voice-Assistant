@@ -25,9 +25,8 @@ cross-chat synchronization.
    COORDINATION_ARCHITECTURE and GUI design roadmap. Use the portable index to
    find exact pinned file/line ranges, then read primary source at that commit.
    Search hits do not override policy or prove feature availability.
-5. Mandatory lenses: developer, astrophysicist, mathematician, mathematical
-   physicist, physics student, scientist/engineer, ordinary user. Accessibility
-   and UI/UX cross-cutting. Record exact evidence, not assumed expert acceptance.
+5. Mandatory eight lenses: developer, UI/UX designer, astrophysicist, mathematician, mathematical
+   physicist, physics student, scientist/engineer, ordinary user. Accessibility remains cross-cutting. Record exact evidence, not assumed expert acceptance.
    Stable-first, Rust control plane where suitable, validated engine runtimes,
    local-first, cloud shell prohibited, explicit effect approval, no automatic
    install or release. Preserve all current owner requirements and constraints.
@@ -67,3 +66,5 @@ Add verified current source, decisions, unresolved bugs, CI evidence and
 accepted GUI requirements at every checkpoint; retain previous pinned snapshots.
 
 Index checkpoint: 23 explicitly selected files, 113 chunks (14 docs initially; 9 docs/code added). Five real retrieval smoke queries: Darling runner compatibility, portable vector index, TimesFM forecast quantiles, voice attachment onboarding, citation manuscript evidence. Initial cosine-only ranking gave a false-positive top hit for Darling; corrected with multi-term coverage priority and regression test. Still lexical and collision-prone; not semantic accuracy certification. 16 reference assertions PASS in V8. Actual source refs in JSON intentionally precede the index commit; no self-reference. Rebuild selected corpus on later checkpoints; full source/issue corpus and local neural embeddings remain HOLD.
+
+Professional anti-slop standard: #79 comment 7251438300, #667 comment 7251438631, #114 comment 7251438938. Prefer working vertical slices over placeholders, no fake controls/results or progress. Exact observed #687 2/2 CI PASS. Native catalog pilot and upstream source study in experiments/native-market-slice/UPSTREAM_DESIGN_STUDY.md. Six real GTK checks configured for CI; local environment lacks PyGObject, native and physical acceptance not yet claimed. Retain stable app and unmerged GUI branches.
