@@ -165,3 +165,6 @@ Existing harness research references retained. Original joined Rust preflight an
 
 ## Artifact contract checkpoint (2026-11-29)
 Original Rust reference builds on existing in-repo DAG, assignment and evidence concepts. No new external code, dependency or research source used. Existing upstream references retained.
+
+## Owner-state readiness checkpoint (2026-11-29)
+Original Rust projection and design references extend in-repo contracts. No new external source or dependency adopted; existing attribution retained.

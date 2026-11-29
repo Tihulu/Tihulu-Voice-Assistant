@@ -71,6 +71,21 @@ write leases, authenticated receipts and per-attempt reservation remain
 open. Reviewer must have a distinct definition as a conservative
 fixture rule; separate context/evidence and real identity still needed.
 
+### Owner-state projection — C2 follow-up
+The owner_view reference accepts a complete trusted task snapshot and
+accepted receipts. It distinguishes pending, running, draining, unknown,
+failed-drained, cancelled-drained, accepted and held. Unknown work retains
+its logical exclusive namespace; stopped runs produce no new candidates.
+Equal reviewed namespace identities are serialized in the read-only view;
+namespace mismatch, duplicate live claims and stale attempts refuse.
+Replicated tasks cannot be accepted using one aggregate task receipt;
+per-shard ownership, input coverage, output aggregation and evidence
+remain required before admission. Candidate is dependency/namespace
+eligibility only, never a reservation, launch or approval. Terminal
+phases require separately trusted drain evidence. Physical path aliasing,
+root nesting, durable owner state, actual budgets and scheduler dispatch
+remain open.
+
 ## 4. Execution and completion
 
 Proposed -> validated -> waiting dependency/approval/resource -> ready
