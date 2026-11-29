@@ -633,7 +633,9 @@ impl LocalSequence {
             || !nonzero(attempt)
             || self.attempts.contains(&attempt)
             || self.view().map_err(|_| invalid)?.get(&binding.task) != Some(&TaskView::Candidate)
-            || !self.checked.local_binding_valid(&binding, self.policy, &self.reviewed)
+            || !self
+                .checked
+                .local_binding_valid(&binding, self.policy, &self.reviewed)
         {
             return Err(invalid);
         }
@@ -1461,8 +1463,7 @@ mod tests {
         let mut seq = local_sequence(&f, 32);
         seq.reserve(d(41), local_binding(&f, 1, &m), 100).unwrap();
         report(&mut seq, d(41), &current, 100);
-        seq.settle(d(41), &current, 103, Some((2, 3)))
-            .unwrap();
+        seq.settle(d(41), &current, 103, Some((2, 3))).unwrap();
         let changed = crate::harness_wave::PolicyStamp {
             generation: 2,
             ..current.policy
