@@ -683,9 +683,19 @@ impl LocalSequence {
             return Err(invalid);
         }
         let key = a.key.as_ref().ok_or(invalid)?;
-        self.wave
-            .record(key, current, now, sequence, event)
-            .map_err(AdmissionError::Runtime)
+        let result = self.wave.record(key, current, now, sequence, event);
+        if self.wave.stopped()
+            || matches!(
+                event,
+                crate::harness::Event::ReportedDone
+                    | crate::harness::Event::ReportedFailure
+                    | crate::harness::Event::ApprovalNeeded
+            )
+        {
+            self.rows.get_mut(&a.task).expect("checked task").phase =
+                OwnerPhase::Draining(a.attempt);
+        }
+        result.map_err(AdmissionError::Runtime)
     }
 
     /// Trusted synthetic process-drain observation. A measured report only
@@ -765,6 +775,9 @@ impl LocalSequence {
                 self.rows.get_mut(&a.task).expect("checked task").phase =
                     OwnerPhase::CancelledDrained(a.attempt);
                 self.active = None;
+            } else if a.dispatched {
+                self.rows.get_mut(&a.task).expect("checked task").phase =
+                    OwnerPhase::Draining(a.attempt);
             }
         }
     }
@@ -1314,5 +1327,139 @@ mod tests {
         ));
         assert!(wave.stopped());
         assert!(wave.idle());
+    }
+
+    fn local_sequence(f: &Fixture, ram: u64) -> LocalSequence {
+        LocalSequence::new(
+            f.check().unwrap(),
+            scoped_wave(ram),
+            d(61),
+            d(62),
+            crate::harness_wave::PolicyStamp {
+                generation: 1,
+                local_only: true,
+            },
+            BTreeMap::from([(1, d(60)), (2, d(60))]),
+        )
+        .unwrap()
+    }
+
+    fn report(
+        seq: &mut LocalSequence,
+        attempt: Digest,
+        current: &crate::harness_wave::Current<'_>,
+        now: u64,
+    ) {
+        use crate::harness::Event;
+        seq.dispatch(attempt, current, now).unwrap();
+        seq.record(attempt, current, now + 1, 1, Event::Started)
+            .unwrap();
+        seq.record(attempt, current, now + 2, 2, Event::ReportedDone)
+            .unwrap();
+    }
+
+    #[test]
+    fn sequence_two_tasks_share_ledger_and_wait_for_accepted_artifact() {
+        use crate::harness_wave::ResultState;
+        let f = Fixture::new();
+        let m = local_manifest();
+        let current = local_binding(&f, 1, &m).worker.current;
+        let mut seq = local_sequence(&f, 32);
+        seq.reserve(d(41), local_binding(&f, 1, &m), 100)
+            .unwrap();
+        report(&mut seq, d(41), &current, 100);
+        assert_eq!(seq.snapshot().reserved.ram, 16);
+        assert_eq!(
+            seq.settle(d(41), &current, 103, Some((2, 3))),
+            Ok(ResultState::MeasuredReport)
+        );
+        assert_eq!(seq.snapshot().reserved.ram, 0);
+        assert_eq!(seq.view().unwrap()[&2], TaskView::WaitingDependency);
+        assert_eq!(
+            seq.reserve(d(42), local_binding(&f, 2, &m), 104),
+            Err(AdmissionError::Preflight)
+        );
+        let mut wrong = f.receipt(1);
+        wrong.attempt = d(99);
+        assert_eq!(
+            seq.accept(wrong, current.policy, 104),
+            Err(AdmissionError::Preflight)
+        );
+        seq.accept(f.receipt(1), current.policy, 104).unwrap();
+        assert_eq!(seq.view().unwrap()[&2], TaskView::Candidate);
+        seq.reserve(d(42), local_binding(&f, 2, &m), 105)
+            .unwrap();
+        assert_eq!(
+            seq.dispatch(d(41), &current, 106),
+            Err(AdmissionError::Preflight)
+        );
+        report(&mut seq, d(42), &current, 106);
+        assert_eq!(
+            seq.settle(d(41), &current, 109, Some((2, 3))),
+            Err(AdmissionError::Preflight)
+        );
+        assert_eq!(
+            seq.settle(d(42), &current, 109, Some((4, 5))),
+            Ok(ResultState::MeasuredReport)
+        );
+        seq.accept(f.receipt(2), current.policy, 110).unwrap();
+        assert_eq!(seq.view().unwrap()[&2], TaskView::Accepted);
+        assert_eq!(seq.snapshot().spent.generated, 6);
+        assert_eq!(seq.snapshot().spent.prompt, 8);
+        assert_eq!(seq.snapshot().reserved.ram, 0);
+    }
+
+    #[test]
+    fn sequence_stop_and_unknown_usage_never_unlock_successor() {
+        use crate::harness_wave::ResultState;
+        let f = Fixture::new();
+        let m = local_manifest();
+        let current = local_binding(&f, 1, &m).worker.current;
+        let mut seq = local_sequence(&f, 32);
+        seq.reserve(d(41), local_binding(&f, 1, &m), 100)
+            .unwrap();
+        report(&mut seq, d(41), &current, 100);
+        assert_eq!(
+            seq.settle(d(41), &current, 103, None),
+            Ok(ResultState::NoPublication)
+        );
+        assert!(seq.stopped());
+        assert_eq!(
+            seq.accept(f.receipt(1), current.policy, 104),
+            Err(AdmissionError::Preflight)
+        );
+        assert_eq!(seq.view().unwrap()[&2], TaskView::Stopped);
+        let mut seq = local_sequence(&f, 32);
+        seq.reserve(d(41), local_binding(&f, 1, &m), 100)
+            .unwrap();
+        seq.stop();
+        assert_eq!(seq.snapshot().reserved.ram, 16);
+        assert_eq!(seq.void_unstarted(d(99)), Err(AdmissionError::Preflight));
+        seq.void_unstarted(d(41)).unwrap();
+        assert_eq!(seq.snapshot().reserved.ram, 0);
+        assert_eq!(seq.view().unwrap()[&1], TaskView::Cancelled);
+    }
+
+    #[test]
+    fn sequence_policy_drift_after_settlement_blocks_acceptance() {
+        let f = Fixture::new();
+        let m = local_manifest();
+        let current = local_binding(&f, 1, &m).worker.current;
+        let mut seq = local_sequence(&f, 32);
+        seq.reserve(d(41), local_binding(&f, 1, &m), 100)
+            .unwrap();
+        report(&mut seq, d(41), &current, 100);
+        seq.settle(d(41), &current, 103, Some((2, 3)))
+            .unwrap();
+        let changed = crate::harness_wave::PolicyStamp {
+            generation: 2,
+            ..current.policy
+        };
+        assert_eq!(
+            seq.accept(f.receipt(1), changed, 104),
+            Err(AdmissionError::Preflight)
+        );
+        assert!(seq.stopped());
+        assert_eq!(seq.view().unwrap()[&2], TaskView::Stopped);
     }
 }
