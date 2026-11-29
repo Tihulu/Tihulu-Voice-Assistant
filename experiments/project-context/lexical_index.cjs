@@ -38,16 +38,16 @@ function query(index, text, limit=5){
  for(const c of index.chunks){
   const f=index.files[c.file];
   if(!f||!pathOk(f.path)||!hex(f.commit,40)||!hex(f.blob,40)||!Number.isSafeInteger(f.lines)||!Number.isInteger(c.start)||!Number.isInteger(c.end)||c.start<1||c.end<c.start||c.end>f.lines||c.end-c.start>=40||!Array.isArray(c.vector)||c.vector.length>D)throw Error("chunk identity");
-  let last=-1,dot=0,mag=0;
+  let last=-1,dot=0,mag=0,matched=0;
   for(const pair of c.vector){
    if(!Array.isArray(pair)||pair.length!==2)throw Error("vector pair");
    const [b,n]=pair;
    if(!Number.isInteger(b)||b<=last||b>=D||!Number.isSafeInteger(n)||n<1||n>MAX_TEXT)throw Error("vector value");
-   last=b;mag+=n*n;dot+=(qm.get(b)||0)*n;
+   last=b;mag+=n*n;dot+=(qm.get(b)||0)*n;if(qm.has(b))matched++;
   }
-  if(dot&&mag)hits.push({path:f.path,commit:f.commit,blob:f.blob,start:c.start,end:c.end,score:dot/(norm*Math.sqrt(mag))});
+  if(dot&&mag)hits.push({path:f.path,commit:f.commit,blob:f.blob,start:c.start,end:c.end,matchedQueryBins:matched,queryBins:q.length,score:dot/(norm*Math.sqrt(mag))});
  }
- return hits.sort((a,b)=>b.score-a.score||a.path.localeCompare(b.path)||a.start-b.start).slice(0,limit);
+ return hits.sort((a,b)=>b.matchedQueryBins-a.matchedQueryBins||b.score-a.score||a.path.localeCompare(b.path)||a.start-b.start).slice(0,limit);
 }
 function runChecks(){
  let n=0;const ok=(x,label)=>{if(!x)throw Error(label);n++};const bad=(f,label)=>{let held=false;try{f()}catch{held=true}ok(held,label)};
@@ -69,6 +69,8 @@ function runChecks(){
  bad(()=>query({...i,chunks:[{...i.chunks[0],vector:[[1,2],[1,3]]}]},"wine"),"duplicate bins");
  bad(()=>query({...i,chunks:[{...i.chunks[0],end:999}]},"wine"),"invalid range");
  bad(()=>query(i,"wine",100),"bounded output");
+ const extra=build([{...a,text:"darling runner compatibility long long long long long long long long long long long"},{...b,text:"darling"}]);
+ ok(query(extra,"darling runner compatibility")[0].path===a.path,"coverage before single-term cosine");
  return n;
 }
 if(typeof module!=="undefined")module.exports={build,query,vector,runChecks};
