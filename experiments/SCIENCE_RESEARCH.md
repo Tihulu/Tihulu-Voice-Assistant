@@ -375,3 +375,100 @@ O6 JMMC/Aladin SAMP interoperability, OIFITS model fitting; O7 permitted
 scraping, optional engine installation and visible source controls;
 O8 physical native/UI, independent security, numerical and scientific
 acceptance. First draft O0/O1 partial; no runtime integrations claimed.
+
+
+## Stellar, Planetary & Plasma Lab — Gaia, formation, evolution and discovery
+
+Gaia is a core dedicated engine, not a generic archive alias. Add separate
+DR3 astrophysical parameters, variability, DataLink metadata, non-single
+stars, Solar System objects and Gaia@AIP proposals; retain Gaia catalogue
+and GaiaXPy. Use release-specific schemas, exact source IDs, astrometric
+epoch, covariance, quality flags, completeness, selection function and
+crossmatch provenance. Gaia data release choice is explicit; DR3 initial
+reference, future releases require schema review. Never infer distance from
+negative or low-S/N parallax by naive inversion; extinction and uncertainty
+must be modeled. Gaia archive and alternate service grants are separate.
+Official https://gea.esac.esa.int/archive/ ; GaiaXPy
+https://github.com/gaia-dpci/GaiaXPy ; Astroquery Gaia
+https://docs.astropy.org/projects/astroquery/en/latest/gaia/gaia.html ;
+https://gaia.aip.de/ .
+
+### Simulation engine families
+
+| Domain | Initial proposals | Further candidates (audit and pin first) |
+|---|---|---|
+| Plasma diagnostics | PlasmaPy | SunPy, PySPEDAS, openPMD-viewer, yt |
+| Kinetic PIC | Smilei, WarpX, Entity GRPIC | PIConGPU, Gkeyll, EPOCH; check license and physics regime |
+| Fluid MHD | PLUTO | Athena++, MPI-AMRVAC, FLASH, RAMSES, Enzo |
+| Star formation | GIZMO, Phantom | STARFORGE configurations, RAMSES, AMUSE, sink-particle and feedback validation |
+| Protoplanetary disks | DustPy, FARGO3D, Phantom | DISKLAB, pebble accretion, nonideal MHD, dust-gas coupling |
+| Synthetic observations | RADMC-3D | MCFOST, SKIRT, Hyperion, realistic PSF and instrument noise |
+| Orbital evolution | REBOUND / REBOUNDx | AMUSE, galpy, ASSIST |
+| Stellar evolution | MESA, isochrones/MIST, GYRE | PARSEC, BaSTI, PHOENIX, BPASS, binary_c (license review) |
+| Planet evolution | VPLanet, PROTEUS | POET, atmospheric escape, tidal, interior and chemistry engines |
+
+PlasmaPy is not a full PIC simulation engine; PIC and fluid/MHD are distinct
+approximations. Choose model according to scales, collisionality, magnetization,
+relativistic regime and intended observable. Require conservation, boundary
+conditions, resolution, timestep/CFL or kinetic scale criteria, convergence,
+seed and comparison with reference problems; no universal preset scientific
+validity. PIC and MHD workloads can exceed a workstation; no automatic
+HPC/cloud submission, MPI expansion, CUDA install or GPU driver change.
+Small CPU or GPU tests first, then measured budget and explicit escalation.
+
+NASA EMAC (https://emac.gsfc.nasa.gov/) and ASCL (https://ascl.net/) are
+tool discovery sources, not automatic install repositories. Reviewed public
+docs: https://github.com/PlasmaPy/PlasmaPy, https://github.com/SmileiPIC/Smilei,
+https://github.com/BLAST-WarpX/warpx, https://github.com/entity-toolkit/entity,
+https://plutocode.ph.unito.it/, https://github.com/MESAHub/mesa,
+https://github.com/VirtualPlanetaryLaboratory/vplanet,
+https://proteus-framework.org/. Verify exact versions, dependencies and licenses.
+
+### Observation knowledge and stellar candidate discovery
+
+Machine-readable method registry gives required data, caveats and proposal
+intents for photometry, spectroscopy, variability, transits, RV, direct
+imaging, interferometry, asteroseismology, analog search, stellar evolution,
+synthetic disk observations. Add later microlensing, astrometric planet
+detection, occultation, polarimetry, coronagraphy, spectropolarimetry and
+multi-messenger workflows. Ground/space observing plan uses site, instrument,
+airmass, moon, extinction, visibility, weather, exposure/SNR, saturation,
+cadence and calibration; physical telescope commanding separately held.
+
+Reference inspirations: AstroToolBox https://fkiwy.github.io/AstroToolBox/
+(multi-catalogue color/magnitude, classification and proper-motion inspection);
+astrobase https://github.com/waqasbhatti/astrobase (variability, period finding,
+crossmatches, human checkplots); GaiaXPy, Lightkurve, Photutils, Specutils,
+TOPCAT/STILTS. Do not copy upstream implementation without license review.
+
+Example workflow: user supplies known star or desired mass, temperature,
+metallicity, spectral class, age or variability. Resolve known identity and
+units; use Gaia and relevant public survey releases, sky coverage/uncertainty,
+dust/extinction, distance and HR/CMD cuts, then proper motion and spectra;
+crossmatch SIMBAD/VizieR, Pan-STARRS, 2MASS, WISE, TESS, ZTF, relevant
+literature and images. Rank analog candidates; inspect calibrated images
+and light curves, vet artifacts, blends, binaries and selection bias.
+Unknown catalog match is NOT a new star discovery. Report already catalogued
+source, potentially new classification, uncatalogued detection candidate
+or insufficient evidence distinctly; require independent observation,
+astrometric/photometric validation, human review and provenance before
+claiming discovery. Never submit to public catalogue or telescope without
+separate approval. Existing archive analysis is not taking new observations.
+
+Initial ranking module runs on bounded synthetic normalized rows, uses
+three features (BP-RP, absolute G, Teff) with error and scale floors, exact
+release/convention, quality filtering, duplicate rejection and stable sort.
+This is a simple triage distance, not a likelihood: large errors can reduce
+score; production needs covariance, uncertainty caps, completeness and
+posterior/selection-aware ranking. It does not resolve source names,
+download data, calculate absolute magnitude, fit stellar models or establish
+novelty. Reference and candidates must share photometric/extinction convention.
+Keep missing fields explicit and never substitute invented values.
+
+### Attribution requirement
+
+Owner mandates About > Acknowledgements for all materially used repositories.
+Maintain [UPSTREAM_ACKNOWLEDGEMENTS.md](UPSTREAM_ACKNOWLEDGEMENTS.md) at every
+integration, audit exact pins, authors, licenses, citations and dependency
+notices; distinguish inspiration/research candidates from actual adoption.
+Final About UI, SBOM and historical reconciliation remain release gates.
