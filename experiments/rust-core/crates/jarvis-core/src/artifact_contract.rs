@@ -1,0 +1,439 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Pure preflight and accepted-artifact projection; no scheduler or authority.
+//! All observations must come from the existing trusted owner. Hash labels
+//! alone do not prove content, process drain, isolation or reviewer identity.
+
+use crate::agent_team::{Role, Task};
+use crate::team_assignment::{check_plan, Assignment, Member, Work};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub type Digest = [u8; 32];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Pin {
+    pub member: u16,
+    pub definition: Digest,
+    pub model: Digest,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Artifact {
+    pub schema: Digest,
+    pub content: Digest,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Port {
+    pub slot: Digest,
+    pub schema: Digest,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Input {
+    pub port: Port,
+    // None identifies an immutable artifact from the approved input inventory.
+    pub producer: Option<u16>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Contract {
+    pub task: u16,
+    pub role: Role,
+    pub work: Work,
+    pub primary: Pin,
+    pub reviewer: Option<Pin>,
+    pub acceptance: Digest,
+    pub inputs: Vec<Input>,
+    pub outputs: Vec<Port>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Receipt {
+    pub revision: Digest,
+    pub task: u16,
+    pub attempt: Digest,
+    pub primary: Pin,
+    pub reviewer: Option<Pin>,
+    pub acceptance: Digest,
+    pub inputs: BTreeMap<Digest, Artifact>,
+    pub outputs: BTreeMap<Digest, Artifact>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Plan,
+    Contract,
+    Pin,
+    Artifact,
+    Receipt,
+}
+
+#[derive(Debug)]
+pub struct Checked {
+    revision: Digest,
+    waves: Vec<Vec<u16>>,
+    dependencies: BTreeMap<u16, Vec<u16>>,
+    contracts: BTreeMap<u16, Contract>,
+    external: BTreeMap<Digest, Artifact>,
+}
+
+fn nonzero(value: Digest) -> bool {
+    value != [0; 32]
+}
+
+fn valid_artifact(artifact: &Artifact) -> bool {
+    nonzero(artifact.schema) && nonzero(artifact.content)
+}
+
+fn pin_matches(pin: Pin, member: &Member) -> bool {
+    pin.member == member.id && pin.definition == member.definition && pin.model == member.model
+}
+
+pub struct Proposal<'a> {
+    pub revision: Digest,
+    pub tasks: &'a [Task],
+    pub members: &'a [Member],
+    pub assignments: &'a [Assignment],
+    pub contracts: &'a [Contract],
+    pub external: &'a BTreeMap<Digest, Artifact>,
+    pub max_items: u16,
+    pub targets: &'a BTreeSet<Digest>,
+}
+
+/// Contract slots are logical identities, not filesystem paths. Exclusive
+/// filesystem ownership and proof of actual artifact hashes remain separate.
+pub fn validate(p: Proposal<'_>) -> Result<Checked, Error> {
+    let waves = check_plan(p.tasks, p.members, p.assignments, p.max_items, p.targets)
+        .map_err(|_| Error::Plan)?;
+    if !nonzero(p.revision)
+        || p.contracts.len() != p.tasks.len()
+        || p.external.len() > 1024
+        || p.external
+            .iter()
+            .any(|(slot, artifact)| !nonzero(*slot) || !valid_artifact(artifact))
+    {
+        return Err(Error::Contract);
+    }
+    let tasks: BTreeMap<_, _> = p.tasks.iter().map(|t| (t.id, t)).collect();
+    let members: BTreeMap<_, _> = p.members.iter().map(|m| (m.id, m)).collect();
+    let routing: BTreeMap<_, _> = p.assignments.iter().map(|a| (a.task, a)).collect();
+    let mut contracts = BTreeMap::new();
+    let mut slots = BTreeMap::new();
+
+    for c in p.contracts {
+        let t = tasks.get(&c.task).ok_or(Error::Contract)?;
+        let a = routing.get(&c.task).ok_or(Error::Contract)?;
+        if contracts.insert(c.task, c.clone()).is_some()
+            || c.role != t.role
+            || c.work != a.work
+            || !nonzero(c.acceptance)
+            || c.inputs.len() > 64
+            || c.outputs.is_empty()
+            || c.outputs.len() > 64
+        {
+            return Err(Error::Contract);
+        }
+        let primary = members.get(&a.primary).ok_or(Error::Pin)?;
+        if !pin_matches(c.primary, primary) {
+            return Err(Error::Pin);
+        }
+        match (a.reviewer, c.reviewer) {
+            (None, None) => {}
+            (Some(id), Some(pin)) => {
+                let reviewer = members.get(&id).ok_or(Error::Pin)?;
+                if !pin_matches(pin, reviewer) || pin.definition == c.primary.definition {
+                    return Err(Error::Pin);
+                }
+            }
+            _ => return Err(Error::Pin),
+        }
+        for port in &c.outputs {
+            if !nonzero(port.slot)
+                || !nonzero(port.schema)
+                || p.external.contains_key(&port.slot)
+                || slots.insert(port.slot, (c.task, port.schema)).is_some()
+            {
+                return Err(Error::Artifact);
+            }
+        }
+    }
+
+    for c in contracts.values() {
+        let t = tasks.get(&c.task).ok_or(Error::Contract)?;
+        let mut seen = BTreeSet::new();
+        for input in &c.inputs {
+            let port = input.port;
+            if !nonzero(port.slot) || !nonzero(port.schema) || !seen.insert(port.slot) {
+                return Err(Error::Artifact);
+            }
+            match input.producer {
+                None => {
+                    let external = p.external.get(&port.slot).ok_or(Error::Artifact)?;
+                    if external.schema != port.schema {
+                        return Err(Error::Artifact);
+                    }
+                }
+                Some(id) => {
+                    if !t.dependencies.contains(&id)
+                        || slots.get(&port.slot) != Some(&(id, port.schema))
+                    {
+                        return Err(Error::Artifact);
+                    }
+                }
+            }
+        }
+    }
+    Ok(Checked {
+        revision: p.revision,
+        waves,
+        dependencies: p.tasks.iter().map(|t| (t.id, t.dependencies.clone())).collect(),
+        contracts,
+        external: p.external.clone(),
+    })
+}
+
+impl Checked {
+    /// Project readiness from *trusted accepted* receipts only. This is not
+    /// dispatch: runtime still checks attempts, drains, grants and budgets.
+    /// Unknown or inconsistent evidence refuses the whole projection.
+    pub fn ready(&self, receipts: &[Receipt]) -> Result<Vec<u16>, Error> {
+        if receipts.len() > self.contracts.len() {
+            return Err(Error::Receipt);
+        }
+        let mut by_task = BTreeMap::new();
+        let mut attempts = BTreeSet::new();
+        for r in receipts {
+            if r.revision != self.revision
+                || !self.contracts.contains_key(&r.task)
+                || !nonzero(r.attempt)
+                || !attempts.insert(r.attempt)
+                || by_task.insert(r.task, r).is_some()
+                || r.inputs.len() > 64
+                || r.outputs.len() > 64
+            {
+                return Err(Error::Receipt);
+            }
+        }
+        let mut accepted = BTreeSet::new();
+        let mut artifacts = self.external.clone();
+        let mut ready = Vec::new();
+        for wave in &self.waves {
+            for id in wave {
+                let c = self.contracts.get(id).ok_or(Error::Contract)?;
+                let deps = self.dependencies.get(id).ok_or(Error::Contract)?;
+                let dependencies_ready = deps.iter().all(|d| accepted.contains(d));
+                let Some(r) = by_task.get(id) else {
+                    if dependencies_ready {
+                        ready.push(*id);
+                    }
+                    continue;
+                };
+                if !dependencies_ready
+                    || r.primary != c.primary
+                    || r.reviewer != c.reviewer
+                    || r.acceptance != c.acceptance
+                    || r.inputs.len() != c.inputs.len()
+                    || r.outputs.len() != c.outputs.len()
+                {
+                    return Err(Error::Receipt);
+                }
+                for input in &c.inputs {
+                    let slot = input.port.slot;
+                    if r.inputs.get(&slot) != artifacts.get(&slot)
+                        || !r.inputs.contains_key(&slot)
+                    {
+                        return Err(Error::Receipt);
+                    }
+                }
+                for port in &c.outputs {
+                    let artifact = r.outputs.get(&port.slot).ok_or(Error::Receipt)?;
+                    if !valid_artifact(artifact) || artifact.schema != port.schema {
+                        return Err(Error::Receipt);
+                    }
+                    artifacts.insert(port.slot, *artifact);
+                }
+                accepted.insert(*id);
+            }
+        }
+        Ok(ready)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent_team::Compute;
+    use crate::auto_preset::ModelRoute;
+    use crate::team_assignment::Placement;
+
+    fn d(n: u8) -> Digest {
+        [n; 32]
+    }
+
+    struct Fixture {
+        tasks: Vec<Task>,
+        members: Vec<Member>,
+        assignments: Vec<Assignment>,
+        contracts: Vec<Contract>,
+        external: BTreeMap<Digest, Artifact>,
+        targets: BTreeSet<Digest>,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let tasks = (1..=2)
+                .map(|id| Task {
+                    id,
+                    role: Role::SoftwareEngineer,
+                    model: ModelRoute::Local,
+                    compute: Compute::Local,
+                    replicas: 1,
+                    dependencies: if id == 1 { vec![] } else { vec![1] },
+                })
+                .collect();
+            let member = Member {
+                id: 1,
+                definition: d(1),
+                model: d(2),
+                route: ModelRoute::Local,
+                placement: Placement::Local(d(3)),
+                allowed: BTreeSet::from([Work::Code]),
+                replicas: 1,
+            };
+            let primary = Pin {
+                member: 1,
+                definition: d(1),
+                model: d(2),
+            };
+            let assignments = (1..=2)
+                .map(|task| Assignment {
+                    task,
+                    work: Work::Code,
+                    primary: 1,
+                    reviewer: None,
+                })
+                .collect();
+            let contracts = (1..=2)
+                .map(|task| Contract {
+                    task,
+                    role: Role::SoftwareEngineer,
+                    work: Work::Code,
+                    primary,
+                    reviewer: None,
+                    acceptance: d(9),
+                    inputs: vec![Input {
+                        port: Port {
+                            slot: d(10 + task as u8 - 1),
+                            schema: d(4),
+                        },
+                        producer: if task == 1 { None } else { Some(1) },
+                    }],
+                    outputs: vec![Port {
+                        slot: d(10 + task as u8),
+                        schema: d(4),
+                    }],
+                })
+                .collect();
+            Self {
+                tasks,
+                members: vec![member],
+                assignments,
+                contracts,
+                external: BTreeMap::from([(
+                    d(10),
+                    Artifact {
+                        schema: d(4),
+                        content: d(20),
+                    },
+                )]),
+                targets: BTreeSet::from([d(3)]),
+            }
+        }
+
+        fn check(&self) -> Result<Checked, Error> {
+            validate(Proposal {
+                revision: d(30),
+                tasks: &self.tasks,
+                members: &self.members,
+                assignments: &self.assignments,
+                contracts: &self.contracts,
+                external: &self.external,
+                max_items: 2,
+                targets: &self.targets,
+            })
+        }
+
+        fn receipt(&self, task: u16) -> Receipt {
+            let c = &self.contracts[usize::from(task - 1)];
+            Receipt {
+                revision: d(30),
+                task,
+                attempt: d(40 + task as u8),
+                primary: c.primary,
+                reviewer: c.reviewer,
+                acceptance: c.acceptance,
+                inputs: BTreeMap::from([(
+                    c.inputs[0].port.slot,
+                    Artifact {
+                        schema: d(4),
+                        content: d(20 + task as u8 - 1),
+                    },
+                )]),
+                outputs: BTreeMap::from([(
+                    c.outputs[0].slot,
+                    Artifact {
+                        schema: d(4),
+                        content: d(20 + task as u8),
+                    },
+                )]),
+            }
+        }
+    }
+
+    #[test]
+    fn exact_accepted_artifact_unlocks_only_dependent_task() {
+        let f = Fixture::new();
+        let checked = f.check().unwrap();
+        assert_eq!(checked.ready(&[]), Ok(vec![1]));
+        assert_eq!(checked.ready(&[f.receipt(1)]), Ok(vec![2]));
+        assert_eq!(checked.ready(&[f.receipt(2), f.receipt(1)]), Ok(vec![]));
+        assert_eq!(checked.ready(&[f.receipt(2)]), Err(Error::Receipt));
+    }
+
+    #[test]
+    fn duplicate_output_and_external_overwrite_refused() {
+        let mut f = Fixture::new();
+        f.contracts[1].outputs[0].slot = d(11);
+        assert_eq!(f.check().unwrap_err(), Error::Artifact);
+        f.contracts[1].outputs[0].slot = d(10);
+        assert_eq!(f.check().unwrap_err(), Error::Artifact);
+    }
+
+    #[test]
+    fn missing_producer_wrong_schema_and_model_drift_refused() {
+        let mut f = Fixture::new();
+        f.contracts[1].inputs[0].producer = None;
+        assert_eq!(f.check().unwrap_err(), Error::Artifact);
+        f.contracts[1].inputs[0].producer = Some(1);
+        f.contracts[1].inputs[0].port.schema = d(5);
+        assert_eq!(f.check().unwrap_err(), Error::Artifact);
+        f.contracts[1].inputs[0].port.schema = d(4);
+        f.contracts[1].primary.model = d(8);
+        assert_eq!(f.check().unwrap_err(), Error::Pin);
+    }
+
+    #[test]
+    fn stale_wrong_input_and_duplicate_attempt_receipts_refused() {
+        let f = Fixture::new();
+        let checked = f.check().unwrap();
+        let mut r = f.receipt(1);
+        r.revision = d(31);
+        assert_eq!(checked.ready(&[r]), Err(Error::Receipt));
+        let mut r = f.receipt(2);
+        r.inputs.get_mut(&d(11)).unwrap().content = d(90);
+        assert_eq!(checked.ready(&[f.receipt(1), r]), Err(Error::Receipt));
+        let mut r = f.receipt(2);
+        r.attempt = f.receipt(1).attempt;
+        assert_eq!(checked.ready(&[f.receipt(1), r]), Err(Error::Receipt));
+    }
+}
