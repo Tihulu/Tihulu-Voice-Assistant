@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Science & Research proposal registry. No imports of optional engines,
+network, process creation, installation, grants, or production activation.
+
+A model may propose an intent ID; the trusted caller supplies the exact
+reviewed version and artifact handles. Existing CapabilityCall and
+FixtureGateway remain the only policy fixture boundary. A digest does not
+validate a recipe's contents; actual execution requires a separate review.
+"""
+from dataclasses import dataclass
+from types import MappingProxyType
+
+from capabilities import CAPABILITIES, CapabilityCall
+from gateway import Refused
+
+
+@dataclass(frozen=True)
+class ScienceTool:
+    intent: str
+    adapter: str
+    operation: str
+    source: str
+    domain: str
+
+
+_TOOLS = (
+    ScienceTool("math_animation", "manim", "render_scene",
+                "https://github.com/ManimCommunity/manim", "visualization"),
+    ScienceTool("dem_documentation", "yade_mcp", "api_lookup",
+                "https://github.com/yusong652/yade-mcp", "granular"),
+    ScienceTool("granular_simulation", "yade_mcp", "dem_recipe",
+                "https://github.com/yusong652/yade-mcp", "granular"),
+    ScienceTool("fits_analysis", "astropy", "inspect_fits",
+                "https://github.com/astropy/astropy", "astrophysics"),
+    ScienceTool("cosmology", "astropy", "cosmology",
+                "https://github.com/astropy/astropy", "astrophysics"),
+    ScienceTool("orbital_dynamics", "rebound", "orbit_recipe",
+                "https://github.com/hannorein/rebound", "astrophysics"),
+    ScienceTool("quantum_dynamics", "qutip", "open_system_recipe",
+                "https://github.com/qutip/qutip", "quantum"),
+    ScienceTool("quantum_circuit", "qiskit", "circuit_recipe",
+                "https://github.com/Qiskit/mcp-servers", "quantum"),
+    ScienceTool("symbolic_math", "sympy", "symbolic_recipe",
+                "https://github.com/sympy/sympy", "mathematics"),
+    ScienceTool("relativity", "einsteinpy", "tensor_recipe",
+                "https://docs.einsteinpy.org/", "mathematical_physics"),
+    ScienceTool("field_theory", "cadabra", "field_theory_recipe",
+                "https://cadabra.science/", "mathematical_physics"),
+    ScienceTool("formal_proof", "lean", "verify_theorem",
+                "https://lean-lang.org/", "mathematics"),
+    ScienceTool("numerical_physics", "scipy", "numerical_recipe",
+                "https://scipy.org/", "numerical"),
+    ScienceTool("equation_discovery", "pysr", "symbolic_regression_recipe",
+                "https://github.com/astroautomata/PySR", "scientific_ml"),
+    ScienceTool("astronomy_catalog", "astroquery_mcp", "public_catalog_search",
+                "https://github.com/NASA-IMPACT/astroquery-mcp", "astrophysics"),
+    ScienceTool("literature_search", "scix_mcp", "public_literature_search",
+                "https://github.com/adsabs/scix-mcp", "research"),
+    ScienceTool("research_notebook", "jupyter_mcp", "notebook_recipe",
+                "https://github.com/datalayer/jupyter-mcp-server", "research"),
+)
+SCIENCE_TOOLS = MappingProxyType({tool.intent: tool for tool in _TOOLS})
+
+
+def propose(intent, version, args):
+    """Return a closed, checked proposal; never select/launch a backend.
+    No generic code, shell command, URL, secret, install or remote fallback.
+    """
+    if type(intent) is not str or intent not in SCIENCE_TOOLS:
+        raise Refused("unsupported_science_intent")
+    tool = SCIENCE_TOOLS[intent]
+    call = CapabilityCall(tool.adapter, version, tool.operation, args)
+    return call.checked()
+
+
+def route_info(intent):
+    if type(intent) is not str or intent not in SCIENCE_TOOLS:
+        raise Refused("unsupported_science_intent")
+    tool = SCIENCE_TOOLS[intent]
+    action, classification, fields = CAPABILITIES[(tool.adapter, tool.operation)]
+    return (tool, action, classification, fields, "PROPOSED_ACTIVATION_HOLD")
