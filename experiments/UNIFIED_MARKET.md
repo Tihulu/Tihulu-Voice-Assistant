@@ -40,6 +40,12 @@ profile and site's policy; no local privilege authorization grants remote
 authority. Web/mobile view may request local owner review; it never
 collects native credentials.
 
+## Discover existing resources and lightweight distribution
+Reuse compatible existing model/engine/application assets, including
+licensed external apps via reviewed interfaces. No mandatory weights,
+scientific bundle or proprietary binaries. See [Configuration recovery](CONFIGURATION_RECOVERY.md)
+for local discovery scope, version checks, text snapshots and restore.
+
 ## Native administrative authentication
 
 Linux Pop!_OS/COSMIC target: use the registered OS Polkit authentication

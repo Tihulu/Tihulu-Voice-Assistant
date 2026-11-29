@@ -113,6 +113,14 @@ GitLab accounts and selected repository inspection. Appearance previews
 and resets declarative themes. See [Community Market](COMMUNITY_MARKET.md).
 No public export, permission change or engine activation without review.
 
+## Configuration Studio and Snapshots
+Local LLM proposes typed changes; preview, verified backup and existing
+owner apply. Settings > Snapshots supports selecting a text backup,
+previewing missing dependencies and restore without an LLM. Market >
+Installed discovers existing assets; private Git links create local drafts.
+See [Configuration recovery](CONFIGURATION_RECOVERY.md). No active grants
+or licensed binaries in lightweight snapshots.
+
 ## Documentation maintenance (owner requirement)
 Each development PR/checkpoint updates root README and/or relevant
 linked Markdown where user-visible scope, behavior, command, setup,

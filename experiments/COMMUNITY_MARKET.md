@@ -105,6 +105,13 @@ No imported permission can widen effective owner/OS policy. Theme
 preview temporary, settings independent of permissions. Publication
 does not publish applied user's local secrets or modifications elsewhere.
 
+## Private customization and local backups
+Private repository links use a separate explicitly authorized read path,
+not public discovery. Local LLM can propose a customized inactive copy;
+full text settings snapshots and local asset mapping are defined in
+[Configuration recovery](CONFIGURATION_RECOVERY.md). Public exports remain
+strictly separate; never auto-publish private-derived content.
+
 ## Licensing
 Jarvis fork code remains AGPL-3.0-only; individual data-only theme or
 configuration license needs explicit rights/compatibility review and
