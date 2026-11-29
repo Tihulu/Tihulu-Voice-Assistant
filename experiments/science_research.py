@@ -248,6 +248,16 @@ _TOOLS = (
                 "https://emac.gsfc.nasa.gov/", "research"),
     ScienceTool("ascl_tools", "ascl", "public_tool_search",
                 "https://ascl.net/", "research"),
+    ScienceTool("planet_interior_retrieval", "planetic", "interior_recipe",
+                "https://github.com/joannegger/plaNETic", "planetary"),
+    ScienceTool("temporal_planning", "nasa_europa", "constraint_plan_recipe",
+                "https://github.com/nasa/europa", "planning"),
+    ScienceTool("ocean_world_interior", "planetprofile", "interior_recipe",
+                "https://github.com/vancesteven/PlanetProfile", "planetary"),
+    ScienceTool("planet_structure", "mespa", "structure_recipe",
+                "https://github.com/uzhplanets/mespa", "planetary"),
+    ScienceTool("planet_impact", "planit", "impact_analysis_recipe",
+                "https://github.com/PhilJCarter/planit", "planetary"),
 )
 SCIENCE_TOOLS = MappingProxyType({tool.intent: tool for tool in _TOOLS})
 
