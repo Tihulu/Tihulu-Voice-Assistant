@@ -38,6 +38,14 @@ WORKFLOWS = MappingProxyType({
               "candidate_table"),
         Stage("stellar_evolution", ("reviewed_stellar_model_input",), "evolution_track"),
     ),
+    "plasma_cpu": (
+        Stage("plasma_mhd", ("reviewed_mhd_configuration",), "simulation_output"),
+        Stage("plasma_output_analysis", ("reviewed_pluto_output",), "plasma_analysis"),
+    ),
+    "plasma_gpu": (
+        Stage("plasma_mhd_gpu", ("reviewed_gpu_mhd_configuration",), "simulation_output"),
+        Stage("plasma_output_analysis", ("reviewed_compatible_pluto_output",), "plasma_analysis"),
+    ),
     "ocean_world": (
         Stage("ocean_world_interior", ("reviewed_ocean_world_parameters",),
               "interior_model"),
