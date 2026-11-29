@@ -55,7 +55,8 @@ jobs:
           docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE"
           # The ACP native pipe tests explicitly spawn /usr/bin/python3.
           # Provision the test prerequisite in a disposable image, not on the host.
-          printf 'FROM %s\nRUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*\n' "$IMAGE" | docker build --pull=false -t jarvis-runtime-test -f - .
+          printf 'FROM %s\nRUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*\n' "$IMAGE" | docker build --pull=false -t jarvis-runtime-test -
+          docker image inspect --format '{{.Id}}' jarvis-runtime-test
           docker run --rm --network none --read-only --cap-drop ALL \
             --security-opt no-new-privileges --user 65534:65534 \
             --tmpfs /tmp:rw,nosuid,nodev,size=256m \
