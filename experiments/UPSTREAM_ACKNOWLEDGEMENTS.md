@@ -148,3 +148,11 @@ Rechecked Agent Orchestration Setup, CLI-Anything, ACP Rust SDK and OpenHands SD
 - [kubernetes-sigs/agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox)
 - [google/gvisor](https://github.com/google/gvisor)
 Exact releases, licenses and actual adoption pending. No external code copied.
+
+## Hybrid Team Builder (2026-11-29)
+Documentation research references; no new code reuse or installation:
+- [crewAIInc/crewAI](https://github.com/crewAIInc/crewAI)
+- [openai/openai-agents-python](https://github.com/openai/openai-agents-python)
+- [microsoft/autogen](https://github.com/microsoft/autogen)
+- [temporalio/sdk-rust](https://github.com/temporalio/sdk-rust)
+Role assignment, handoffs, termination and durable workflow design; pin, license and dependency audit pending. Prior owner references retained.
