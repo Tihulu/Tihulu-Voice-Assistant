@@ -29,6 +29,10 @@ Reusable agents, SSH hosts, HPC profiles and voice settings are defined in
 separate portals. Voice and text share the same session and coordinator;
 see [Harness roadmap](HARNESS_UPSTREAM_ROADMAP.md). No extra authority.
 
+## Team Builder
+[Hybrid Team Builder](HYBRID_TEAM_BUILDER.md) defines reusable members,
+per-task routing, reviewers, targets and bounded replicas; chat stays compact.
+
 ## Tihulu-Jarvis-Auto 1 (owner-specified)
 
 | Chain | Shell |
