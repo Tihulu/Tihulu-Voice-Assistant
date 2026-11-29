@@ -106,6 +106,13 @@ display sample workers as actual live jobs or bind demo controls to
 effects. See [Coordination architecture](COORDINATION_ARCHITECTURE.md).
 The production GTK, voice and recovery integration remains pending.
 
+## Community Market and Git providers
+Market > Community provides portable configurations, themes, publishing,
+installation and updates. Connections > Git Providers manages GitHub and
+GitLab accounts and selected repository inspection. Appearance previews
+and resets declarative themes. See [Community Market](COMMUNITY_MARKET.md).
+No public export, permission change or engine activation without review.
+
 ## Documentation maintenance (owner requirement)
 Each development PR/checkpoint updates root README and/or relevant
 linked Markdown where user-visible scope, behavior, command, setup,
