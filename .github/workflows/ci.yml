@@ -53,6 +53,15 @@ jobs:
           GTK_A11Y: none
           G_DEBUG: fatal-criticals
         run: dbus-run-session -- xvfb-run -a /usr/bin/python3 -m unittest discover -s tests/gtk -v
+      - name: Exercise standalone native scientific catalog
+        env:
+          PYTHONPATH: src:experiments
+          PYTHONDONTWRITEBYTECODE: '1'
+          GDK_BACKEND: x11
+          GSK_RENDERER: cairo
+          GTK_A11Y: none
+          G_DEBUG: fatal-criticals
+        run: dbus-run-session -- xvfb-run -a /usr/bin/python3 experiments/native-market-slice/native_checks.py -v
   triggers:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
