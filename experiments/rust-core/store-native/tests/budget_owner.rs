@@ -609,10 +609,7 @@ fn owned_wave_path_failure_preserves_durable_barrier_and_allows_retry() {
     assert!(wave.stopped());
     assert_eq!(wave.snapshot().reserved, demand());
     wave.void_unstarted(&keys[0], id).unwrap();
-    assert_eq!(
-        wave.finish(),
-        Err(AdmissionError::Storage(Error::Invalid))
-    );
+    assert_eq!(wave.finish(), Err(AdmissionError::Storage(Error::Invalid)));
     assert_eq!(fs::read(&target).unwrap(), b"untouched");
     fs::remove_file(&sidecar).unwrap();
     assert_eq!(owner.pending().unwrap().len(), 1);
