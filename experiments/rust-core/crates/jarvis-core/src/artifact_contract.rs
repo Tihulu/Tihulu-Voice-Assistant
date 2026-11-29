@@ -593,6 +593,24 @@ impl LocalSequence {
         self.wave.stopped()
     }
 
+    /// Trusted owner heartbeat while workers are quiet or receipt review
+    /// is pending. Stop retains outstanding reservations until cleanup.
+    pub fn tick(
+        &mut self,
+        now: u64,
+        policy: crate::harness_wave::PolicyStamp,
+    ) -> Result<(), AdmissionError> {
+        if policy != self.policy {
+            self.stop();
+            return Err(AdmissionError::Preflight);
+        }
+        if let Err(error) = self.wave.tick(now, policy) {
+            self.stop();
+            return Err(AdmissionError::Runtime(error));
+        }
+        Ok(())
+    }
+
     pub fn view(&self) -> Result<BTreeMap<u16, TaskView>, Error> {
         let rows: Vec<_> = self.rows.values().copied().collect();
         let mut view = self.checked.owner_view(
@@ -759,16 +777,14 @@ impl LocalSequence {
         {
             return Err(invalid);
         }
-        if policy != self.policy {
-            self.stop();
+        let task = a.task;
+        let attempt = a.attempt;
+        self.tick(now, policy)?;
+        if receipt.inputs.len() > 64 || receipt.outputs.len() > 64 {
             return Err(invalid);
         }
-        if let Err(error) = self.wave.tick(now, policy) {
-            self.stop();
-            return Err(AdmissionError::Runtime(error));
-        }
         let mut rows = self.rows.clone();
-        rows.get_mut(&a.task).expect("checked task").phase = OwnerPhase::Accepted(a.attempt);
+        rows.get_mut(&task).expect("checked task").phase = OwnerPhase::Accepted(attempt);
         let snapshot: Vec<_> = rows.values().copied().collect();
         let mut receipts = self.receipts.clone();
         receipts.push(receipt);
