@@ -66,6 +66,9 @@ pub fn selected_shell(
     {
         return ShellRule::Deny;
     }
+    if matches!(reviewed.preset, PresetChoice::Existing(_)) {
+        return existing;
+    }
     use ModelRoute::{Cloud, Local};
     let index = match chain {
         [Local] => 0,
@@ -164,22 +167,43 @@ mod tests {
     fn session_model_connection_team_and_policy_drift_are_denied() {
         let s = selection();
         let changes = [
-            Selection { session: [9; 32], ..s },
-            Selection { project: Some([9; 32]), ..s },
-            Selection { team_revision: [9; 32], ..s },
             Selection {
-                coordinator: Coordinator { model: [9; 32], ..s.coordinator },
+                session: [9; 32],
                 ..s
             },
             Selection {
-                coordinator: Coordinator { connection: [9; 32], ..s.coordinator },
+                project: Some([9; 32]),
                 ..s
             },
             Selection {
-                policy: PolicyStamp { generation: 2, ..s.policy },
+                team_revision: [9; 32],
                 ..s
             },
-            Selection { preset: PresetChoice::Existing([9; 32]), ..s },
+            Selection {
+                coordinator: Coordinator {
+                    model: [9; 32],
+                    ..s.coordinator
+                },
+                ..s
+            },
+            Selection {
+                coordinator: Coordinator {
+                    connection: [9; 32],
+                    ..s.coordinator
+                },
+                ..s
+            },
+            Selection {
+                policy: PolicyStamp {
+                    generation: 2,
+                    ..s.policy
+                },
+                ..s
+            },
+            Selection {
+                preset: PresetChoice::Existing([9; 32]),
+                ..s
+            },
         ];
         for changed in changes {
             assert_eq!(
