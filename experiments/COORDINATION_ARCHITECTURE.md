@@ -326,3 +326,6 @@ CLI-Anything optional app adapter; OpenCode and native local path; MCP
 tools separate; Pi, Codex, Claude, OpenHands optional after review;
 CrewAI, LangGraph, Temporal and Agents SDK conceptual references, not
 additional schedulers. No new external code used in this checkpoint.
+
+## Agent client full-snapshot reference (A2 initial)
+Rust agent_ui_view consumes existing TaskView map, not a second runtime owner. Exact scope/audience/policy and sequence, full snapshot only, bounded task count; revoke/disconnect clears visible data and reconnect requires newer snapshot. No client mutation or tool approval. Actual authenticated transport, AG-UI mapping and native GUI remain HOLD; see AGENT_PLATFORM_COLIBRI_STUDY.md.
