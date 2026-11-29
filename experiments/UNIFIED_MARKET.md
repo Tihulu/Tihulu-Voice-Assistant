@@ -46,6 +46,14 @@ licensed external apps via reviewed interfaces. No mandatory weights,
 scientific bundle or proprietary binaries. See [Configuration recovery](CONFIGURATION_RECOVERY.md)
 for local discovery scope, version checks, text snapshots and restore.
 
+## Setup discussion is not an installation
+Chat-guided setup must offer defaults and wait for a final itemized
+owner approval in every mode, including Quick. Discovery only within
+existing read scope; no install, download, unlink or activation during
+the conversation. The final configuration review does not replace the
+existing package transaction and OS authentication. See
+[Configuration recovery](CONFIGURATION_RECOVERY.md).
+
 ## Native administrative authentication
 
 Linux Pop!_OS/COSMIC target: use the registered OS Polkit authentication
