@@ -150,6 +150,8 @@ class JobTracker:
         self.state = "planned"
         self.receipt = None
         self.last_sequence = 0
+        self._cancel_pending = False
+        self._has_run = False
 
     def begin(self):
         if self.state != "planned":
@@ -171,6 +173,7 @@ class JobTracker:
     def cancel_requested(self):
         if self.state not in ("queued", "running", "reconcile_required") or self.receipt is None:
             raise Refused("remote_cancel_refused")
+        self._cancel_pending = True
         self.state = "cancel_requested"
 
     def observe(self, receipt, sequence, status):
@@ -184,11 +187,12 @@ class JobTracker:
         if type(status) is not str or status not in (
                 "queued", "running", "completed", "failed", "cancelled", "timeout"):
             raise Refused("invalid_remote_status")
-        if status == "queued" and self.state == "running":
+        if status == "queued" and self._has_run:
             raise Refused("remote_requeue_requires_review")
         self.last_sequence = sequence
         if status in ("completed", "failed", "cancelled", "timeout"):
             self.state = "terminal_reported_" + status
-        elif self.state != "cancel_requested":
-            self.state = status
+        else:
+            self._has_run = self._has_run or status == "running"
+            self.state = "cancel_requested" if self._cancel_pending else status
         return self.state
