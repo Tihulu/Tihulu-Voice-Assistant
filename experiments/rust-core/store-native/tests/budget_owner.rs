@@ -578,3 +578,78 @@ fn replaced_database_refuses_owner_inspection_before_sqlite() {
     fs::rename(&original, &path).unwrap();
     assert!(owner.usage().is_ok());
 }
+
+#[test]
+fn owned_wave_path_failure_preserves_durable_barrier_and_allows_retry() {
+    let f = Fixture::new();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).unwrap();
+    let mut wave = owner.wave(runtime(), P, S).unwrap();
+    let m = manifest();
+    let id = identity(P, S, 7);
+    let keys = wave
+        .prepare(
+            "one",
+            vec![worker(&m)],
+            BTreeMap::from([("a".into(), id)]),
+            100,
+        )
+        .unwrap();
+    let target = f.0.join("outside-marker");
+    fs::write(&target, b"untouched").unwrap();
+    let sidecar = f.0.join("fixture.sqlite-journal");
+    symlink(&target, &sidecar).unwrap();
+    assert!(matches!(
+        wave.durable_usage(),
+        Err(AdmissionError::Storage(Error::Invalid))
+    ));
+    assert_eq!(
+        wave.bind(&keys[0], &worker(&m).current, id, 101),
+        Err(AdmissionError::Storage(Error::Invalid))
+    );
+    assert!(wave.stopped());
+    assert_eq!(wave.snapshot().reserved, demand());
+    wave.void_unstarted(&keys[0], id).unwrap();
+    assert_eq!(
+        wave.finish(),
+        Err(AdmissionError::Storage(Error::Invalid))
+    );
+    assert_eq!(fs::read(&target).unwrap(), b"untouched");
+    fs::remove_file(&sidecar).unwrap();
+    assert_eq!(owner.pending().unwrap().len(), 1);
+    assert_eq!(owner.usage().unwrap().held_and_charged.amount.ram, 16);
+    wave.finish().unwrap();
+    assert!(owner.pending().unwrap().is_empty());
+    assert_eq!(owner.usage().unwrap().held_and_charged.amount.ram, 0);
+}
+
+#[test]
+fn owned_wave_retains_path_identity_after_owner_drop() {
+    let f = Fixture::new();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).unwrap();
+    let mut wave = owner.wave(runtime(), P, S).unwrap();
+    drop(owner);
+    assert!(matches!(BudgetOwner::reopen(&f.0), Err(Error::Busy)));
+    let path = f.0.join("owner.lock");
+    let original = f.0.join("original.lock");
+    fs::rename(&path, &original).unwrap();
+    fs::copy(&original, &path).unwrap();
+    let m = manifest();
+    let id = identity(P, S, 7);
+    assert!(matches!(
+        wave.prepare(
+            "one",
+            vec![worker(&m)],
+            BTreeMap::from([("a".into(), id)]),
+            100,
+        ),
+        Err(AdmissionError::Storage(Error::Invalid))
+    ));
+    assert!(wave.stopped());
+    assert_eq!(wave.snapshot().reserved, Amount::default());
+    fs::remove_file(&path).unwrap();
+    fs::rename(&original, &path).unwrap();
+    drop(wave);
+    let mut recovered = BudgetOwner::reopen(&f.0).unwrap();
+    assert!(recovered.pending().unwrap().is_empty());
+    assert!(recovered.wave(runtime(), P, S).is_ok());
+}
