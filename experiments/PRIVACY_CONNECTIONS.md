@@ -94,6 +94,12 @@ References:
 - https://www.rfc-editor.org/info/rfc8252/
 - https://www.rfc-editor.org/rfc/rfc9700.html
 
+## GitHub and GitLab Connections
+Separate provider account linking, selected repository read/inspection and
+explicit effect approval for write/fork/publish. Use existing vault and
+policy broker, not model credentials. See [Community Market](COMMUNITY_MARKET.md)
+for provider scope constraints, public export review and fork discovery.
+
 ## Auto 1 preset scope
 See [Agent Orchestration & Auto 1](AGENT_ORCHESTRATION.md) for the exact
 six-path shell matrix and local-context minimization. These rules are
