@@ -75,6 +75,13 @@ session and policy, host_pool and durable task ownership. Current 10 live
 local worker cap retained; 1024 proposed items is not simultaneous capacity.
 No model selection, access grant, shell, SSH or network effect here.
 
+## Joined plan and routing preflight
+See [Coordination architecture](COORDINATION_ARCHITECTURE.md). The new
+check_plan joins the existing DAG and assignments to require full task
+coverage, consistent model route and target, and per-wave replica bounds.
+This is a pure check, not runtime admission or evidence of independent
+review, actual capacity or artifact ownership.
+
 ## Anti-slop acceptance
 
 Start with useful templates and editable table, not a mandatory node
