@@ -43,9 +43,20 @@ function resultView(result,live,mode="simple"){
 }
 function resultIntent(kind,result,live){
  const v=resultView(result,live);
- const gate={RequestPaperArtifact:"canUseInPaper",RequestExport:"canExport",RequestRerun:"canRerun",RequestExplanation:"canExplain"}[kind];
+ const gate={RequestExport:"canExport",RequestRerun:"canRerun",RequestExplanation:"canExplain"}[kind];
  if(!gate||!v[gate])return null;
  return {kind,identity:{...result.identity}};
+}
+// Exact two-sided owner projection. Request preview only; no cross-project
+// transfer in this conservative fixture. The actual owner decides permissions.
+function paperHandoff(result,live,manuscript,review){
+ if(!resultView(result,live).canUseInPaper||!manuscript||!review||
+    !same(result.identity,review.artifact)||manuscript.project!==result.identity.project||
+    !["project","document","revision","policy"].every(k=>nonempty(manuscript[k])&&manuscript[k]===review.target?.[k])||
+    manuscript.policy!==result.identity.policy||manuscript.fresh!==true||manuscript.dirty!==false||
+    review.previewAllowed!==true||!nonempty(review.id)||live.handoffId!==review.id)return null;
+ return {kind:"RequestPaperEvidencePreview",artifact:{...result.identity},
+   target:{project:manuscript.project,document:manuscript.document,revision:manuscript.revision,policy:manuscript.policy},reviewId:review.id};
 }
 function runChecks(){
  let named=0,matrix=0;
@@ -87,7 +98,23 @@ function runChecks(){
  check(patch({fields:{...fields("simulation"),uncertainty:{status:"notApplicable",text:"deterministic fixture, no statistical uncertainty"}}}).canExport,"explicit nonapplicable");
  check(!patch({fields:{...fields("simulation"),convergence:{status:"unknown",text:"unknown"}}}).canExport,"unknown convergence");
  check(patch({state:"partial"},{},"simple").caution===patch({state:"partial"},{},"advanced").caution,"simple preserves caution");
- check(resultIntent("RequestPaperArtifact",result,live).identity.artifact===identity.artifact,"exact paper intent");
+ const target={project:identity.project,document:"paper",revision:"r2",policy:identity.policy,fresh:true,dirty:false};
+ const review={id:"handoff1",artifact:identity,target,previewAllowed:true};
+ const boundLive={...live,handoffId:"handoff1"};
+ check(!resultIntent("RequestPaperArtifact",result,live),"unbound handoff forbidden");
+ const handoff=paperHandoff(result,boundLive,target,review);
+ check(handoff.kind==="RequestPaperEvidencePreview"&&handoff.target.revision==="r2","exact two-sided preview");
+ check(!paperHandoff(result,boundLive,{...target,dirty:true},review),"unsaved manuscript");
+ check(!paperHandoff(result,boundLive,{...target,fresh:false},review),"stale manuscript");
+ check(!paperHandoff(result,boundLive,{...target,revision:"r3"},review),"changed manuscript revision");
+ check(!paperHandoff(result,boundLive,{...target,document:"other"},review),"wrong manuscript");
+ check(!paperHandoff(result,boundLive,{...target,project:"other"},{...review,target:{...target,project:"other"}}),"no cross-project transfer");
+ check(!paperHandoff(result,boundLive,{...target,policy:"new"},{...review,target:{...target,policy:"new"}}),"policy change");
+ check(!paperHandoff(result,boundLive,target,{...review,artifact:{...identity,attempt:"other"}}),"wrong result attempt");
+ check(!paperHandoff(result,boundLive,target,{...review,previewAllowed:false}),"owner preview refused");
+ check(!paperHandoff(result,{...boundLive,handoffId:"old"},target,review),"stale handoff identity");
+ check(!paperHandoff(result,{...boundLive,paperAllowed:false},target,review),"revoked paper handoff");
+ check(!paperHandoff({...result,state:"partial"},boundLive,target,review),"partial result refused");
  check(!resultIntent("Apply",result,live),"unknown action");
  check(!resultIntent("RequestExport",result,{...live,exportAllowed:false}),"no bypass");
  for(const kind of kinds)for(const state of states)for(const drained of [true,false])for(const evidenceVerified of [true,false])for(const connected of [true,false])for(const visible of [true,false])for(const paperAllowed of [true,false]){
@@ -98,5 +125,5 @@ function runChecks(){
  }
  return {named,matrix};
 }
-if(typeof module!=="undefined")module.exports={resultView,resultIntent,runChecks};
+if(typeof module!=="undefined")module.exports={resultView,resultIntent,paperHandoff,runChecks};
 if(typeof require!=="undefined"&&require.main===module)console.log(JSON.stringify(runChecks()));
