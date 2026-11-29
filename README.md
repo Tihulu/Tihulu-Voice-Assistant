@@ -1,2 +1,59 @@
-# Tihulu-Voice-Assistant
-Jarvis like linux desktop assistant
+# Tihulu-Jarvis
+
+A local-first, conversation-driven desktop assistant, with native Linux
+GTK UI and an incremental Rust-first core. Repository name:
+Tihulu-Voice-Assistant.
+
+## Project status
+
+**Development preview; not a production release.** The existing Python/GTK
+application is retained while Rust components are developed and verified in
+isolated experimental branches. New scientific engines, HPC, portals and
+privacy controls described below are experimental or planned, not a claim
+of installed or operational features.
+
+The [roadmap and acceptance ledger](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/79)
+is authoritative. The previously frozen production-preview candidate #138
+has scoped independent test evidence; physical owner acceptance and
+release gates remain separate. Do not use an experimental branch as a
+stable installer.
+
+## Development areas
+
+| Area | Design / tracking |
+|---|---|
+| Rust core, policy, runtime and native UI | [Architecture #509](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/509), [Agent Workshop #539](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/539) |
+| Chat, project sessions and directory scopes | [Workspaces #508](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/508) |
+| Application adapters and generated engines | [Engine Foundry #504](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/504), [Computer Use #505](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/505) |
+| Scientific tools, archives and workflows | [Science & Research](experiments/SCIENCE_RESEARCH.md), [On-demand engines](experiments/ON_DEMAND_ENGINE_MARKET.md) |
+| SSH/HPC, Fortran and portable projects | [Remote Compute & Workspace](experiments/REMOTE_COMPUTE_WORKSPACE.md) |
+| Models, libraries, packages and locations | [Unified Market](experiments/UNIFIED_MARKET.md) |
+| Model permissions, OAuth and token storage | [Privacy & Connections](experiments/PRIVACY_CONNECTIONS.md) |
+| Unified portal controls and user workflows | [Portal control specification](experiments/PORTAL_CONTROL_SPEC.md) |
+| Community credits and third-party references | [Acknowledgements register](experiments/UPSTREAM_ACKNOWLEDGEMENTS.md) |
+
+## Design principles
+
+- Rust-first control plane; existing Python, Fortran, C/C++ and Julia
+  scientific engines remain in their validated runtimes.
+- Optional packages and scientific models: discover first, install only
+  with explicit consent; manage local, external or authorized remote storage.
+- Explicit local owner approval and least privilege. Cloud models do not
+  directly execute host shell operations. Model-, session- and project-level
+  scopes cannot override the hard policy or operating-system restrictions.
+- OS-owned administrative authentication; API credentials separate from chat.
+- Reproducible scientific provenance, pinned dependencies, cancellation,
+  staged artifacts and independently verified acceptance.
+
+## Documentation and contributions
+
+Update affected README/Markdown documentation with every relevant change.
+Distinguish fixture evidence from real runtime support, record unresolved
+gates, and keep upstream community attribution current throughout development.
+See the [portal specification](experiments/PORTAL_CONTROL_SPEC.md) for the
+documentation rule and [acknowledgements](experiments/UPSTREAM_ACKNOWLEDGEMENTS.md)
+for credit obligations.
+
+Installation and release instructions must correspond to an accepted release
+or explicitly identified candidate. No new production installation command
+is asserted by this experimental README.
