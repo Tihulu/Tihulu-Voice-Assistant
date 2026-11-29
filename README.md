@@ -26,6 +26,7 @@ stable installer.
 | Chat, project sessions and directory scopes | [Workspaces #508](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/508) |
 | Application adapters and generated engines | [Engine Foundry #504](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/504), [Computer Use #505](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/505) |
 | Scientific tools, archives and workflows | [Science & Research](experiments/SCIENCE_RESEARCH.md), [On-demand engines](experiments/ON_DEMAND_ENGINE_MARKET.md) |
+| Optional TimesFM time-series forecasting | [TimesFM](experiments/TIMESFM_FORECAST.md) |
 | SSH/HPC, Fortran and portable projects | [Remote Compute & Workspace](experiments/REMOTE_COMPUTE_WORKSPACE.md) |
 | Models, libraries, packages and locations | [Unified Market](experiments/UNIFIED_MARKET.md) |
 | Model permissions, OAuth and token storage | [Privacy & Connections](experiments/PRIVACY_CONNECTIONS.md) |
