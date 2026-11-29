@@ -162,3 +162,6 @@ Free Software Foundation — official GNU AGPLv3 license text and GNU license FA
 
 ## Coordination architecture checkpoint (2026-11-29)
 Existing harness research references retained. Original joined Rust preflight and coordination quality specification; no new third-party code, dependency or research source used in this checkpoint.
+
+## Artifact contract checkpoint (2026-11-29)
+Original Rust reference builds on existing in-repo DAG, assignment and evidence concepts. No new external code, dependency or research source used. Existing upstream references retained.
