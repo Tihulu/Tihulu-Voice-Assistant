@@ -571,6 +571,15 @@ impl BudgetStore {
         if version(&tx)? != VERSION {
             return Err(Error::Schema);
         }
+        let valid_scope: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND project_id=?2)",
+            params![session.as_slice(), project.as_slice()],
+            |row| row.get(0),
+        )?;
+        if !valid_scope {
+            return Err(Error::Conflict);
+        }
+        let current_policy = read_policy(&tx)?;
         let result = {
             let mut stmt = tx.prepare(
                 "SELECT w.project_id,w.label,w.attempt,r.state,
@@ -617,6 +626,7 @@ impl BudgetStore {
                 if !demand.valid()
                     || peers.len() as u64 != demand.workers
                     || policy.generation == 0
+                    || (state == AttemptState::Unresolved && policy != current_policy)
                     || rows.next()?.is_some()
                 {
                     return Err(Error::Schema);
