@@ -904,7 +904,10 @@ fn coordination_plan() -> jarvis_core::artifact_contract::Checked {
     .unwrap()
 }
 
-fn coordination_binding(m: &Manifest, task: u16) -> jarvis_core::artifact_contract::LocalBinding<'_> {
+fn coordination_binding(
+    m: &Manifest,
+    task: u16,
+) -> jarvis_core::artifact_contract::LocalBinding<'_> {
     use jarvis_core::artifact_contract::{LocalBinding, Pin};
     let mut worker = worker(m);
     worker.demand.worker = format!("task-{task}");
