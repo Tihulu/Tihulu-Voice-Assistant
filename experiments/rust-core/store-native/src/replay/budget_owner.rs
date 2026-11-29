@@ -18,9 +18,8 @@ use std::sync::{Arc, Mutex, Weak};
 
 pub struct BudgetOwner {
     store: BudgetStore,
-    directory: PathBuf,
+    path: FixturePath,
     lock: Arc<File>,
-    database_identity: (u64, u64),
     live_scopes: BTreeMap<Id, Weak<()>>,
     stop_gate: Arc<Mutex<bool>>,
 }
@@ -33,6 +32,34 @@ fn private_identity(path: &Path) -> Result<(u64, u64), Error> {
         return Err(Error::Invalid);
     }
     Ok((meta.dev(), meta.ino()))
+}
+
+#[derive(Clone)]
+pub(crate) struct FixturePath {
+    directory: PathBuf,
+    database_identity: (u64, u64),
+}
+
+impl FixturePath {
+    fn new(directory: PathBuf) -> Result<Self, Error> {
+        let database_identity = private_identity(&directory.join("fixture.sqlite"))?;
+        Ok(Self {
+            directory,
+            database_identity,
+        })
+    }
+
+    pub(crate) fn check(&self, lock: &File) -> Result<(), Error> {
+        check_fixture_sidecars(&self.directory)?;
+        let lock_meta = lock.metadata().map_err(|_| Error::Database)?;
+        if private_identity(&self.directory.join("owner.lock"))?
+            != (lock_meta.dev(), lock_meta.ino())
+            || private_identity(&self.directory.join("fixture.sqlite"))? != self.database_identity
+        {
+            return Err(Error::Invalid);
+        }
+        Ok(())
+    }
 }
 
 impl BudgetOwner {
@@ -68,8 +95,7 @@ impl BudgetOwner {
         let store = BudgetStore::upgrade_fixture(v4.store.db, capacity)?;
         Ok(Self {
             store,
-            database_identity: private_identity(&directory.join("fixture.sqlite"))?,
-            directory,
+            path: FixturePath::new(directory)?,
             lock: Arc::new(lock),
             live_scopes: BTreeMap::new(),
             stop_gate: Arc::new(Mutex::new(false)),
@@ -82,8 +108,7 @@ impl BudgetOwner {
         let stopped = store.stopped()?;
         Ok(Self {
             store,
-            database_identity: private_identity(&directory.join("fixture.sqlite"))?,
-            directory,
+            path: FixturePath::new(directory)?,
             lock: Arc::new(lock),
             live_scopes: BTreeMap::new(),
             stop_gate: Arc::new(Mutex::new(stopped)),
@@ -138,15 +163,7 @@ impl BudgetOwner {
     }
 
     fn check_path_identity(&self) -> Result<(), Error> {
-        check_fixture_sidecars(&self.directory)?;
-        let lock_meta = self.lock.metadata().map_err(|_| Error::Database)?;
-        if private_identity(&self.directory.join("owner.lock"))?
-            != (lock_meta.dev(), lock_meta.ino())
-            || private_identity(&self.directory.join("fixture.sqlite"))? != self.database_identity
-        {
-            return Err(Error::Invalid);
-        }
-        Ok(())
+        self.path.check(&self.lock)
     }
 
     /// Open another private wave connection under the SAME lock. SQLite
@@ -174,7 +191,7 @@ impl BudgetOwner {
         }
         self.check_path_identity()
             .map_err(AdmissionError::Storage)?;
-        let db = open_fixture_db(&self.directory, false).map_err(AdmissionError::Storage)?;
+        let db = open_fixture_db(&self.path.directory, false).map_err(AdmissionError::Storage)?;
         let store = BudgetStore::reopen(db).map_err(AdmissionError::Storage)?;
         if store.stopped().map_err(AdmissionError::Storage)? {
             return Err(AdmissionError::OwnerStopped);
@@ -182,7 +199,12 @@ impl BudgetOwner {
         let wave = GuardedWave::new_budgeted(store, runtime, project, session)?;
         let scope = Arc::new(());
         self.live_scopes.insert(session, Arc::downgrade(&scope));
-        Ok(wave.retain_shared_lock(self.lock.clone(), scope, self.stop_gate.clone()))
+        Ok(wave.retain_shared_lock(
+            self.lock.clone(),
+            scope,
+            self.stop_gate.clone(),
+            self.path.clone(),
+        ))
     }
 
     /// Recovery cannot release live owned waves behind their back.
