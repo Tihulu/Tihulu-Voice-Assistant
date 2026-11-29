@@ -159,3 +159,6 @@ Role assignment, handoffs, termination and durable workflow design; pin, license
 
 ## License confirmation (2026-11-29)
 Free Software Foundation — official GNU AGPLv3 license text and GNU license FAQ, https://www.gnu.org/licenses/agpl-3.0.html ; https://www.gnu.org/licenses/gpl-faq.html . Existing license retained; see LICENSING.md. No new upstream code or dependency adopted.
+
+## Coordination architecture checkpoint (2026-11-29)
+Existing harness research references retained. Original joined Rust preflight and coordination quality specification; no new third-party code, dependency or research source used in this checkpoint.
