@@ -187,7 +187,11 @@ pub fn validate(p: Proposal<'_>) -> Result<Checked, Error> {
     Ok(Checked {
         revision: p.revision,
         waves,
-        dependencies: p.tasks.iter().map(|t| (t.id, t.dependencies.clone())).collect(),
+        dependencies: p
+            .tasks
+            .iter()
+            .map(|t| (t.id, t.dependencies.clone()))
+            .collect(),
         contracts,
         external: p.external.clone(),
     })
@@ -246,7 +250,8 @@ impl Checked {
                 }
                 for input in &c.inputs {
                     let slot = input.port.slot;
-                    if r.inputs.get(&slot) != artifacts.get(&slot) || !r.inputs.contains_key(&slot) {
+                    if r.inputs.get(&slot) != artifacts.get(&slot) || !r.inputs.contains_key(&slot)
+                    {
                         return Err(Error::Receipt);
                     }
                 }
