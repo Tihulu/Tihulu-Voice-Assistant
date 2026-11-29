@@ -152,6 +152,14 @@ draft, review, approval, verified backup, apply and reconcile; no
 automatic approval or mock success. GUI must request missing contracts
 instead of duplicating core policy. Pin exact revision in handoffs.
 
+## Paper Studio
+Workspaces and Science share an optional native LaTeX source editor,
+file tree, PDF preview, recompile/cancel, diagnostics, history and
+selection-aware side/detachable chat. Explicit diff review, stale PDF
+labels, PDF/TeX/project ZIP export and optional Overleaf Git/manual ZIP.
+See [Paper Studio](PAPER_STUDIO.md). Main owns trusted state/intents;
+GUI owns presentation. No real editor or compiler in P0.
+
 ## Documentation maintenance (owner requirement)
 Each development PR/checkpoint updates root README and/or relevant
 linked Markdown where user-visible scope, behavior, command, setup,
