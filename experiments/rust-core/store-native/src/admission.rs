@@ -230,7 +230,7 @@ impl GuardedWave {
     fn check_fixture_path(&self) -> Result<(), Error> {
         #[cfg(target_os = "linux")]
         if let Some(path) = &self.fixture_path {
-            path.check(self._owner_lock.as_ref().ok_or(Error::Invalid)?)?;
+            path.check(self._owner_lock.as_deref().ok_or(Error::Invalid)?)?;
         }
         Ok(())
     }
