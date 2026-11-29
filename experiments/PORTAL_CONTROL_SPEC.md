@@ -134,6 +134,14 @@ verified pre-change snapshot still required. See
 [Configuration recovery](CONFIGURATION_RECOVERY.md).
 Native UI and durable transaction integration remain pending.
 
+## Exact review for settings changes
+For the restricted setting-only pilot, the final review must account
+for every changed key and resolved user choice; hidden changes are
+refused. Editing or failed backup verification closes the existing
+approval request. Expired or foreign receipts cannot apply settings.
+No live GTK or durable transaction yet. See
+[Configuration recovery](CONFIGURATION_RECOVERY.md).
+
 ## Documentation maintenance (owner requirement)
 Each development PR/checkpoint updates root README and/or relevant
 linked Markdown where user-visible scope, behavior, command, setup,
