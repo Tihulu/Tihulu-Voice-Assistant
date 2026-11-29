@@ -67,6 +67,10 @@ class LocalProbeTests(unittest.TestCase):
         gpu = replace(self.plan, backend="cuda", peak=Resources(200, 100, 400, 2))
         self.assertEqual(self.review(plan=gpu, obs=replace(self.obs, plan_target=gpu.target())),
                          "GPU_TELEMETRY_REQUIRED")
+        with self.assertRaises(Refused):
+            self.review(plan=gpu, obs=self.obs)
+        self.assertEqual(self.review(plan=gpu, obs=replace(
+            self.obs, plan_target=gpu.target(), license_reviewed=False)), "LICENSE_HOLD")
 
     @unittest.skipUnless(sys.platform == "linux", "Linux telemetry only")
     def test_real_local_readonly_probe_and_regular_file_refusal(self):
