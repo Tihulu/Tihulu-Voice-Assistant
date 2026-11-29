@@ -53,13 +53,17 @@ jobs:
           set -euo pipefail
           docker pull "$IMAGE"
           docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE"
+          # The ACP native pipe tests explicitly spawn /usr/bin/python3.
+          # Provision the test prerequisite in a disposable image, not on the host.
+          printf 'FROM %s\nRUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*\n' "$IMAGE" | docker build --pull=false -t jarvis-runtime-test -f - .
           docker run --rm --network none --read-only --cap-drop ALL \
             --security-opt no-new-privileges --user 65534:65534 \
             --tmpfs /tmp:rw,nosuid,nodev,size=256m \
             -e HOME=/tmp -v "$RUNNER_TEMP/jarvis-runtime:/tests:ro" \
-            -w /tmp "$IMAGE" /bin/sh -ec '
+            -w /tmp jarvis-runtime-test /bin/sh -ec '
               cat /etc/os-release
               getconf GNU_LIBC_VERSION
+              /usr/bin/python3 --version
               for test in /tests/test-*; do
                 "$test" --test-threads=1
               done
