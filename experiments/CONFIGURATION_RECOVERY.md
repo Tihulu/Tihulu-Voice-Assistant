@@ -139,6 +139,31 @@ Application binary rollback is separate from settings restore; old app
 release may be unavailable/incompatible. Show missing before attempting,
 never promise exact restore of deleted nonrecoverable assets.
 
+### B1 native text snapshot pilot (presentation settings only)
+The native fixture config_text.rs uses the existing bundled SQLite JSON
+parser, without a new dependency. Schema 1 supports only theme
+(system/light/dark), density (comfortable/compact) and language (en/tr/de).
+Input is bounded to 4096 bytes, valid UTF-8 JSON object, exactly four
+known keys with closed types and values; duplicates, unknown keys,
+missing fields, nested values and non-integer schema are refused.
+Canonical output is readable JSON with actual values. The typed diff
+reports changed presentation values only, and reports no rows for a no-op.
+The Linux backup helper accepts a trusted exclusively held descriptor
+to a new empty regular mode-0600 single-link file. It writes canonical
+text, syncs file data, rereads bounded bytes and checks exact equality
+and parsing. Existing nonempty, public and hardlinked files are refused.
+Five tests cover 18 combinations, invalid inputs, exact diff, real
+temporary file readback and refusal without writing. Fresh CI required.
+This is NOT a complete configuration backup, file chooser, secure path
+opener, directory durability guarantee, atomic activation, restore
+transaction or approval binding. Owner must create the file exclusively
+in its private root, sync the directory, and reconcile any partial write.
+No hostile same-UID race guarantee. No active settings are changed.
+Actual snapshot IDs, canonical hashes, full schema, dependency mappings,
+backup-to-approval linkage and crash-safe apply/rollback remain pending.
+GUI may use the three typed values/diff as a pinned experimental contract,
+not claim full settings support or live restore.
+
 ## Restore from selected text file
 File chooser or chat attachment -> strict bounded parser (unknown or
 duplicate fields, paths, URLs, executable content and unexpected schemas

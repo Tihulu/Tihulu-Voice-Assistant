@@ -4,6 +4,7 @@
 //! and IDs. No path-opening API, authentication, process control or migration.
 
 pub mod admission;
+pub mod config_text;
 pub mod replay;
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};

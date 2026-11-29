@@ -201,3 +201,6 @@ Original Rust review/preflight and setup UX specification reuse the existing in-
 
 ## Exact settings approval checkpoint (2026-11-29)
 Original Rust composition extends the existing in-repo configuration review and approval Registry. No new upstream source, code or dependency adopted; existing acknowledgements retained.
+
+## Native text snapshot checkpoint (2026-11-29)
+Original Rust code uses the existing bundled SQLite JSON functions via the existing rusqlite 0.41.0 dependency, and standard-library file IO. No new external source, dependency or copied code adopted. Existing SQLite/rusqlite acknowledgements retained. GUI-UX internal coordination #667, exact design 9b709cb, informed presentation boundaries only.

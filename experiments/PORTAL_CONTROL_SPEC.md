@@ -142,6 +142,16 @@ approval request. Expired or foreign receipts cannot apply settings.
 No live GTK or durable transaction yet. See
 [Configuration recovery](CONFIGURATION_RECOVERY.md).
 
+## Main / GUI configuration contract checkpoint
+Main owns trusted read projections and action intents; GUI owns
+presentation and fixture tests (#667). The experimental native
+config_text module supports only schema-1 theme, density and language
+with a typed old/new diff and a verified file-write helper. This is
+not the full configuration schema or a live restore action. Distinguish
+draft, review, approval, verified backup, apply and reconcile; no
+automatic approval or mock success. GUI must request missing contracts
+instead of duplicating core policy. Pin exact revision in handoffs.
+
 ## Documentation maintenance (owner requirement)
 Each development PR/checkpoint updates root README and/or relevant
 linked Markdown where user-visible scope, behavior, command, setup,
