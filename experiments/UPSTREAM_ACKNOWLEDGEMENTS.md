@@ -130,3 +130,6 @@ Exact version, license and integration evidence pending.
 - [Linux Landlock](https://www.kernel.org/doc/html/latest/userspace-api/landlock.html) — Linux kernel community, filesystem confinement documentation.
 - [RFC 8252](https://www.rfc-editor.org/info/rfc8252/) and [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html) — IETF OAuth native app/security guidance.
 Research/design references only, no upstream code copied, no new dependency installed. Exact pins, licenses, runtime evidence pending.
+
+## Portal controls and documentation checkpoint (2026-11-29)
+No new external community or third-party dependency was used in this checkpoint; original Rust projection changes and documentation extend existing references. Continue ongoing attribution and historical reconciliation before release.
