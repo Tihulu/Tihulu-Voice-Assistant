@@ -189,3 +189,6 @@ Original Rust bridge reuses existing in-repo checked contracts, ACP v1 fixtures 
 
 ## Sequential durable ACP pilot checkpoint (2026-11-29)
 Original Rust composition reuses in-repo typed ACP v1 and SQLite/rusqlite owner contracts. No new external source, version, code or dependency adopted. Existing acknowledgements retained.
+
+## Community Market checkpoint (2026-11-29)
+GitHub Docs — REST forks and GitHub Apps permission model: https://docs.github.com/en/rest/repos/forks and https://docs.github.com/en/apps/creating-github-apps/about-creating-github-apps/deciding-when-to-build-a-github-app . GitLab Docs — project forks, OAuth, token scopes and repository files: https://docs.gitlab.com/api/project_forks/ ; https://docs.gitlab.com/integration/oauth_provider/ ; https://docs.gitlab.com/security/tokens/access_token_scopes/ ; https://docs.gitlab.com/api/repository_files/ . Official documentation consulted for provider-specific integration design only; no code copied, SDK installed or provider token issued. Exact API compatibility, terms and license review required before implementation. Original Rust typed preflight under AGPL-3.0-only.
