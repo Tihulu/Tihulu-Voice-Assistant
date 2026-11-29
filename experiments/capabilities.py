@@ -206,6 +206,8 @@ CAPABILITIES = MappingProxyType({
     ("planetprofile", "interior_recipe"): ("application_engine", "private", ("artifact", "digest", "output")),
     ("mespa", "structure_recipe"): ("application_engine", "private", ("artifact", "digest", "output")),
     ("planit", "impact_analysis_recipe"): ("application_engine", "private", ("artifact", "digest", "output")),
+    ("gpluto", "mhd_gpu_recipe"): ("application_engine", "private", ("artifact", "digest", "output")),
+    ("pypluto", "analyze_recipe"): ("application_engine", "private", ("artifact", "digest", "output")),
     ("artifact_store", "publish_conversion"): ("conversion_publish", "private",
                                                 ("artifact", "digest", "result_digest", "output")),
 })
