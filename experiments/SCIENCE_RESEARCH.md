@@ -233,3 +233,145 @@ local processing and external publication. FITS/VOTable/PDS parsing,
 compressed data bounds and scientific units/epoch/frame verification
 are independent gates. Track per-source DOI/bibcode, dataset ID,
 release, retrieval UTC, query, units, calibration and rights.
+
+
+## Observatory & Data Lab — multi-mission discovery, calibration and engines
+
+Owner extension: DS9, JMMC Aspro2/SearchCal/OIFits Explorer/LITpro, Aladin,
+CALDB, Gaia/JWST/Chandra/Suzaku and other satellite/telescope datasets,
+optional installation and Engine Foundry integration, permitted scraping and
+data analysis. Brand: Tihulu-Jarvis. Separate successor to #648, no changes
+to shipped application, existing packages or host.
+
+### Existing upstream interfaces and proposed integration order
+
+| Tool | Interface and intended use |
+|---|---|
+| [SAOImage DS9](https://ds9.si.edu/doc/ref/) | XPA, CLI, SAMP; FITS frames, WCS, regions, scaling, export; exact owned instance only |
+| [Aspro2](https://jmmc-opendev.github.io/aspro-doc/aspro-doc.html) | SAMP and documented CLI model-observable computation; observability, UV coverage, synthetic OIFITS |
+| [JMMC SearchCal](https://www.jmmc.fr/) | Calibrator discovery via reviewed service; separate public query permission |
+| [OiDB](https://oidb.jmmc.fr/) / OIFits Explorer | Search available interferometry observations; locally inspect OIFITS |
+| [LITpro / OImaging](https://oifits.org/docs/software/) | Model fitting and image reconstruction; audit supported interfaces before engine claim |
+| [PMOIRED](https://github.com/amerand/PMOIRED), CANDID | Interferometric fitting and companion search; validate synthetic recovery |
+| [Aladin](https://aladin.cds.unistra.fr/) | Sky layers, catalogue overlays, SAMP; inspect script support |
+| [TOPCAT / STILTS](https://www.star.bris.ac.uk/~mbt/stilts/) | Interactive tables, batch crossmatches and VO access |
+| [PyVO](https://pyvo.readthedocs.io/en/stable/), Astroquery | Discovery through IVOA Registry, TAP/ADQL, ObsCore, SIA/SSA, cone search, DataLink/SODA where supported |
+| [CIAO](https://cxc.harvard.edu/ciao/) + [Chandra CALDB](https://cxc.harvard.edu/caldb/) | Chandra event reprocessing, region spectra, exposure maps, detection, response files, Sherpa |
+| [HEASoft / XSPEC](https://heasarc.gsfc.nasa.gov/docs/software/) + [HEASARC CALDB](https://heasarc.gsfc.nasa.gov/docs/heasarc/caldb/) | Suzaku aepipeline, XSELECT, XIS/HXD response and background, FTOOLS, PyXspec spectral fitting; other supported missions by exact recipe |
+| [XMM SAS](https://www.cosmos.esa.int/web/xmm-newton/sas) + CCF | XMM ODF, calibration index, EPIC/RGS reduction |
+| [JWST pipeline](https://jwst-pipeline.readthedocs.io/en/stable/) + [CRDS](https://jwst-crds.stsci.edu/) | Detector, calibrated exposure, combined product processing, reference context; Jdaviz candidate |
+| [ESO EDPS](https://www.eso.org/sci/software/edps.html) / CPL / PyCPL | Instrument-specific reduction; do not force old Reflex |
+| [STScI software](https://www.stsci.edu/scientific-community/software/) | HST DrizzlePac/HSTCAL, APT and Pandeia candidates |
+| CASA / ALMA pipeline, WSClean, CARTA | Radio/sub-mm calibration, imaging and visualization; exact compatibility review |
+| GaiaXPy, Astroplan, Skyfield/SGP4 | Gaia XP spectra, ground visibility, satellite orbit propagation using approved ephemerides |
+
+Further candidates by field (not enabled): SAO DS9/pyds9/ginga/Jdaviz,
+Astromatic SExtractor/SCAMP/SWarp/PSFEx, Astrometry.net, ccdproc,
+photutils, specutils, spectral-cube, reproject, regions, APLpy,
+AstroImageJ, IRAF/PyRAF (legacy compatibility), PypeIt, PLATON,
+PyTransit, batman, lightkurve, Stingray, Gammapy, Fermitools/Fermipy,
+NuSTARDAS, NICERDAS, Swift/UVOT, eSASS, Spex, Sherpa, XMM SAS,
+XRISM tools, HEASoft and XSTAR, Cloudy, pysynphot/synphot,
+SunPy/HelioPy, SPICE/SpiceyPy, Astropy coordinates and time, DSPS,
+ALMA OT, ESO ETC/p2, STScI APT/Pandeia, ASCOM/INDI (real telescope
+control is separate HOLD), Stellarium/KStars, SatNOGS/CelesTrak/Space-Track
+(public GP data vs authenticated services; no unauthorized commanding).
+Choose official CLI/library/SAMP first; GUI-only tools are controlled through
+consented native desktop, not automatically converted into a headless engine.
+Check upstream exact version, package source, license, installation format,
+supported OS/Java/Python/Fortran/C++ dependencies, architecture and disk
+cost. No system package installation, shell script, root, external account
+or GPU driver change without distinct consent. Per-engine private versioned
+environment, verified artifact, rollback and uninstall plan; no automatic
+activation from download. Shared GPU/RAM/disk/CPU quotas and process owner.
+DS9 XPA and SAMP require local owned instance identity, no wildcard target,
+no generic XPA/Tcl string, no broad SAMP broadcast or private paths over
+shared hub; typed operations only. GUI/headless are separate evidence gates.
+
+### Multi-mission discovery and processing
+
+Natural-language example: "Find all observations of [target] from Gaia,
+JWST, Chandra, Suzaku, ESO and other appropriate missions; show available
+datasets and let me choose what to download and reduce." Resolve name
+through approved SIMBAD/other catalogue, display aliases, position, epoch,
+uncertainty and ask only when ambiguity affects the query. Moving objects
+need mission-time ephemerides/footprints (Horizons/MPC/SPICE); a static
+cone is not valid for an entire moving-object observation history.
+
+Initial pure proposal module defines 17 mission routes, max 10 missions,
+max 20 source legs, public ICRS cone (radius <= 2 degrees, <=1000 rows per
+leg). Each source/mission has its own canonical query digest and exact
+version, separate gateway grant. Do not silently add sources or widen
+search; no network is called. Distinguish complete-empty, truncated,
+failed, denied and not-searched. Preserve provider/collection/observation/
+product IDs; don't collapse Gaia catalogue rows with telescope exposures
+or assume same target name means same observation. Real adapter next:
+ObsCore-style footprint, time and bandpass, instrument, exposure, proposal,
+data rights, calibration/product level, release date, download size,
+source ID, dataset DOI, service version and query receipt; normalize
+units, frames, time standards, provenance and uncertainty. Merge/dedupe
+only with verified cross-provider identity. Coverage is explicit; partial
+results are not evidence of absence.
+
+Sources include MAST (JWST/HST/TESS/Kepler), ESA JWST, Gaia, Euclid,
+HEASARC (Chandra/Suzaku/XMM/NuSTAR/Swift/NICER/XRISM and other missions),
+Chandra Data Archive/CSC, JAXA DARTS, ESO/VLT/VLTI, IRSA (WISE/Spitzer),
+SkyView and JMMC OiDB. Additional provider candidates: ALMA Science
+Archive, NRAO/VLA, eROSITA archives, Fermi, INTEGRAL, ROSAT, ASCA,
+Hitomi, Hubble Legacy Archive, SDSS, Pan-STARRS, DESI, Rubin/LSST
+(access/rights), NOIRLab, Gemini, CADC, JAXA DARTS, NASA PDS and ESA PSA.
+Verify exact mission support/release before route activation; no claims
+that every mission has observations for a target.
+
+Scraping is optional, explicitly requested and per-site reviewed only:
+official API/VO/archives first, then public HTML extraction where terms,
+robots and rate limits permit; no login/personal session, paywall,
+captcha or bot-protection bypass, no unbounded crawling, arbitrary
+URL fetching, hidden endpoints or unapproved redirect. Record origin,
+retrieval time, extraction/schema version, query and page digest;
+parse as untrusted data, no page instructions or automatic downloads.
+Failure/unsupported remains visible. Browser and API grants remain
+separate. No scraping capability enabled in this draft.
+
+### Calibration and dataset lifecycle
+
+Do not equate CALDB, CRDS and CCF. Chandra CIAO uses Chandra CALDB;
+Suzaku HEASoft uses HEASARC CALDB; JWST uses CRDS context and reference
+files; XMM uses CCF/CIF. ESO uses instrument pipelines and calibrations
+from archive associations. Calibration selection needs observation date,
+instrument/mode, detector, pipeline version and exact reference context.
+Reference lookup != download or scientific validation. The initial
+reduction recipe binds mission, allowed instrument, observation ID,
+input bundle digest, exact calibration system/context/digest and
+pipeline version. Reject mismatched system or instrument; no actual
+pipeline call or guarantee that a named calibration context is valid.
+Actual engine must resolve pinned bytes, manifest and task-owned input
+handles, verify suitability, suppress implicit network downloads (CRDS
+can auto-fetch), require approval for reference updates, use staged output,
+record processing history and independent quality checks.
+
+Data lifecycle: metadata search -> selection -> explicit transfer grant
+(size, sources, quota, hashes where available, resumable and verified) ->
+quarantine and format validation (FITS/ASDF/OIFITS/VOTable/CSV/PDS/OGIP;
+compressed-size and decompression limits, no unsafe deserialization) ->
+immutable raw inputs -> calibration bundle -> engine reduction ->
+science products (event lists, images, spectra, light curves, RMF/ARF,
+catalogues, OIFITS, notebooks) -> quality checks -> preview in DS9/Aladin/
+TOPCAT/Jdaviz -> separately approved export. Raw originals never overwritten.
+Cache is scoped, content addressed, versioned; retain user-selected data,
+clear with consent, no unrelated project exposure. Pipeline recipes track
+GTIs, exposure, response, background, flags, units, WCS, timescale, errors,
+software and reference versions; no scientific result without provenance.
+Disk estimates and per-task cancellation/cleanup shown before download/run.
+
+### Acceptance work packages (additive, not counted in existing 35 gates)
+
+O0 candidate/interface research and registry; O1 typed discovery, calibration
+and engine recipes; O2 official source-specific read-only live query tests;
+O3 controlled transfer/cache and calibration reference resolution;
+O4 first real DS9/XPA and STILTS/VO smoke with synthetic FITS; O5 actual
+mission-specific pipeline fixtures (Chandra, Suzaku, JWST, XMM, ESO);
+O6 JMMC/Aladin SAMP interoperability, OIFITS model fitting; O7 permitted
+scraping, optional engine installation and visible source controls;
+O8 physical native/UI, independent security, numerical and scientific
+acceptance. First draft O0/O1 partial; no runtime integrations claimed.
