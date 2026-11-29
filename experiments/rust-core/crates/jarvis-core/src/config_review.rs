@@ -136,6 +136,7 @@ pub fn validate(review: &Review) -> Result<(), Error> {
             || q.options.len() > 32
             || q.options.contains(&[0; 32])
             || !q.options.contains(&q.recommended)
+            || (q.topic == Topic::Privacy && q.delegable)
             || questions.insert(q.id, q).is_some()
         {
             return Err(Error::Invalid);
@@ -162,8 +163,33 @@ pub fn validate(review: &Review) -> Result<(), Error> {
         {
             return Err(Error::Invalid);
         }
+        if matches!(
+            change.effect,
+            Effect::PermissionRequest | Effect::Remove | Effect::Publish | Effect::SourceBuild
+        ) && review.choices.get(&change.question) == Some(&Choice::Delegated)
+        {
+            return Err(Error::Delegation);
+        }
     }
     Ok(())
+}
+
+/// Resolve every choice for the final screen, preserving its provenance.
+/// Delegation chooses the displayed recommendation, not an arbitrary value.
+pub fn resolved(review: &Review) -> Result<BTreeMap<u16, (Digest, Choice)>, Error> {
+    validate(review)?;
+    Ok(review
+        .questions
+        .iter()
+        .map(|q| {
+            let choice = review.choices[&q.id];
+            let value = match choice {
+                Choice::Explicit(value) => value,
+                Choice::Recommended | Choice::Delegated => q.recommended,
+            };
+            (q.id, (value, choice))
+        })
+        .collect())
 }
 
 /// Compare the complete reviewed and observed plan before the existing
@@ -297,5 +323,61 @@ mod tests {
             check_backup(&r, Backup { config: [99; 32], ..backup }),
             Err(Error::Backup)
         );
+    }
+
+    #[test]
+    fn resolved_defaults_are_visible_and_sensitive_changes_cannot_be_delegated() {
+        let mut r = review(Mode::Quick);
+        r.choices.insert(2, Choice::Delegated);
+        r.choices.insert(3, Choice::Explicit([11; 32]));
+        let values = resolved(&r).unwrap();
+        assert_eq!(values[&2], ([10; 32], Choice::Delegated));
+        assert_eq!(values[&3], ([11; 32], Choice::Explicit([11; 32])));
+        r.changes[0].effect = Effect::PermissionRequest;
+        assert_eq!(validate(&r), Err(Error::Delegation));
+        r.changes[0].effect = Effect::Remove;
+        assert_eq!(validate(&r), Err(Error::Delegation));
+        r.changes[0].effect = Effect::Publish;
+        assert_eq!(validate(&r), Err(Error::Delegation));
+        r.changes[0].effect = Effect::SourceBuild;
+        assert_eq!(validate(&r), Err(Error::Delegation));
+        r.questions[6].delegable = true;
+        assert_eq!(validate(&r), Err(Error::Invalid));
+    }
+
+    #[test]
+    fn final_review_does_not_approve_existing_registry_request() {
+        use crate::approval::{Binding, Phase, Registry};
+        let r = review(Mode::Quick);
+        let binding = Binding {
+            subject: r.session,
+            action: [20; 32],
+            policy: r.policy,
+            expires_at: 100,
+        };
+        // Canonical action digest supplied by the trusted fixture caller.
+        let mut registry = Registry::new(r.policy, 1).unwrap();
+        let key = registry.register([21; 32], binding, r.policy, 1).unwrap();
+        recheck(&r, &r).unwrap();
+        resolved(&r).unwrap();
+        assert_eq!(registry.phase(&key), Ok(Phase::Pending));
+        // Explicit trusted owner decision, separate from the model's draft.
+        let receipt = registry.approve(&key, &binding, r.policy, 2).unwrap();
+        check_backup(
+            &r,
+            Backup {
+                config: r.current,
+                snapshot: [8; 32],
+                verified: true,
+            },
+        )
+        .unwrap();
+        registry
+            .consume(&key, &receipt, &binding, r.policy, 3)
+            .unwrap();
+        assert_eq!(registry.phase(&key), Ok(Phase::Consumed));
+        assert!(registry
+            .consume(&key, &receipt, &binding, r.policy, 4)
+            .is_err());
     }
 }
