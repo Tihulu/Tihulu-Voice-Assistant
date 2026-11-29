@@ -846,7 +846,7 @@ fn coordination_attempt_does_not_treat_generic_claim_as_matching_task() {
 
 fn coordination_plan() -> jarvis_core::artifact_contract::Checked {
     use jarvis_core::agent_team::{Compute, Role, Task};
-    use jarvis_core::artifact_contract::{validate, Contract, Pin, Port, Proposal};
+    use jarvis_core::artifact_contract::{validate, Contract, Input, Pin, Port, Proposal};
     use jarvis_core::auto_preset::ModelRoute;
     use jarvis_core::team_assignment::{Assignment, Member, Placement, Work};
     let pin = Pin {
@@ -885,7 +885,17 @@ fn coordination_plan() -> jarvis_core::artifact_contract::Checked {
         reviewer: None,
         acceptance: [14; 32],
         write_namespace: Some([15; 32]),
-        inputs: vec![],
+        inputs: if task == 1 {
+            vec![]
+        } else {
+            vec![Input {
+                port: Port {
+                    slot: [21; 32],
+                    schema: [16; 32],
+                },
+                producer: Some(1),
+            }]
+        },
         outputs: vec![Port {
             slot: [20 + task as u8; 32],
             schema: [16; 32],
@@ -904,7 +914,10 @@ fn coordination_plan() -> jarvis_core::artifact_contract::Checked {
     .unwrap()
 }
 
-fn coordination_binding(m: &Manifest, task: u16) -> jarvis_core::artifact_contract::LocalBinding<'_> {
+fn coordination_binding(
+    m: &Manifest,
+    task: u16,
+) -> jarvis_core::artifact_contract::LocalBinding<'_> {
     use jarvis_core::artifact_contract::{LocalBinding, Pin};
     let mut worker = worker(m);
     worker.demand.worker = format!("task-{task}");
@@ -1007,4 +1020,226 @@ fn checked_root_admission_refuses_dependencies_scope_pin_and_capability_drift() 
         owner.usage().unwrap().held_and_charged.amount,
         Amount::default()
     );
+}
+
+fn pilot_receipt(task: u16, attempt: [u8; 32]) -> jarvis_core::artifact_contract::Receipt {
+    use jarvis_core::artifact_contract::{Artifact, Pin, Receipt};
+    let first = Artifact {
+        schema: [16; 32],
+        content: [31; 32],
+    };
+    Receipt {
+        revision: [21; 32],
+        task,
+        attempt,
+        primary: Pin {
+            member: 1,
+            definition: [11; 32],
+            model: [12; 32],
+        },
+        reviewer: None,
+        acceptance: [14; 32],
+        inputs: if task == 1 {
+            BTreeMap::new()
+        } else {
+            BTreeMap::from([([21; 32], first)])
+        },
+        outputs: BTreeMap::from([(
+            [20 + task as u8; 32],
+            Artifact {
+                schema: [16; 32],
+                content: [30 + task as u8; 32],
+            },
+        )]),
+    }
+}
+
+fn open_pilot(
+    owner: &mut BudgetOwner,
+    m: &Manifest,
+) -> jarvis_store_fixture::admission::CoordinationPilot {
+    owner
+        .coordination_pilot(
+            Session::new(capacity().amount, 100, 100, 20).unwrap(),
+            P,
+            S,
+            coordination_plan(),
+            worker(m).current.policy,
+            BTreeMap::from([(1, m.pin), (2, m.pin)]),
+        )
+        .unwrap()
+}
+
+fn report_pilot(
+    pilot: &mut jarvis_store_fixture::admission::CoordinationPilot,
+    m: &Manifest,
+    id: Identity,
+    now: u64,
+) {
+    let current = worker(m).current;
+    let mut adapter = Adapter::new(id, m, &current, &m.supported).unwrap();
+    adapter.initialized(id, &current, 0, 1, false).unwrap();
+    adapter.begin_session(id, &current).unwrap();
+    adapter
+        .session_created(id, &current, 1, "fixture_1")
+        .unwrap();
+    pilot.bind(&current, id, &adapter, now).unwrap();
+    pilot.dispatch(&current, id, &adapter, now).unwrap();
+    pilot
+        .record(
+            &current,
+            now + 1,
+            &mut adapter,
+            Ingress {
+                source: id,
+                observation: Observation::PromptSent,
+            },
+        )
+        .unwrap();
+    pilot
+        .record(
+            &current,
+            now + 2,
+            &mut adapter,
+            Ingress {
+                source: id,
+                observation: Observation::Result {
+                    rpc_id: 2,
+                    reason: StopReason::EndTurn,
+                },
+            },
+        )
+        .unwrap();
+}
+
+#[test]
+fn coordination_pilot_runs_two_typed_acp_tasks_through_one_durable_owner() {
+    let f = Fixture::new();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).unwrap();
+    let m = manifest();
+    let current = worker(&m).current;
+    let first = identity(P, S, 7);
+    let mut second = identity(P, S, 8);
+    second.connection = [9; 32];
+    let mut pilot = open_pilot(&mut owner, &m);
+    assert_eq!(
+        pilot.prepare(coordination_binding(&m, 2), second, 100),
+        Err(AdmissionError::Invalid)
+    );
+    pilot
+        .prepare(coordination_binding(&m, 1), first, 100)
+        .unwrap();
+    report_pilot(&mut pilot, &m, first, 100);
+    assert_eq!(owner.pending().unwrap().len(), 1);
+    assert_eq!(
+        pilot.settle(&current, 103, first, Some((2, 3))),
+        Ok(ResultState::MeasuredReport)
+    );
+    assert!(owner.pending().unwrap().is_empty());
+    assert_eq!(pilot.accepted_count(), 0);
+    assert_eq!(
+        pilot.prepare(coordination_binding(&m, 2), second, 104),
+        Err(AdmissionError::Busy)
+    );
+    let mut wrong = pilot_receipt(1, first.attempt);
+    wrong.outputs.get_mut(&[21; 32]).unwrap().schema = [99; 32];
+    assert_eq!(
+        pilot.accept(wrong, 104, current.policy),
+        Err(AdmissionError::Invalid)
+    );
+    pilot
+        .accept(pilot_receipt(1, first.attempt), 105, current.policy)
+        .unwrap();
+    pilot
+        .prepare(coordination_binding(&m, 2), second, 106)
+        .unwrap();
+    report_pilot(&mut pilot, &m, second, 106);
+    assert_eq!(
+        pilot.settle(&current, 109, first, Some((2, 3))),
+        Err(AdmissionError::Invalid)
+    );
+    assert_eq!(
+        pilot.settle(&current, 109, second, Some((4, 5))),
+        Ok(ResultState::MeasuredReport)
+    );
+    let mut wrong = pilot_receipt(2, second.attempt);
+    wrong.inputs.get_mut(&[21; 32]).unwrap().content = [99; 32];
+    assert_eq!(
+        pilot.accept(wrong, 110, current.policy),
+        Err(AdmissionError::Invalid)
+    );
+    pilot
+        .accept(pilot_receipt(2, second.attempt), 111, current.policy)
+        .unwrap();
+    assert_eq!(pilot.accepted_count(), 2);
+    assert_eq!(pilot.snapshot().spent.generated, 6);
+    assert_eq!(pilot.snapshot().spent.prompt, 8);
+    let usage = owner.usage().unwrap().held_and_charged;
+    assert_eq!(usage.amount.generated, 32);
+    assert_eq!(usage.amount.ram, 0);
+    assert_eq!(usage.workers, 0);
+    drop(pilot);
+    drop(owner);
+    let mut owner = BudgetOwner::reopen(&f.0).unwrap();
+    assert!(matches!(
+        owner.coordination_pilot(
+            Session::new(capacity().amount, 100, 100, 20).unwrap(),
+            P,
+            S,
+            coordination_plan(),
+            current.policy,
+            BTreeMap::from([(1, m.pin), (2, m.pin)])
+        ),
+        Err(AdmissionError::Busy)
+    ));
+}
+
+#[test]
+fn coordination_pilot_stop_after_drain_refuses_acceptance_and_successor() {
+    let f = Fixture::new();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).unwrap();
+    let m = manifest();
+    let current = worker(&m).current;
+    let first = identity(P, S, 7);
+    let mut pilot = open_pilot(&mut owner, &m);
+    pilot
+        .prepare(coordination_binding(&m, 1), first, 100)
+        .unwrap();
+    report_pilot(&mut pilot, &m, first, 100);
+    assert_eq!(
+        pilot.settle(&current, 103, first, Some((2, 3))),
+        Ok(ResultState::MeasuredReport)
+    );
+    owner.stop_all().unwrap();
+    assert_eq!(
+        pilot.accept(pilot_receipt(1, first.attempt), 104, current.policy),
+        Err(AdmissionError::OwnerStopped)
+    );
+    assert!(pilot.stopped());
+    assert_eq!(pilot.accepted_count(), 0);
+    assert!(owner.pending().unwrap().is_empty());
+    assert_eq!(owner.usage().unwrap().held_and_charged.amount.generated, 16);
+}
+
+#[test]
+fn coordination_pilot_void_releases_only_exact_prepared_claim() {
+    let f = Fixture::new();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).unwrap();
+    let m = manifest();
+    let first = identity(P, S, 7);
+    let mut pilot = open_pilot(&mut owner, &m);
+    pilot
+        .prepare(coordination_binding(&m, 1), first, 100)
+        .unwrap();
+    pilot.stop();
+    assert_eq!(
+        pilot.void_unstarted(identity(P, S, 8)),
+        Err(AdmissionError::Invalid)
+    );
+    assert_eq!(owner.pending().unwrap().len(), 1);
+    pilot.void_unstarted(first).unwrap();
+    assert!(owner.pending().unwrap().is_empty());
+    assert!(pilot.stopped());
+    assert_eq!(pilot.accepted_count(), 0);
+    assert_eq!(owner.usage().unwrap().held_and_charged.amount.generated, 16);
 }

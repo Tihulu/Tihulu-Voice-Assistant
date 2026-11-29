@@ -504,12 +504,28 @@ impl Checked {
             .map_err(AdmissionError::Runtime)
     }
 
+    pub fn revision(&self) -> Digest {
+        self.revision
+    }
+
     /// Restricted root-task preflight for the existing durable ACP owner.
     /// Trusted labels and manifests only; not authentication or a grant.
     pub fn local_acp_root_label(
         &self,
         binding: &LocalBinding<'_>,
         reviewed_pin: Digest,
+    ) -> Result<String, Error> {
+        self.local_acp_ready_label(binding, reviewed_pin, &[], &BTreeMap::new())
+    }
+
+    /// Pure dependency and capability preflight; supplied receipts must
+    /// originate from a trusted owner, not model text or persisted drain.
+    pub fn local_acp_ready_label(
+        &self,
+        binding: &LocalBinding<'_>,
+        reviewed_pin: Digest,
+        receipts: &[Receipt],
+        attempts: &BTreeMap<u16, Digest>,
     ) -> Result<String, Error> {
         use crate::harness::{Capability, Kind, Protocol, Route};
         let task = binding.task;
@@ -524,7 +540,7 @@ impl Checked {
         };
         if !self.local_tasks.contains(&task)
             || self.replicas.get(&task) != Some(&1)
-            || !self.dependencies.get(&task).is_some_and(Vec::is_empty)
+            || !self.dependency_ready(receipts, attempts)?.contains(&task)
             || c.reviewer.is_some()
             || matches!(c.work, Work::Operate | Work::Compute | Work::Publish)
             || binding.pin != c.primary

@@ -190,6 +190,26 @@ receipt, durable task dependency release, authenticated plan identity,
 OS confinement or automatic restart is implemented. No schema change
 or new scheduler. Fresh CI required.
 
+### C3 sequential durable ACP pilot
+CoordinationPilot owns one existing GuardedWave and immutable checked plan,
+with reviewed per-task pins, one active synthetic ACP v1 attempt, and
+in-memory accepted receipts. It reuses the existing durable budget owner,
+typed ACP handshake/events, exact identity settlement and finish. A
+successor requires a measured report, durable drain and separate receipt
+validation against the checked dependency graph and original inputs.
+Stop, policy drift, wrong identity, missing dependency and invalid
+receipt do not unlock the next task. Admission still restricts work to
+single-replica local OpenCode ACP v1 chat/proposal tasks without reviewers,
+shell, remote or cloud. Fresh pilots refuse any prior coordination label
+for that revision/session, including drained history. This is a
+conservative HOLD, not resume or durable receipt restoration.
+Three native regression methods exercise two dependent typed ACP tasks,
+exact input matching, cumulative measured versus lifetime charged tokens,
+reopen hold, owner stop and never-started cleanup. No live process, real
+file verification, persistent receipt or OS isolation is supplied.
+Generic trusted fixture entry points remain unchanged; the pilot is not
+an independent security boundary. Fresh CI required.
+
 ## 4. Execution and completion
 
 Proposed -> validated -> waiting dependency/approval/resource -> ready

@@ -244,6 +244,21 @@ impl BudgetOwner {
         ))
     }
 
+    /// Fresh synthetic ACP plan only. Existing plan history needs explicit
+    /// reconciliation; an in-memory receipt cannot be recovered on reopen.
+    pub fn coordination_pilot(
+        &mut self,
+        runtime: Session,
+        project: Id,
+        session: Id,
+        checked: jarvis_core::artifact_contract::Checked,
+        policy: PolicyStamp,
+        reviewed: BTreeMap<u16, Digest>,
+    ) -> Result<crate::admission::CoordinationPilot, AdmissionError> {
+        let wave = self.wave(runtime, project, session)?;
+        crate::admission::CoordinationPilot::new(wave, checked, policy, reviewed)
+    }
+
     /// Recovery cannot release live owned waves behind their back.
     /// Once every wrapper is gone the trusted owner must independently
     /// establish exact process cleanup before supplying this observation.

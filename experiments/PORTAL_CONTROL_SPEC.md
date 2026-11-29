@@ -92,6 +92,20 @@ Agent Workshop > Agents and Team Builder manage roles, exact definitions,
 primary and reviewer routing, resource targets and replicas. See
 [Hybrid Team Builder](HYBRID_TEAM_BUILDER.md).
 
+## Task monitor and recovery
+Keep the chat selector compact; place detailed assignment editing in Team
+Builder and runtime inspection in Tasks. Distinguish candidate, prepared,
+running, draining, awaiting receipt, accepted, stopped and needs
+reconciliation. A measured ACP report plus durable drain alone does not
+mean a task is accepted. The sequential native ACP pilot keeps accepted
+receipts only in memory and refuses a fresh pilot if that session and
+plan revision already have durable coordination history. Display HOLD
+rather than a misleading resume button. Durable reserved token ceilings
+and measured in-memory token usage are different quantities. Do not
+display sample workers as actual live jobs or bind demo controls to
+effects. See [Coordination architecture](COORDINATION_ARCHITECTURE.md).
+The production GTK, voice and recovery integration remains pending.
+
 ## Documentation maintenance (owner requirement)
 Each development PR/checkpoint updates root README and/or relevant
 linked Markdown where user-visible scope, behavior, command, setup,

@@ -648,6 +648,30 @@ impl BudgetStore {
         Ok(result)
     }
 
+    /// Existing plan history requires reconciliation, not a fresh pilot.
+    pub(crate) fn has_coordination_history(
+        &self,
+        session: Id,
+        revision: Digest,
+    ) -> Result<bool, Error> {
+        let label = jarvis_core::artifact_contract::coordination_label(revision, 1)
+            .ok_or(Error::Invalid)?;
+        let prefix = label.strip_suffix('1').ok_or(Error::Invalid)?;
+        let pattern = format!("{prefix}*");
+        let tx = self.guarded.store.db.unchecked_transaction()?;
+        if version(&tx)? != VERSION {
+            return Err(Error::Schema);
+        }
+        let exists = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM harness_wave_replay
+             WHERE session_id=?1 AND label GLOB ?2)",
+            params![session.as_slice(), pattern],
+            |row| row.get(0),
+        )?;
+        tx.commit()?;
+        Ok(exists)
+    }
+
     pub(crate) fn verify_scope(&self, project: Id, session: Id) -> Result<(), Error> {
         self.guarded.verify_scope(project, session)
     }

@@ -678,3 +678,244 @@ impl GuardedWave {
         Ok(())
     }
 }
+
+/// Restricted, cooperating-owner synthetic pilot. The existing GuardedWave
+/// is the only reservation and transport owner. Receipts are in memory;
+/// reopening a plan with any durable history is deliberately refused.
+pub struct CoordinationPilot {
+    checked: jarvis_core::artifact_contract::Checked,
+    wave: GuardedWave,
+    policy: PolicyStamp,
+    reviewed: BTreeMap<u16, Digest>,
+    receipts: Vec<jarvis_core::artifact_contract::Receipt>,
+    accepted: BTreeMap<u16, Digest>,
+    active: Option<PilotAttempt>,
+}
+
+struct PilotAttempt {
+    task: u16,
+    identity: Identity,
+    key: Option<WorkerKey>,
+}
+
+impl CoordinationPilot {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn new(
+        mut wave: GuardedWave,
+        checked: jarvis_core::artifact_contract::Checked,
+        policy: PolicyStamp,
+        reviewed: BTreeMap<u16, Digest>,
+    ) -> Result<Self, AdmissionError> {
+        if policy.generation == 0
+            || !policy.local_only
+            || reviewed.is_empty()
+            || reviewed.len() > 256
+            || reviewed.values().any(|pin| *pin == [0; 32])
+        {
+            return Err(AdmissionError::Invalid);
+        }
+        let gate = wave.stop_gate.clone();
+        {
+            let _guard = wave.check_owner(&gate)?;
+            let AdmissionStore::Budgeted(store) = &wave.store else {
+                return Err(AdmissionError::Invalid);
+            };
+            if store.policy().map_err(AdmissionError::Storage)? != policy {
+                return Err(AdmissionError::Invalid);
+            }
+            if store
+                .has_coordination_history(wave.session, checked.revision())
+                .map_err(AdmissionError::Storage)?
+            {
+                return Err(AdmissionError::Busy);
+            }
+        }
+        Ok(Self {
+            checked,
+            wave,
+            policy,
+            reviewed,
+            receipts: Vec::new(),
+            accepted: BTreeMap::new(),
+            active: None,
+        })
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        self.wave.snapshot()
+    }
+
+    pub fn accepted_count(&self) -> usize {
+        self.accepted.len()
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.wave.stopped()
+    }
+
+    pub fn stop(&mut self) {
+        self.wave.stop();
+    }
+
+    pub fn tick(&mut self, now: u64, policy: PolicyStamp) -> Result<(), AdmissionError> {
+        if policy != self.policy {
+            self.stop();
+            return Err(AdmissionError::Invalid);
+        }
+        self.wave.tick(now, policy)
+    }
+
+    pub fn prepare(
+        &mut self,
+        binding: jarvis_core::artifact_contract::LocalBinding<'_>,
+        identity: Identity,
+        now: u64,
+    ) -> Result<(), AdmissionError> {
+        if self.active.is_some() || self.stopped() {
+            return Err(AdmissionError::Busy);
+        }
+        if identity.project != project_scope(self.wave.project)
+            || identity.session != session_scope(self.wave.session)
+            || binding.worker.current.policy != self.policy
+        {
+            return Err(AdmissionError::Invalid);
+        }
+        let task = binding.task;
+        let pin = *self.reviewed.get(&task).ok_or(AdmissionError::Invalid)?;
+        let label = self
+            .checked
+            .local_acp_ready_label(&binding, pin, &self.receipts, &self.accepted)
+            .map_err(|_| AdmissionError::Invalid)?;
+        let planned = BTreeMap::from([(binding.worker.demand.worker.clone(), identity)]);
+        let mut keys = self.wave.prepare(&label, vec![binding.worker], planned, now)?;
+        let key = keys.pop().expect("one worker prepared");
+        self.active = Some(PilotAttempt {
+            task,
+            identity,
+            key: Some(key),
+        });
+        Ok(())
+    }
+
+    pub fn bind(
+        &mut self,
+        current: &Current<'_>,
+        source: Identity,
+        adapter: &Adapter,
+        now: u64,
+    ) -> Result<(), AdmissionError> {
+        let a = self.active.as_ref().ok_or(AdmissionError::Invalid)?;
+        if a.identity != source {
+            return Err(AdmissionError::Invalid);
+        }
+        let key = a.key.as_ref().ok_or(AdmissionError::Invalid)?;
+        self.wave.bind_acp_v1(key, current, source, adapter, now)
+    }
+
+    pub fn dispatch(
+        &mut self,
+        current: &Current<'_>,
+        source: Identity,
+        adapter: &Adapter,
+        now: u64,
+    ) -> Result<(), AdmissionError> {
+        let a = self.active.as_ref().ok_or(AdmissionError::Invalid)?;
+        if a.identity != source {
+            return Err(AdmissionError::Invalid);
+        }
+        let key = a.key.as_ref().ok_or(AdmissionError::Invalid)?;
+        self.wave.dispatch_acp_v1(key, current, source, adapter, now)
+    }
+
+    pub fn record(
+        &mut self,
+        current: &Current<'_>,
+        now: u64,
+        adapter: &mut Adapter,
+        ingress: Ingress<'_>,
+    ) -> Result<(), AdmissionError> {
+        let a = self.active.as_ref().ok_or(AdmissionError::Invalid)?;
+        if a.identity != ingress.source {
+            return Err(AdmissionError::Invalid);
+        }
+        let key = a.key.as_ref().ok_or(AdmissionError::Invalid)?;
+        self.wave.record_acp_v1(key, current, now, adapter, ingress)
+    }
+
+    /// Caller supplies trusted synthetic exit and usage observations.
+    /// A report and durable drain are necessary but not artifact acceptance.
+    pub fn settle(
+        &mut self,
+        current: &Current<'_>,
+        now: u64,
+        source: Identity,
+        measured: Option<(u64, u64)>,
+    ) -> Result<ResultState, AdmissionError> {
+        let a = self.active.as_mut().ok_or(AdmissionError::Invalid)?;
+        if a.identity != source {
+            return Err(AdmissionError::Invalid);
+        }
+        let key = a.key.as_ref().ok_or(AdmissionError::Invalid)?;
+        let result = self.wave.settle(key, current, now, source, measured)?;
+        a.key = None;
+        if let Err(error) = self.wave.finish() {
+            self.wave.stop();
+            return Err(error);
+        }
+        if result != ResultState::MeasuredReport || self.wave.stopped() {
+            self.wave.stop();
+            self.active = None;
+        }
+        Ok(result)
+    }
+
+    /// Trusted caller supplies independently checked artifact evidence.
+    /// No hashing of real files or durable acceptance in this pilot.
+    pub fn accept(
+        &mut self,
+        receipt: jarvis_core::artifact_contract::Receipt,
+        now: u64,
+        policy: PolicyStamp,
+    ) -> Result<(), AdmissionError> {
+        let a = self.active.as_ref().ok_or(AdmissionError::Invalid)?;
+        if a.key.is_some()
+            || receipt.task != a.task
+            || receipt.attempt != a.identity.attempt
+            || receipt.inputs.len() > 64
+            || receipt.outputs.len() > 64
+        {
+            return Err(AdmissionError::Invalid);
+        }
+        let task = a.task;
+        let attempt = a.identity.attempt;
+        self.tick(now, policy)?;
+        let mut accepted = self.accepted.clone();
+        if accepted.insert(task, attempt).is_some() {
+            return Err(AdmissionError::Invalid);
+        }
+        let mut receipts = self.receipts.clone();
+        receipts.push(receipt);
+        self.checked
+            .dependency_ready(&receipts, &accepted)
+            .map_err(|_| AdmissionError::Invalid)?;
+        self.accepted = accepted;
+        self.receipts = receipts;
+        self.active = None;
+        Ok(())
+    }
+
+    /// Only after trusted never-started evidence; stop is sticky.
+    pub fn void_unstarted(&mut self, source: Identity) -> Result<(), AdmissionError> {
+        let a = self.active.as_ref().ok_or(AdmissionError::Invalid)?;
+        if a.identity != source {
+            return Err(AdmissionError::Invalid);
+        }
+        let key = a.key.as_ref().ok_or(AdmissionError::Invalid)?;
+        self.wave.void_unstarted(key, source)?;
+        self.wave.stop();
+        self.wave.finish()?;
+        self.active = None;
+        Ok(())
+    }
+}
+
