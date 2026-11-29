@@ -123,3 +123,10 @@ No new third-party source downloaded or executed. Official URLs and documentatio
   documentation informed the proposed system-package adapter.
 Research/design references only; no code copied or dependency installed.
 Exact version, license and integration evidence pending.
+
+## Privacy and connections research references (2026-11-29)
+- [XDG Desktop Portal](https://github.com/flatpak/xdg-desktop-portal) — freedesktop.org portal interfaces.
+- [ashpd](https://github.com/bilelmoussaoui/ashpd) — Rust desktop portal bindings, documentation reviewed.
+- [Linux Landlock](https://www.kernel.org/doc/html/latest/userspace-api/landlock.html) — Linux kernel community, filesystem confinement documentation.
+- [RFC 8252](https://www.rfc-editor.org/info/rfc8252/) and [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html) — IETF OAuth native app/security guidance.
+Research/design references only, no upstream code copied, no new dependency installed. Exact pins, licenses, runtime evidence pending.
