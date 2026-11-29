@@ -171,3 +171,6 @@ Original Rust projection and design references extend in-repo contracts. No new 
 
 ## Coordination first-wave admission checkpoint (2026-11-29)
 Original Rust integration reuses the existing in-repo HarnessWave, Session and budget contracts. No new external source or dependency used; existing acknowledgements retained.
+
+## Local sequential coordination checkpoint (2026-11-29)
+Original Rust pilot reuses the in-repo task contracts and HarnessWave/Session ledger. No new external code, dependency or research source adopted; existing credits retained.

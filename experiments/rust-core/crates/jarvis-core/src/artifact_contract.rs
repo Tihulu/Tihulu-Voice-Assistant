@@ -329,6 +329,8 @@ pub struct OwnerRow {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TaskView {
     Candidate,
+    Prepared,
+    AwaitingReceipt,
     WaitingDependency,
     WaitingNamespace,
     NeedsReplicaEvidence,
@@ -457,7 +459,6 @@ impl Checked {
         request: FirstWave<'_>,
         bindings: Vec<LocalBinding<'_>>,
     ) -> Result<Vec<crate::harness_wave::WorkerKey>, AdmissionError> {
-        use crate::harness::{Capability, Kind, Protocol, Route};
         let invalid = AdmissionError::Preflight;
         if request.revision != self.revision
             || !wave.fresh_scoped(request.project, request.session)
@@ -476,23 +477,9 @@ impl Checked {
         let mut seen = BTreeSet::new();
         let mut workers = Vec::with_capacity(bindings.len());
         for b in bindings {
-            let c = self.contracts.get(&b.task).ok_or(invalid)?;
-            let manifest = b.worker.current.manifest;
             if !seen.insert(b.task)
-                || !self.local_tasks.contains(&b.task)
                 || views.get(&b.task) != Some(&TaskView::Candidate)
-                || b.pin != c.primary
-                || b.worker.current.policy != request.policy
-                || request.reviewed_harnesses.get(&b.task) != Some(&manifest.pin)
-                || !nonzero(manifest.pin)
-                || manifest.kind != Kind::NativeJanQwen
-                || manifest.protocol != Protocol::NativeV1
-                || manifest.route != Route::Local
-                || b.worker.demand.worker != format!("task-{}", b.task)
-                || !b.worker.plan.requests(Capability::Chat)
-                || b.worker.plan.requests(Capability::HostShell)
-                || b.worker.plan.requests(Capability::IsolatedWork)
-                || b.worker.plan.requests(Capability::ObserveTerminal)
+                || !self.local_binding_valid(&b, request.policy, request.reviewed_harnesses)
             {
                 return Err(invalid);
             }
@@ -500,6 +487,327 @@ impl Checked {
         }
         wave.reserve(request.attempt, workers, request.now)
             .map_err(AdmissionError::Runtime)
+    }
+
+    fn local_binding_valid(
+        &self,
+        b: &LocalBinding<'_>,
+        policy: crate::harness_wave::PolicyStamp,
+        reviewed: &BTreeMap<u16, Digest>,
+    ) -> bool {
+        use crate::harness::{Capability, Kind, Protocol, Route};
+        let Some(c) = self.contracts.get(&b.task) else {
+            return false;
+        };
+        let manifest = b.worker.current.manifest;
+        self.local_tasks.contains(&b.task)
+            && b.pin == c.primary
+            && b.worker.current.policy == policy
+            && reviewed.get(&b.task) == Some(&manifest.pin)
+            && nonzero(manifest.pin)
+            && manifest.kind == Kind::NativeJanQwen
+            && manifest.protocol == Protocol::NativeV1
+            && manifest.route == Route::Local
+            && b.worker.demand.worker == format!("task-{}", b.task)
+            && b.worker.plan.requests(Capability::Chat)
+            && !b.worker.plan.requests(Capability::HostShell)
+            && !b.worker.plan.requests(Capability::IsolatedWork)
+            && !b.worker.plan.requests(Capability::ObserveTerminal)
+    }
+}
+
+/// Bounded in-memory pilot. The same HarnessWave owns all resource effects.
+/// No live processes, persistent state, actual artifact verification or grants.
+pub struct LocalSequence {
+    checked: Checked,
+    wave: crate::harness_wave::HarnessWave,
+    policy: crate::harness_wave::PolicyStamp,
+    reviewed: BTreeMap<u16, Digest>,
+    rows: BTreeMap<u16, OwnerRow>,
+    receipts: Vec<Receipt>,
+    attempts: BTreeSet<Digest>,
+    active: Option<ActiveLocal>,
+}
+
+struct ActiveLocal {
+    task: u16,
+    attempt: Digest,
+    key: Option<crate::harness_wave::WorkerKey>,
+    dispatched: bool,
+}
+
+impl LocalSequence {
+    pub fn new(
+        checked: Checked,
+        wave: crate::harness_wave::HarnessWave,
+        project: Digest,
+        session: Digest,
+        policy: crate::harness_wave::PolicyStamp,
+        reviewed: BTreeMap<u16, Digest>,
+    ) -> Result<Self, AdmissionError> {
+        if !wave.fresh_scoped(project, session)
+            || policy.generation == 0
+            || !policy.local_only
+            || reviewed.len() != checked.contracts.len()
+            || checked.contracts.values().any(|c| {
+                !checked.local_tasks.contains(&c.task)
+                    || checked.replicas.get(&c.task) != Some(&1)
+                    || c.reviewer.is_some()
+                    || !reviewed.get(&c.task).is_some_and(|d| nonzero(*d))
+                    || matches!(c.work, Work::Operate | Work::Compute | Work::Publish)
+            })
+        {
+            return Err(AdmissionError::Preflight);
+        }
+        let rows = checked
+            .contracts
+            .values()
+            .map(|c| {
+                (
+                    c.task,
+                    OwnerRow {
+                        task: c.task,
+                        phase: OwnerPhase::Pending,
+                        namespace: c.write_namespace,
+                    },
+                )
+            })
+            .collect();
+        Ok(Self {
+            checked,
+            wave,
+            policy,
+            reviewed,
+            rows,
+            receipts: Vec::new(),
+            attempts: BTreeSet::new(),
+            active: None,
+        })
+    }
+
+    pub fn snapshot(&self) -> crate::budget::Snapshot {
+        self.wave.snapshot()
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.wave.stopped()
+    }
+
+    pub fn view(&self) -> Result<BTreeMap<u16, TaskView>, Error> {
+        let rows: Vec<_> = self.rows.values().copied().collect();
+        let mut view = self.checked.owner_view(
+            self.checked.revision,
+            self.wave.stopped(),
+            &rows,
+            &self.receipts,
+        )?;
+        // Only one owned attempt is supported in this pilot. The dependency
+        // view alone must not advertise another immediately admissible task.
+        if let Some(a) = &self.active {
+            for state in view.values_mut() {
+                if *state == TaskView::Candidate {
+                    *state = TaskView::Held;
+                }
+            }
+            if !self.wave.stopped() {
+                if a.key.is_none() {
+                    view.insert(a.task, TaskView::AwaitingReceipt);
+                } else if !a.dispatched {
+                    view.insert(a.task, TaskView::Prepared);
+                }
+            }
+        }
+        Ok(view)
+    }
+
+    pub fn reserve(
+        &mut self,
+        attempt: Digest,
+        binding: LocalBinding<'_>,
+        now: u64,
+    ) -> Result<(), AdmissionError> {
+        let invalid = AdmissionError::Preflight;
+        if self.active.is_some()
+            || !self.wave.idle()
+            || self.wave.stopped()
+            || !nonzero(attempt)
+            || self.attempts.contains(&attempt)
+            || self.view().map_err(|_| invalid)?.get(&binding.task) != Some(&TaskView::Candidate)
+            || !self.checked.local_binding_valid(&binding, self.policy, &self.reviewed)
+        {
+            return Err(invalid);
+        }
+        let task = binding.task;
+        let label = format!("coord-task-{task}");
+        let mut keys = self
+            .wave
+            .reserve(&label, vec![binding.worker], now)
+            .map_err(AdmissionError::Runtime)?;
+        let key = keys.pop().expect("one worker reserved");
+        self.attempts.insert(attempt);
+        self.rows.get_mut(&task).expect("checked task").phase = OwnerPhase::Running(attempt);
+        self.active = Some(ActiveLocal {
+            task,
+            attempt,
+            key: Some(key),
+            dispatched: false,
+        });
+        Ok(())
+    }
+
+    pub fn dispatch(
+        &mut self,
+        attempt: Digest,
+        current: &crate::harness_wave::Current<'_>,
+        now: u64,
+    ) -> Result<(), AdmissionError> {
+        let invalid = AdmissionError::Preflight;
+        let a = self.active.as_mut().ok_or(invalid)?;
+        if a.attempt != attempt || a.dispatched {
+            return Err(invalid);
+        }
+        if current.policy != self.policy {
+            self.wave.stop();
+            return Err(invalid);
+        }
+        let key = a.key.as_ref().ok_or(invalid)?;
+        self.wave
+            .dispatch(key, current, now)
+            .map_err(AdmissionError::Runtime)?;
+        a.dispatched = true;
+        Ok(())
+    }
+
+    pub fn record(
+        &mut self,
+        attempt: Digest,
+        current: &crate::harness_wave::Current<'_>,
+        now: u64,
+        sequence: u64,
+        event: crate::harness::Event,
+    ) -> Result<(), AdmissionError> {
+        let invalid = AdmissionError::Preflight;
+        let a = self.active.as_ref().ok_or(invalid)?;
+        if a.attempt != attempt || !a.dispatched {
+            return Err(invalid);
+        }
+        let key = a.key.as_ref().ok_or(invalid)?;
+        let result = self.wave.record(key, current, now, sequence, event);
+        if self.wave.stopped()
+            || (result.is_ok()
+                && matches!(
+                    event,
+                    crate::harness::Event::ReportedDone
+                        | crate::harness::Event::ReportedFailure
+                        | crate::harness::Event::ApprovalNeeded
+                ))
+        {
+            self.rows.get_mut(&a.task).expect("checked task").phase =
+                OwnerPhase::Draining(a.attempt);
+        }
+        result.map_err(AdmissionError::Runtime)
+    }
+
+    /// Trusted synthetic process-drain observation. A measured report only
+    /// opens the separate receipt review step, not the downstream task.
+    pub fn settle(
+        &mut self,
+        attempt: Digest,
+        current: &crate::harness_wave::Current<'_>,
+        now: u64,
+        measured: Option<(u64, u64)>,
+    ) -> Result<crate::harness_wave::ResultState, AdmissionError> {
+        use crate::harness_wave::ResultState;
+        let invalid = AdmissionError::Preflight;
+        let a = self.active.as_mut().ok_or(invalid)?;
+        if a.attempt != attempt || !a.dispatched {
+            return Err(invalid);
+        }
+        let key = a.key.as_ref().ok_or(invalid)?;
+        let outcome = self
+            .wave
+            .settle(key, current, now, measured)
+            .map_err(AdmissionError::Runtime)?;
+        a.key = None;
+        let row = self.rows.get_mut(&a.task).expect("checked task");
+        if outcome == ResultState::MeasuredReport {
+            row.phase = OwnerPhase::Draining(a.attempt);
+        } else {
+            row.phase = OwnerPhase::FailedDrained(a.attempt);
+            self.active = None;
+        }
+        Ok(outcome)
+    }
+
+    /// Receipt must be supplied by the trusted owner after independent
+    /// artifact verification. This fixture checks bindings, not actual bytes.
+    pub fn accept(
+        &mut self,
+        receipt: Receipt,
+        policy: crate::harness_wave::PolicyStamp,
+        now: u64,
+    ) -> Result<(), AdmissionError> {
+        let invalid = AdmissionError::Preflight;
+        let a = self.active.as_ref().ok_or(invalid)?;
+        if a.key.is_some()
+            || !self.wave.idle()
+            || self.wave.stopped()
+            || receipt.task != a.task
+            || receipt.attempt != a.attempt
+        {
+            return Err(invalid);
+        }
+        if policy != self.policy {
+            self.stop();
+            return Err(invalid);
+        }
+        if let Err(error) = self.wave.tick(now, policy) {
+            self.stop();
+            return Err(AdmissionError::Runtime(error));
+        }
+        let mut rows = self.rows.clone();
+        rows.get_mut(&a.task).expect("checked task").phase = OwnerPhase::Accepted(a.attempt);
+        let snapshot: Vec<_> = rows.values().copied().collect();
+        let mut receipts = self.receipts.clone();
+        receipts.push(receipt);
+        self.checked
+            .owner_view(self.checked.revision, false, &snapshot, &receipts)
+            .map_err(|_| invalid)?;
+        self.rows = rows;
+        self.receipts = receipts;
+        self.active = None;
+        Ok(())
+    }
+
+    pub fn stop(&mut self) {
+        self.wave.stop();
+        if let Some(a) = &self.active {
+            if a.key.is_none() {
+                self.rows.get_mut(&a.task).expect("checked task").phase =
+                    OwnerPhase::CancelledDrained(a.attempt);
+                self.active = None;
+            } else if a.dispatched {
+                self.rows.get_mut(&a.task).expect("checked task").phase =
+                    OwnerPhase::Draining(a.attempt);
+            }
+        }
+    }
+
+    /// Only after trusted never-started evidence, not merely a stop request.
+    pub fn void_unstarted(&mut self, attempt: Digest) -> Result<(), AdmissionError> {
+        let invalid = AdmissionError::Preflight;
+        let a = self.active.as_ref().ok_or(invalid)?;
+        if a.attempt != attempt || a.dispatched {
+            return Err(invalid);
+        }
+        let key = a.key.as_ref().ok_or(invalid)?;
+        self.wave
+            .void_unstarted(key)
+            .map_err(AdmissionError::Runtime)?;
+        self.rows.get_mut(&a.task).expect("checked task").phase =
+            OwnerPhase::CancelledDrained(a.attempt);
+        self.active = None;
+        Ok(())
     }
 }
 
@@ -909,12 +1217,8 @@ mod tests {
             generated: 64,
             prompt: 448,
         };
-        HarnessWave::new_scoped(
-            Session::new(capacity, 100, 100, 20).unwrap(),
-            d(61),
-            d(62),
-        )
-        .unwrap()
+        HarnessWave::new_scoped(Session::new(capacity, 100, 100, 20).unwrap(), d(61), d(62))
+            .unwrap()
     }
 
     fn first_wave<'a>(
@@ -1000,11 +1304,7 @@ mod tests {
         let mut request = first_wave(&rows, &pins);
         request.session = d(63);
         assert!(matches!(
-            checked.reserve_first_local_wave(
-                &mut wave,
-                request,
-                vec![local_binding(&f, 1, &m)]
-            ),
+            checked.reserve_first_local_wave(&mut wave, request, vec![local_binding(&f, 1, &m)]),
             Err(AdmissionError::Preflight)
         ));
         assert!(wave.idle());
@@ -1038,5 +1338,140 @@ mod tests {
         ));
         assert!(wave.stopped());
         assert!(wave.idle());
+    }
+
+    fn local_sequence(f: &Fixture, ram: u64) -> LocalSequence {
+        LocalSequence::new(
+            f.check().unwrap(),
+            scoped_wave(ram),
+            d(61),
+            d(62),
+            crate::harness_wave::PolicyStamp {
+                generation: 1,
+                local_only: true,
+            },
+            BTreeMap::from([(1, d(60)), (2, d(60))]),
+        )
+        .unwrap()
+    }
+
+    fn report(
+        seq: &mut LocalSequence,
+        attempt: Digest,
+        current: &crate::harness_wave::Current<'_>,
+        now: u64,
+    ) {
+        use crate::harness::Event;
+        seq.dispatch(attempt, current, now).unwrap();
+        seq.record(attempt, current, now + 1, 1, Event::Started)
+            .unwrap();
+        seq.record(attempt, current, now + 2, 2, Event::ReportedDone)
+            .unwrap();
+    }
+
+    #[test]
+    fn sequence_two_tasks_share_ledger_and_wait_for_accepted_artifact() {
+        use crate::harness_wave::ResultState;
+        let f = Fixture::new();
+        let m = local_manifest();
+        let current = local_binding(&f, 1, &m).worker.current;
+        let mut seq = local_sequence(&f, 32);
+        seq.reserve(d(41), local_binding(&f, 1, &m), 100).unwrap();
+        assert_eq!(seq.view().unwrap()[&1], TaskView::Prepared);
+        report(&mut seq, d(41), &current, 100);
+        assert_eq!(seq.snapshot().reserved.ram, 16);
+        assert_eq!(
+            seq.settle(d(41), &current, 103, Some((2, 3))),
+            Ok(ResultState::MeasuredReport)
+        );
+        assert_eq!(seq.snapshot().reserved.ram, 0);
+        assert_eq!(seq.view().unwrap()[&1], TaskView::AwaitingReceipt);
+        assert_eq!(seq.view().unwrap()[&2], TaskView::WaitingDependency);
+        assert_eq!(
+            seq.reserve(d(42), local_binding(&f, 2, &m), 104),
+            Err(AdmissionError::Preflight)
+        );
+        let mut wrong = f.receipt(1);
+        wrong.attempt = d(99);
+        assert_eq!(
+            seq.accept(wrong, current.policy, 104),
+            Err(AdmissionError::Preflight)
+        );
+        seq.accept(f.receipt(1), current.policy, 104).unwrap();
+        assert_eq!(seq.view().unwrap()[&2], TaskView::Candidate);
+        seq.reserve(d(42), local_binding(&f, 2, &m), 105).unwrap();
+        assert_eq!(
+            seq.dispatch(d(41), &current, 106),
+            Err(AdmissionError::Preflight)
+        );
+        report(&mut seq, d(42), &current, 106);
+        assert_eq!(
+            seq.record(d(41), &current, 109, 3, crate::harness::Event::Progress),
+            Err(AdmissionError::Preflight)
+        );
+        assert_eq!(
+            seq.settle(d(41), &current, 109, Some((2, 3))),
+            Err(AdmissionError::Preflight)
+        );
+        assert_eq!(
+            seq.settle(d(42), &current, 109, Some((4, 5))),
+            Ok(ResultState::MeasuredReport)
+        );
+        seq.accept(f.receipt(2), current.policy, 110).unwrap();
+        assert_eq!(seq.view().unwrap()[&2], TaskView::Accepted);
+        assert_eq!(seq.snapshot().spent.generated, 6);
+        assert_eq!(seq.snapshot().spent.prompt, 8);
+        assert_eq!(seq.snapshot().reserved.ram, 0);
+    }
+
+    #[test]
+    fn sequence_stop_and_unknown_usage_never_unlock_successor() {
+        use crate::harness_wave::ResultState;
+        let f = Fixture::new();
+        let m = local_manifest();
+        let current = local_binding(&f, 1, &m).worker.current;
+        let mut seq = local_sequence(&f, 32);
+        seq.reserve(d(41), local_binding(&f, 1, &m), 100).unwrap();
+        report(&mut seq, d(41), &current, 100);
+        assert_eq!(
+            seq.settle(d(41), &current, 103, None),
+            Ok(ResultState::NoPublication)
+        );
+        assert!(seq.stopped());
+        assert_eq!(
+            seq.accept(f.receipt(1), current.policy, 104),
+            Err(AdmissionError::Preflight)
+        );
+        assert_eq!(seq.view().unwrap()[&2], TaskView::Stopped);
+        let mut seq = local_sequence(&f, 32);
+        seq.reserve(d(41), local_binding(&f, 1, &m), 100).unwrap();
+        seq.stop();
+        assert_eq!(seq.snapshot().reserved.ram, 16);
+        assert_eq!(seq.void_unstarted(d(99)), Err(AdmissionError::Preflight));
+        seq.void_unstarted(d(41)).unwrap();
+        assert_eq!(seq.snapshot().reserved.ram, 0);
+        assert_eq!(seq.view().unwrap()[&1], TaskView::Cancelled);
+    }
+
+    #[test]
+    fn sequence_policy_drift_after_settlement_blocks_acceptance() {
+        let f = Fixture::new();
+        let m = local_manifest();
+        let current = local_binding(&f, 1, &m).worker.current;
+        let mut seq = local_sequence(&f, 32);
+        seq.reserve(d(41), local_binding(&f, 1, &m), 100).unwrap();
+        report(&mut seq, d(41), &current, 100);
+        seq.settle(d(41), &current, 103, Some((2, 3)))
+            .unwrap();
+        let changed = crate::harness_wave::PolicyStamp {
+            generation: 2,
+            ..current.policy
+        };
+        assert_eq!(
+            seq.accept(f.receipt(1), changed, 104),
+            Err(AdmissionError::Preflight)
+        );
+        assert!(seq.stopped());
+        assert_eq!(seq.view().unwrap()[&2], TaskView::Stopped);
     }
 }
