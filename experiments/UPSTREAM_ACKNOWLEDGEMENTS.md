@@ -77,3 +77,25 @@ inventory, not an exhaustive dependency audit or a claim of copied code.
 
 This seed is partial and explicitly NOT the final About page.
 No upstream code was copied in this proposal; no new dependency installed.
+
+## Remote Compute, Fortran and storage candidates
+
+- [fortran-lang/fpm](https://github.com/fortran-lang/fpm)
+- [fortran-lang/stdlib](https://github.com/fortran-lang/stdlib)
+- [fortran-lang/fftpack](https://github.com/fortran-lang/fftpack)
+- [fortran-lang/minpack](https://github.com/fortran-lang/minpack)
+- [fortran-lang/vscode-fortran-support](https://github.com/fortran-lang/vscode-fortran-support)
+- [ramses-organisation/ramses](https://github.com/ramses-organisation/ramses)
+- [pencil-code/pencil-code](https://github.com/pencil-code/pencil-code)
+- [Parsl/parsl](https://github.com/Parsl/parsl)
+- [facebookincubator/submitit](https://github.com/facebookincubator/submitit)
+- [dask/dask-jobqueue](https://github.com/dask/dask-jobqueue)
+- [joblib/joblib](https://github.com/joblib/joblib)
+- [openssh/openssh-portable](https://github.com/openssh/openssh-portable)
+- [SchedMD/slurm](https://github.com/SchedMD/slurm)
+- [apptainer/apptainer](https://github.com/apptainer/apptainer)
+- [spack/spack](https://github.com/spack/spack)
+- [microsoft/vscode](https://github.com/microsoft/vscode)
+- [dask/dask](https://github.com/dask/dask)
+
+Research and architecture references only; exact usage, licenses and pins pending. GNU Fortran was used for the original local orbit fixture, not copied source; record toolchain version and compiler license separately. VS Code Remote-SSH is a product/interface reference, not permission to redistribute its extension.
