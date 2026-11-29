@@ -1,4 +1,4 @@
-# Science & Research — optional scientific engines and MCP
+# Tihulu-Jarvis Science & Research — optional scientific engines and MCP
 Status: experimental development only; no real installation, download, provider,
 external query, shell, engine invocation or production activation. Related #79,
 #98, #504, #507, #509, #539. Existing gateway/policy, session, task, resource and
@@ -6,7 +6,7 @@ artifact boundaries remain authoritative. No new authorization system.
 
 ## User experience
 
-One optional Science & Research workspace/profile, not a separate assistant.
+One optional Tihulu-Jarvis Science & Research workspace/profile, not a separate assistant.
 English default; Turkish/English/German natural-language input. Offer suggested
 engines and reasoning for ambiguous requests; no user need to memorize commands.
 The model emits a typed intent/recipe proposal, not a tool grant. The local
@@ -157,3 +157,79 @@ Each actual result carries engine version, code/recipe hash, dataset digest,
 units/frames/epoch, seed, solver/integrator/tolerances, convergence evidence,
 hardware/runtime, output digest and citations. Treat simulation as model
 evidence, not experimental observation or automatically valid physics.
+
+
+## Observatory and research website expansion (2026-11-29)
+
+Official brand: **Tihulu-Jarvis Science & Research**. The catalog now has
+46 proposal intents (29 new), not actual connected services. Provide a
+built-in Sources panel with search, open official site, supported operations,
+authentication requirement, network state, quota, source provenance, and
+last verified status. Public sites are pre-registered; no automatic login,
+credential creation, source scraping, download or disclosure.
+
+### Priority sources and interfaces
+| Source | Intended access |
+|---|---|
+| [SciX](https://scixplorer.org/) | Primary astrophysics/space-science literature; official [API help](https://adsabs.github.io/scixhelp/) and [scix-mcp](https://github.com/adsabs/scix-mcp); search, citation/reference graph, related data/software and bibliography proposals |
+| [ESO Archive](https://archive.eso.org/programmatic/) | PyVO/TAP/ADQL, raw/reduced observations, catalogues, DataLink metadata |
+| [ESO SkyCalc](https://www.eso.org/sci/software/pipelines/skytools/skycalc) | Remote atmospheric/sky model; not offline |
+| [ESO observing tools](https://www.eso.org/sci/observing/tools.html) | ETC, ObsPrep, p2 observation drafts; no submission or account modification |
+| [ESO EDPS](https://www.eso.org/sci/software/edps.html) | Local instrument-specific reduction recipes, reviewed calibration and pipeline versions |
+| [ESA ESASky](https://sky.esa.int/) | Multi-mission sky/coverage discovery |
+| [Gaia](https://gea.esac.esa.int/archive/) | Release-specific astrometry, TAP, astroquery |
+| [Euclid](https://eas.esac.esa.int/sas/) | Public-release cosmology catalogue/metadata |
+| [ESA PSA](https://psa.esa.int/psa/) | Planetary mission data, PDS metadata |
+| [ESA NEOCC](https://neo.ssa.esa.int/computer-access) | Public NEO data; unstable API must be version/format checked |
+| [ESA SPICE](https://www.cosmos.esa.int/web/spice/) / [NAIF](https://naif.jpl.nasa.gov/) | Local SpiceyPy geometry using approved kernel sets |
+| [JPL Horizons/SBDB](https://ssd.jpl.nasa.gov/api.html) | Ephemerides, elements, covariance; enforce fair use and API version checks |
+| [MPC](https://docs.minorplanetcenter.net/) | Archived astrometry, ADES; no observation submission |
+| [CDS SIMBAD](https://simbad.cds.unistra.fr/simbad/) / [VizieR](https://vizier.cds.unistra.fr/) | Object cross-ID and published catalogues |
+| [MAST](https://archive.stsci.edu/) | Hubble, JWST, Kepler, TESS |
+| [IRSA](https://irsa.ipac.caltech.edu/) | Infrared/submillimeter observations |
+| [HEASARC](https://heasarc.gsfc.nasa.gov/docs/archive/apis.html) | High-energy and related mission archives |
+| [NASA Exoplanet Archive](https://exoplanetarchive.ipac.caltech.edu/docs/program_interfaces.html) | Planetary/stellar parameters |
+| [arXiv](https://info.arxiv.org/help/api/index.html) | Preprints, distinguish versions and peer review |
+| [Crossref](https://www.crossref.org/documentation/retrieve-metadata/rest-api/) | DOI metadata reconciliation |
+| [OpenAlex](https://help.openalex.org/api/) | Scholarly discovery, citation metadata; check access conditions |
+| [Zenodo](https://developers.zenodo.org/) | Dataset/software releases, DOI and version metadata |
+| [INSPIRE](https://inspirehep.net/) / [CERN Open Data](https://opendata.cern/) | Particle physics literature and datasets |
+| [NIST ASD](https://www.nist.gov/pml/atomic-spectra-database) | Atomic levels and spectral lines; documented interface evaluation required |
+
+Further candidates: NED, ALMA archive, CADC, NOIRLab Astro Data Archive,
+SDSS, DESI, VSA/WFAU, NASA PDS, ESA XMM-Newton, Planck Legacy Archive,
+Herschel, ESA heliophysics archives, NASA SPDF CDAWeb, NASA LAMBDA,
+ExoMol, HITRAN (account/license constraints), IAEA nuclear data, PDG,
+HEPData, DLMF, OEIS, zbMATH Open, Semantic Scholar, OpenAIRE, DataCite,
+ORCID, Unpaywall, Zotero, institutional repositories, DFG GEPRIS and
+CORDIS. These are research candidates, not enabled adapters.
+
+### SciX access details
+Prefer official API or adsabs/scix-mcp behind the existing broker.
+SciX uses the ADS API; user-generated token at
+https://scixplorer.org/user/settings/token. Do not ask for token in chat;
+store via local secret vault; no logging or model disclosure. Optional
+direct scixplorer Python client is a third-party candidate requiring pin
+and source audit. Tool proposals are Jarvis operation identities, not
+assertions of exact MCP tool names. Validate upstream tool list and
+schemas before enabling. Do not bypass JavaScript/bot checks or paywalls.
+Official website remains an approved user-visible link, not an automatic
+browser action. No automatic fallback from API failure to scraping.
+
+### Shared query/data safety
+A typed proposal currently binds only the public query digest: this is
+not a query parser, transport, authorization to fetch files, or claim that
+data is publicly redistributable. Next phase: canonical typed query
+schemas with service-specific field allowlists, ADQL limits, timeouts,
+row/byte quotas, exact origin/redirect policy, schema/version fences,
+rate-limit/backoff, cache age, cancellation and source receipts. No raw
+ADQL generated by cloud sent without local validation. Queries containing
+unpublished targets, private coordinates or embargoed results need
+separate explicit disclosure approval; do not label them public by
+default. API credentials, proprietary access and dataset transfers each
+have distinct permissions. Do not use authenticated sessions unless
+explicitly configured. Separate metadata search from preview/download,
+local processing and external publication. FITS/VOTable/PDS parsing,
+compressed data bounds and scientific units/epoch/frame verification
+are independent gates. Track per-source DOI/bibcode, dataset ID,
+release, retrieval UTC, query, units, calibration and rights.
