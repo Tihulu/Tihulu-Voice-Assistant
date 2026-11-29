@@ -118,7 +118,12 @@ def review_local_cpu(plan, observed, sample, *, current_scope, current_generatio
         raise Refused("future_local_probe")
     if now - sample.checked_at > MAX_AGE:
         return "REFRESH_REQUIRED"
-    plan.target()
+    # Validate the full existing review contract even for an unsupported GPU.
+    status = preflight(plan, observed, current_scope=current_scope,
+                       current_generation=current_generation, now=now,
+                       opted_in=True, allow_streamed_chat=allow_streamed_chat)
+    if status != "REVIEW_ONLY":
+        return status
     if plan.backend != "cpu":
         return "GPU_TELEMETRY_REQUIRED"
     residual = observed.available.checked()
