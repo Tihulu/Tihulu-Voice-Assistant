@@ -43,6 +43,8 @@ pub struct Contract {
     pub primary: Pin,
     pub reviewer: Option<Pin>,
     pub acceptance: Digest,
+    // Reviewed logical exclusive namespace, not a filesystem path or grant.
+    pub write_namespace: Option<Digest>,
     pub inputs: Vec<Input>,
     pub outputs: Vec<Port>,
 }
@@ -73,6 +75,7 @@ pub struct Checked {
     revision: Digest,
     waves: Vec<Vec<u16>>,
     dependencies: BTreeMap<u16, Vec<u16>>,
+    replicas: BTreeMap<u16, u16>,
     contracts: BTreeMap<u16, Contract>,
     external: BTreeMap<Digest, Artifact>,
 }
@@ -127,6 +130,7 @@ pub fn validate(p: Proposal<'_>) -> Result<Checked, Error> {
             || c.role != t.role
             || c.work != a.work
             || !nonzero(c.acceptance)
+            || c.write_namespace == Some([0; 32])
             || c.inputs.len() > 64
             || c.outputs.is_empty()
             || c.outputs.len() > 64
@@ -192,6 +196,7 @@ pub fn validate(p: Proposal<'_>) -> Result<Checked, Error> {
             .iter()
             .map(|t| (t.id, t.dependencies.clone()))
             .collect(),
+        replicas: p.tasks.iter().map(|t| (t.id, t.replicas)).collect(),
         contracts,
         external: p.external.clone(),
     })
@@ -269,6 +274,144 @@ impl Checked {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OwnerPhase {
+    Pending,
+    Held,
+    Running(Digest),
+    Draining(Digest),
+    Unknown(Digest),
+    Failed(Digest),
+    Cancelled(Digest),
+    Accepted(Digest),
+}
+
+impl OwnerPhase {
+    fn attempt(self) -> Option<Digest> {
+        match self {
+            Self::Pending | Self::Held => None,
+            Self::Running(id)
+            | Self::Draining(id)
+            | Self::Unknown(id)
+            | Self::Failed(id)
+            | Self::Cancelled(id)
+            | Self::Accepted(id) => Some(id),
+        }
+    }
+
+    fn owns_namespace(self) -> bool {
+        matches!(self, Self::Running(_) | Self::Draining(_) | Self::Unknown(_))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OwnerRow {
+    pub task: u16,
+    pub phase: OwnerPhase,
+    pub namespace: Option<Digest>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TaskView {
+    Candidate,
+    WaitingDependency,
+    WaitingNamespace,
+    NeedsReplicaEvidence,
+    Stopped,
+    Held,
+    Running,
+    Draining,
+    NeedsReconcile,
+    Failed,
+    Cancelled,
+    Accepted,
+}
+
+impl Checked {
+    /// Project owner state without creating a second scheduler or granting
+    /// effects. Namespace IDs must already be resolved by the trusted owner.
+    /// Equality only: physical aliases, nested roots and path races still
+    /// require OS isolation and real leases. Candidates are not reservations.
+    pub fn owner_view(
+        &self,
+        revision: Digest,
+        stopped: bool,
+        rows: &[OwnerRow],
+        receipts: &[Receipt],
+    ) -> Result<BTreeMap<u16, TaskView>, Error> {
+        if revision != self.revision || rows.len() != self.contracts.len() {
+            return Err(Error::Receipt);
+        }
+        let mut state = BTreeMap::new();
+        let mut attempts = BTreeSet::new();
+        let mut accepted = BTreeMap::new();
+        let mut occupied = BTreeSet::new();
+        for row in rows {
+            let contract = self.contracts.get(&row.task).ok_or(Error::Contract)?;
+            if row.namespace != contract.write_namespace
+                || state.insert(row.task, row.phase).is_some()
+            {
+                return Err(Error::Contract);
+            }
+            if let Some(attempt) = row.phase.attempt() {
+                if !nonzero(attempt) || !attempts.insert(attempt) {
+                    return Err(Error::Receipt);
+                }
+            }
+            if let OwnerPhase::Accepted(attempt) = row.phase {
+                // One receipt cannot establish coverage of replicated shards.
+                if self.replicas.get(&row.task) != Some(&1) {
+                    return Err(Error::Receipt);
+                }
+                accepted.insert(row.task, attempt);
+            }
+            if row.phase.owns_namespace() {
+                if let Some(namespace) = row.namespace {
+                    if !occupied.insert(namespace) {
+                        return Err(Error::Contract);
+                    }
+                }
+            }
+        }
+        let ready: BTreeSet<_> = self
+            .dependency_ready(receipts, &accepted)?
+            .into_iter()
+            .collect();
+        let mut result = BTreeMap::new();
+        for (task, phase) in state {
+            let contract = self.contracts.get(&task).ok_or(Error::Contract)?;
+            if phase.owns_namespace() && !ready.contains(&task) {
+                return Err(Error::Receipt);
+            }
+            let view = match phase {
+                OwnerPhase::Pending if stopped => TaskView::Stopped,
+                OwnerPhase::Pending if !ready.contains(&task) => TaskView::WaitingDependency,
+                OwnerPhase::Pending if self.replicas.get(&task) != Some(&1) => {
+                    TaskView::NeedsReplicaEvidence
+                }
+                OwnerPhase::Pending => {
+                    if let Some(namespace) = contract.write_namespace {
+                        if !occupied.insert(namespace) {
+                            result.insert(task, TaskView::WaitingNamespace);
+                            continue;
+                        }
+                    }
+                    TaskView::Candidate
+                }
+                OwnerPhase::Held => TaskView::Held,
+                OwnerPhase::Running(_) => TaskView::Running,
+                OwnerPhase::Draining(_) => TaskView::Draining,
+                OwnerPhase::Unknown(_) => TaskView::NeedsReconcile,
+                OwnerPhase::Failed(_) => TaskView::Failed,
+                OwnerPhase::Cancelled(_) => TaskView::Cancelled,
+                OwnerPhase::Accepted(_) => TaskView::Accepted,
+            };
+            result.insert(task, view);
+        }
+        Ok(result)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,6 +474,7 @@ mod tests {
                     primary,
                     reviewer: None,
                     acceptance: d(9),
+                    write_namespace: Some(d(8)),
                     inputs: vec![Input {
                         port: Port {
                             slot: d(10 + task as u8 - 1),
@@ -484,5 +628,101 @@ mod tests {
         assert_eq!(f.check().unwrap_err(), Error::Contract);
         f.contracts[1] = f.contracts[0].clone();
         assert_eq!(f.check().unwrap_err(), Error::Contract);
+    }
+
+    fn owner_rows(a: OwnerPhase, b: OwnerPhase) -> [OwnerRow; 2] {
+        [
+            OwnerRow {
+                task: 1,
+                phase: a,
+                namespace: Some(d(8)),
+            },
+            OwnerRow {
+                task: 2,
+                phase: b,
+                namespace: Some(d(8)),
+            },
+        ]
+    }
+
+    #[test]
+    fn owner_view_does_not_resubmit_running_or_unknown_work() {
+        let f = Fixture::new();
+        let checked = f.check().unwrap();
+        for (phase, expected) in [
+            (OwnerPhase::Running(d(41)), TaskView::Running),
+            (OwnerPhase::Draining(d(41)), TaskView::Draining),
+            (OwnerPhase::Unknown(d(41)), TaskView::NeedsReconcile),
+            (OwnerPhase::Failed(d(41)), TaskView::Failed),
+        ] {
+            let rows = owner_rows(phase, OwnerPhase::Pending);
+            let view = checked.owner_view(d(30), false, &rows, &[]).unwrap();
+            assert_eq!(view[&1], expected);
+            assert_eq!(view[&2], TaskView::WaitingDependency);
+        }
+    }
+
+    #[test]
+    fn owner_view_accepts_only_bound_receipts_and_stops_new_work() {
+        let f = Fixture::new();
+        let checked = f.check().unwrap();
+        let rows = owner_rows(OwnerPhase::Accepted(d(41)), OwnerPhase::Pending);
+        assert_eq!(
+            checked.owner_view(d(30), false, &rows, &[]),
+            Err(Error::Receipt)
+        );
+        let receipt = [f.receipt(1)];
+        let view = checked.owner_view(d(30), false, &rows, &receipt).unwrap();
+        assert_eq!(view[&1], TaskView::Accepted);
+        assert_eq!(view[&2], TaskView::Candidate);
+        let view = checked.owner_view(d(30), true, &rows, &receipt).unwrap();
+        assert_eq!(view[&2], TaskView::Stopped);
+        assert_eq!(
+            checked.owner_view(d(31), false, &rows, &receipt),
+            Err(Error::Receipt)
+        );
+    }
+
+    #[test]
+    fn owner_view_serializes_equal_namespaces_and_holds_unknown_claim() {
+        let mut f = Fixture::new();
+        f.tasks[1].dependencies.clear();
+        f.contracts[1].inputs.clear();
+        f.members[0].replicas = 2;
+        let checked = f.check().unwrap();
+        let rows = owner_rows(OwnerPhase::Pending, OwnerPhase::Pending);
+        let view = checked.owner_view(d(30), false, &rows, &[]).unwrap();
+        assert_eq!(view[&1], TaskView::Candidate);
+        assert_eq!(view[&2], TaskView::WaitingNamespace);
+        let rows = owner_rows(OwnerPhase::Unknown(d(41)), OwnerPhase::Pending);
+        let view = checked.owner_view(d(30), false, &rows, &[]).unwrap();
+        assert_eq!(view[&2], TaskView::WaitingNamespace);
+        let rows = owner_rows(OwnerPhase::Unknown(d(41)), OwnerPhase::Running(d(42)));
+        assert_eq!(
+            checked.owner_view(d(30), false, &rows, &[]),
+            Err(Error::Contract)
+        );
+    }
+
+    #[test]
+    fn owner_view_rejects_namespace_and_attempt_drift() {
+        let f = Fixture::new();
+        let checked = f.check().unwrap();
+        let mut rows = owner_rows(OwnerPhase::Pending, OwnerPhase::Pending);
+        rows[1].namespace = Some(d(7));
+        assert_eq!(
+            checked.owner_view(d(30), false, &rows, &[]),
+            Err(Error::Contract)
+        );
+        let rows = owner_rows(OwnerPhase::Failed(d(41)), OwnerPhase::Cancelled(d(41)));
+        assert_eq!(
+            checked.owner_view(d(30), false, &rows, &[]),
+            Err(Error::Receipt)
+        );
+        let rows = owner_rows(OwnerPhase::Pending, OwnerPhase::Running(d(42)));
+        assert_eq!(
+            checked.owner_view(d(30), false, &rows, &[]),
+            Err(Error::Receipt)
+        );
     }
 }
