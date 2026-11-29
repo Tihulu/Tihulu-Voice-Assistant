@@ -595,13 +595,22 @@ mod tests {
         let (mut r, before, mut after, _) = setting_review();
         assert_eq!(check_settings_diff(&r, &before, &after), Ok(()));
         after.values.insert([20; 32], [22; 32]);
-        assert_eq!(check_settings_diff(&r, &before, &after), Err(Error::Invalid));
+        assert_eq!(
+            check_settings_diff(&r, &before, &after),
+            Err(Error::Invalid)
+        );
         after.values.insert([20; 32], [21; 32]);
         r.choices.insert(2, Choice::Explicit([11; 32]));
-        assert_eq!(check_settings_diff(&r, &before, &after), Err(Error::Invalid));
+        assert_eq!(
+            check_settings_diff(&r, &before, &after),
+            Err(Error::Invalid)
+        );
         r.choices.insert(2, Choice::Recommended);
         r.changes[0].effect = Effect::Install;
-        assert_eq!(check_settings_diff(&r, &before, &after), Err(Error::Invalid));
+        assert_eq!(
+            check_settings_diff(&r, &before, &after),
+            Err(Error::Invalid)
+        );
     }
 
     #[test]
