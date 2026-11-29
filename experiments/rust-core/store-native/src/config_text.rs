@@ -161,7 +161,8 @@ pub fn write_verified(file: &mut std::fs::File, settings: Settings) -> Result<()
     }
     let text = settings.text();
     file.seek(SeekFrom::Start(0)).map_err(|_| Error::Invalid)?;
-    file.write_all(text.as_bytes()).map_err(|_| Error::Invalid)?;
+    file.write_all(text.as_bytes())
+        .map_err(|_| Error::Invalid)?;
     file.sync_all().map_err(|_| Error::Invalid)?;
     file.seek(SeekFrom::Start(0)).map_err(|_| Error::Invalid)?;
     let mut bytes = Vec::new();

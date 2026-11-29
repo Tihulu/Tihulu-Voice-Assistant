@@ -19,6 +19,11 @@ units, assumptions, dataset provenance, estimates, logs, cancel, checkpoints,
 and output preview. Existing native GTK and authenticated web/remote clients
 share the same task identity; no duplicate work or grants.
 
+## Paper Studio
+Create an editable LaTeX manuscript from selected accepted research artifacts,
+with verified citations, evidence and explicit compile/export. Shared general
+workspace feature; see [Paper Studio](PAPER_STUDIO.md). No live compiler yet.
+
 ## Priority A — upstream documentation reviewed, initial proposal contract
 
 | Engine | Proposed operations | Public source |
