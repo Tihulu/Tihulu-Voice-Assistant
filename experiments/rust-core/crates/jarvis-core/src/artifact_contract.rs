@@ -1406,6 +1406,10 @@ mod tests {
         );
         report(&mut seq, d(42), &current, 106);
         assert_eq!(
+            seq.record(d(41), &current, 109, 3, crate::harness::Event::Progress),
+            Err(AdmissionError::Preflight)
+        );
+        assert_eq!(
             seq.settle(d(41), &current, 109, Some((2, 3))),
             Err(AdmissionError::Preflight)
         );
