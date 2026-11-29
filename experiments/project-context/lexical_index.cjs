@@ -31,11 +31,12 @@ function build(documents){
  }
  return {schema:SCHEMA,dimensions:D,scope:"explicit-documents-only",files,chunks};
 }
-function query(index, text, limit=5){
+function rank(index, text, limit){
  if(!index||index.schema!==SCHEMA||index.dimensions!==D||!Array.isArray(index.files)||!Array.isArray(index.chunks)||index.files.length>MAX_DOCS||index.chunks.length>32768||!Number.isInteger(limit)||limit<1||limit>30)throw Error("index shape");
  const q=vector(text), qm=new Map(q), norm=Math.sqrt(q.reduce((s,x)=>s+x[1]**2,0));if(!norm)return [];
  const hits=[];
  for(const c of index.chunks){
+  if(!c||!Number.isInteger(c.file)||c.file<0||c.file>=index.files.length)throw Error("chunk file identity");
   const f=index.files[c.file];
   if(!f||!pathOk(f.path)||!hex(f.commit,40)||!hex(f.blob,40)||!Number.isSafeInteger(f.lines)||!Number.isInteger(c.start)||!Number.isInteger(c.end)||c.start<1||c.end<c.start||c.end>f.lines||c.end-c.start>=40||!Array.isArray(c.vector)||c.vector.length>D)throw Error("chunk identity");
   let last=-1,dot=0,mag=0,matched=0;
@@ -47,7 +48,23 @@ function query(index, text, limit=5){
   }
   if(dot&&mag)hits.push({path:f.path,commit:f.commit,blob:f.blob,start:c.start,end:c.end,matchedQueryBins:matched,queryBins:q.length,score:dot/(norm*Math.sqrt(mag))});
  }
- return hits.sort((a,b)=>b.matchedQueryBins-a.matchedQueryBins||b.score-a.score||a.path.localeCompare(b.path)||a.start-b.start).slice(0,limit);
+ return hits.sort((a,b)=>b.matchedQueryBins-a.matchedQueryBins||b.score-a.score||a.path.localeCompare(b.path)||a.start-b.start);
+}
+function query(index,text,limit=5){return rank(index,text,limit).slice(0,limit);}
+// File-diversified retrieval: retain the best evidence chunk per pinned file.
+// Path terms are only a ranking hint, not semantic evidence or a grant.
+function queryFiles(index,text,limit=5){
+ const hits=rank(index,text,limit), best=new Map();
+ const words=new Set(text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu)||[]);
+ for(const h of hits){
+  const key=h.commit+":"+h.path;
+  if(best.has(key))continue;
+  const basename=h.path.split("/").pop().replace(/\.[^.]+$/,"");
+  const parts=new Set(basename.toLowerCase().match(/[\p{L}\p{N}]+/gu)||[]);
+  const pathMatches=[...words].filter(w=>parts.has(w)).length;
+  best.set(key,{...h,pathMatches});
+ }
+ return [...best.values()].sort((a,b)=>Number(b.pathMatches>=2)-Number(a.pathMatches>=2)||b.matchedQueryBins-a.matchedQueryBins||b.score-a.score||a.path.localeCompare(b.path)||a.start-b.start).slice(0,limit);
 }
 function runChecks(){
  let n=0;const ok=(x,label)=>{if(!x)throw Error(label);n++};const bad=(f,label)=>{let held=false;try{f()}catch{held=true}ok(held,label)};
@@ -71,7 +88,11 @@ function runChecks(){
  bad(()=>query(i,"wine",100),"bounded output");
  const extra=build([{...a,text:"darling runner compatibility long long long long long long long long long long long"},{...b,text:"darling"}]);
  ok(query(extra,"darling runner compatibility")[0].path===a.path,"coverage before single-term cosine");
+ const repeated=build([{...a,text:Array.from({length:100},()=>"agent ui snapshot revocation").join("\n")},{...b,path:"src/agent_ui_view.rs",text:"snapshot revoked agent ui"}]);
+ ok(queryFiles(repeated,"agent ui snapshot revocation",2).length===2,"distinct files not repeated chunks");
+ ok(queryFiles(repeated,"agent ui snapshot revocation",2)[0].path==="src/agent_ui_view.rs","path hint for code discovery");
+ bad(()=>queryFiles({...i,chunks:[{...i.chunks[0],file:"0"}]},"wine"),"typed file index");
  return n;
 }
-if(typeof module!=="undefined")module.exports={build,query,vector,runChecks};
+if(typeof module!=="undefined")module.exports={build,query,queryFiles,vector,runChecks};
 if(typeof require!=="undefined"&&require.main===module)console.log(JSON.stringify({checks:runChecks()}));

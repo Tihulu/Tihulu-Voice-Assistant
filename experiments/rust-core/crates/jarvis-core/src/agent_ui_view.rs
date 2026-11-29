@@ -56,15 +56,27 @@ pub struct ClientView {
 
 impl ClientView {
     pub fn new(scope: Scope) -> Result<Self, Error> {
+        Self::with_owner_floor(scope, 0)
+    }
+
+    /// Resume with the trusted owner's last accepted sequence for this exact
+    /// audience and run. The caller must authenticate and persist that floor;
+    /// this object does not provide durable storage or authorize a new view.
+    pub fn with_owner_floor(scope: Scope, floor: u64) -> Result<Self, Error> {
         if !scope.valid() {
             return Err(Error::Scope);
         }
         Ok(Self {
             scope,
-            watermark: 0,
+            watermark: floor,
             revoked: false,
             displayed: None,
         })
+    }
+
+    /// The trusted owner may persist this monotonically for the exact scope.
+    pub fn watermark(&self) -> u64 {
+        self.watermark
     }
 
     /// Disconnect clears the visible payload but not the high-water mark.
@@ -236,6 +248,34 @@ mod tests {
         };
         client.update(scope(), true, empty).unwrap();
         assert!(client.visible(scope(), true).unwrap().tasks.is_empty());
+    }
+
+    #[test]
+    fn restored_owner_floor_rejects_cache_replay_after_recreation() {
+        let mut old = ClientView::new(scope()).unwrap();
+        old.update(scope(), true, snapshot(7, TaskView::Running))
+            .unwrap();
+        old.disconnect();
+        let mut client = ClientView::with_owner_floor(scope(), old.watermark()).unwrap();
+        assert_eq!(
+            client.update(scope(), true, snapshot(7, TaskView::Running)),
+            Err(Error::Stale)
+        );
+        assert!(client.visible(scope(), true).is_none());
+        client
+            .update(scope(), true, snapshot(8, TaskView::Draining))
+            .unwrap();
+        assert_eq!(client.watermark(), 8);
+    }
+
+    #[test]
+    fn exhausted_owner_sequence_does_not_wrap() {
+        let mut client = ClientView::with_owner_floor(scope(), u64::MAX).unwrap();
+        assert_eq!(
+            client.update(scope(), true, snapshot(u64::MAX, TaskView::Accepted)),
+            Err(Error::Stale)
+        );
+        assert_eq!(client.watermark(), u64::MAX);
     }
 
     #[test]
