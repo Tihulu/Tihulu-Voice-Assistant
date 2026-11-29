@@ -12,6 +12,7 @@ pub mod auto_disclosure;
 pub mod auto_preset;
 pub mod budget;
 pub mod chat;
+pub mod chat_orchestration;
 
 pub mod deadline;
 pub mod harness;
