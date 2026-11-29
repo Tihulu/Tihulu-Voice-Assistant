@@ -158,3 +158,6 @@ Original #79 gates unchanged.
 - https://docs.overleaf.com/managing-projects-and-files/downloading-a-project
 - https://tectonic-typesetting.github.io/book/latest/v2cli/compile.html
 - https://www.ctan.org/pkg/latexmk/
+
+## Inline citation overlay — owner request
+Native source and PDF views should highlight the exact reviewed claim with miniature Accept/Reject/Later controls and details icon. One shared decision set with list panel, not independent state. Details popover shows trusted title/authors/year/source/DOI or approved paper link, relevant attributed excerpt, evidence status and limits. Unknown metadata shown unknown; no fake links or quotes. PDF mapping must bind exact successful build, document/revision, page and verified source range/geometry; stale PDF, ambiguous mapping, drift, revoked display or unverified link means hide/hold or source-only fallback, never guess position. Overlay is UI-only, never persisted into exported PDF unless separately requested. Decision changes do not edit source; exact diff and final review remain separate. Core projection/intent ownership MAIN, rendering GUI-UX #667. Mockup content is illustrative, not verified literature. Actual overlay projection, SyncTeX/geometry, link authorization and native implementation HOLD.
