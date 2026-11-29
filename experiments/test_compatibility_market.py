@@ -2,7 +2,7 @@
 from dataclasses import replace
 import unittest
 from gateway import Refused
-from compatibility_market import Compatibility, RUNNERS, review
+from compatibility_market import Compatibility, RUNNERS, review, runner_refresh_target
 
 
 class CompatibilityTests(unittest.TestCase):
@@ -50,3 +50,15 @@ class CompatibilityTests(unittest.TestCase):
                     replace(self.r, operation="install"), replace(self.r, platform="mac-arm64")):
             with self.assertRaises(Refused):
                 self.check(bad)
+
+    def test_runner_refresh_is_separate_from_application_and_external_host(self):
+        target = runner_refresh_target(self.r)
+        self.assertEqual((target.source, target.package, target.installed_revision),
+                         ("official", "wine", self.r.runner_revision))
+        self.assertEqual(runner_refresh_target(replace(self.r, application_revision="f"*64)), target)
+        self.assertNotEqual(runner_refresh_target(replace(self.r, runner_revision="f"*64)), target)
+        mac = replace(self.r, guest="macos", runner="remote_mac")
+        with self.assertRaises(Refused):
+            runner_refresh_target(mac)
+        with self.assertRaises(Refused):
+            self.check(replace(mac, runner="darling", platform="linux-arm64"))
