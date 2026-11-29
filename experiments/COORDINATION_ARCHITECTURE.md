@@ -121,6 +121,21 @@ caller. Real process supervision, policy updates, physical locks,
 independent reviewers, shard accounting, parallel admission and restart
 recovery remain required. Existing generic harness callers unchanged.
 
+### C3 sequence heartbeat and receipt bounds
+The LocalSequence pilot exposes a trusted owner heartbeat using the same
+HarnessWave deadline and policy check, including while a worker emits no
+events and while artifact receipt review is pending. A deadline, clock or
+policy failure stops the sequence. Prepared and dispatched reservations
+remain until separately trusted never-started or drained observations.
+Receipt acceptance shares the heartbeat and rejects oversized port maps
+before staging the candidate snapshot. Four new tests cover quiet worker
+expiry, total session deadline during receipt review, prepared-worker
+revocation and oversized receipts. The heartbeat is cooperative; the
+caller must actually invoke it with a trusted clock and current policy.
+No timer thread, live supervisor, persistent owner, actual credential or
+process evidence is implemented. Exact #669 rustfmt diagnostics corrected;
+new CI required. No generic policy or production changes.
+
 ## 4. Execution and completion
 
 Proposed -> validated -> waiting dependency/approval/resource -> ready

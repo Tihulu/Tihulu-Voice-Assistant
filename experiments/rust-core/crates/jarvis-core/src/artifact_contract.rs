@@ -593,6 +593,24 @@ impl LocalSequence {
         self.wave.stopped()
     }
 
+    /// Trusted owner heartbeat while workers are quiet or receipt review
+    /// is pending. Stop retains outstanding reservations until cleanup.
+    pub fn tick(
+        &mut self,
+        now: u64,
+        policy: crate::harness_wave::PolicyStamp,
+    ) -> Result<(), AdmissionError> {
+        if policy != self.policy {
+            self.stop();
+            return Err(AdmissionError::Preflight);
+        }
+        if let Err(error) = self.wave.tick(now, policy) {
+            self.stop();
+            return Err(AdmissionError::Runtime(error));
+        }
+        Ok(())
+    }
+
     pub fn view(&self) -> Result<BTreeMap<u16, TaskView>, Error> {
         let rows: Vec<_> = self.rows.values().copied().collect();
         let mut view = self.checked.owner_view(
@@ -633,7 +651,9 @@ impl LocalSequence {
             || !nonzero(attempt)
             || self.attempts.contains(&attempt)
             || self.view().map_err(|_| invalid)?.get(&binding.task) != Some(&TaskView::Candidate)
-            || !self.checked.local_binding_valid(&binding, self.policy, &self.reviewed)
+            || !self
+                .checked
+                .local_binding_valid(&binding, self.policy, &self.reviewed)
         {
             return Err(invalid);
         }
@@ -757,16 +777,14 @@ impl LocalSequence {
         {
             return Err(invalid);
         }
-        if policy != self.policy {
-            self.stop();
+        let task = a.task;
+        let attempt = a.attempt;
+        self.tick(now, policy)?;
+        if receipt.inputs.len() > 64 || receipt.outputs.len() > 64 {
             return Err(invalid);
         }
-        if let Err(error) = self.wave.tick(now, policy) {
-            self.stop();
-            return Err(AdmissionError::Runtime(error));
-        }
         let mut rows = self.rows.clone();
-        rows.get_mut(&a.task).expect("checked task").phase = OwnerPhase::Accepted(a.attempt);
+        rows.get_mut(&task).expect("checked task").phase = OwnerPhase::Accepted(attempt);
         let snapshot: Vec<_> = rows.values().copied().collect();
         let mut receipts = self.receipts.clone();
         receipts.push(receipt);
@@ -1461,8 +1479,7 @@ mod tests {
         let mut seq = local_sequence(&f, 32);
         seq.reserve(d(41), local_binding(&f, 1, &m), 100).unwrap();
         report(&mut seq, d(41), &current, 100);
-        seq.settle(d(41), &current, 103, Some((2, 3)))
-            .unwrap();
+        seq.settle(d(41), &current, 103, Some((2, 3))).unwrap();
         let changed = crate::harness_wave::PolicyStamp {
             generation: 2,
             ..current.policy
@@ -1473,5 +1490,96 @@ mod tests {
         );
         assert!(seq.stopped());
         assert_eq!(seq.view().unwrap()[&2], TaskView::Stopped);
+    }
+
+    #[test]
+    fn sequence_heartbeat_stops_quiet_worker_but_retains_reservation() {
+        let f = Fixture::new();
+        let m = local_manifest();
+        let current = local_binding(&f, 1, &m).worker.current;
+        let mut seq = local_sequence(&f, 32);
+        seq.reserve(d(41), local_binding(&f, 1, &m), 100).unwrap();
+        seq.dispatch(d(41), &current, 100).unwrap();
+        seq.tick(119, current.policy).unwrap();
+        assert!(matches!(
+            seq.tick(120, current.policy),
+            Err(AdmissionError::Runtime(_))
+        ));
+        assert!(seq.stopped());
+        assert_eq!(seq.view().unwrap()[&1], TaskView::Draining);
+        assert_eq!(seq.view().unwrap()[&2], TaskView::Stopped);
+        assert_eq!(seq.snapshot().reserved.ram, 16);
+        assert_eq!(
+            seq.settle(d(41), &current, 121, Some((2, 3))),
+            Ok(crate::harness_wave::ResultState::NoPublication)
+        );
+        assert_eq!(seq.snapshot().reserved.ram, 0);
+    }
+
+    #[test]
+    fn sequence_heartbeat_checks_deadline_during_receipt_review() {
+        let f = Fixture::new();
+        let m = local_manifest();
+        let current = local_binding(&f, 1, &m).worker.current;
+        let mut seq = local_sequence(&f, 32);
+        seq.reserve(d(41), local_binding(&f, 1, &m), 100).unwrap();
+        report(&mut seq, d(41), &current, 100);
+        seq.settle(d(41), &current, 103, Some((2, 3))).unwrap();
+        seq.tick(199, current.policy).unwrap();
+        assert!(matches!(
+            seq.tick(200, current.policy),
+            Err(AdmissionError::Runtime(_))
+        ));
+        assert_eq!(seq.view().unwrap()[&1], TaskView::Cancelled);
+        assert_eq!(seq.view().unwrap()[&2], TaskView::Stopped);
+        assert_eq!(
+            seq.accept(f.receipt(1), current.policy, 200),
+            Err(AdmissionError::Preflight)
+        );
+        assert_eq!(seq.snapshot().spent.generated, 2);
+    }
+
+    #[test]
+    fn sequence_heartbeat_revocation_while_prepared_requires_cleanup() {
+        let f = Fixture::new();
+        let m = local_manifest();
+        let current = local_binding(&f, 1, &m).worker.current;
+        let mut seq = local_sequence(&f, 32);
+        seq.reserve(d(41), local_binding(&f, 1, &m), 100).unwrap();
+        let changed = crate::harness_wave::PolicyStamp {
+            generation: 2,
+            ..current.policy
+        };
+        assert_eq!(seq.tick(101, changed), Err(AdmissionError::Preflight));
+        assert!(seq.stopped());
+        assert_eq!(seq.snapshot().reserved.ram, 16);
+        assert!(seq.dispatch(d(41), &current, 102).is_err());
+        seq.void_unstarted(d(41)).unwrap();
+        assert_eq!(seq.snapshot().reserved.ram, 0);
+        assert_eq!(seq.view().unwrap()[&1], TaskView::Cancelled);
+    }
+
+    #[test]
+    fn sequence_rejects_oversized_receipt_without_accepting_task() {
+        let f = Fixture::new();
+        let m = local_manifest();
+        let current = local_binding(&f, 1, &m).worker.current;
+        let mut seq = local_sequence(&f, 32);
+        seq.reserve(d(41), local_binding(&f, 1, &m), 100).unwrap();
+        report(&mut seq, d(41), &current, 100);
+        seq.settle(d(41), &current, 103, Some((2, 3))).unwrap();
+        let mut receipt = f.receipt(1);
+        let artifact = receipt.outputs[&d(11)];
+        for n in 50..=115 {
+            receipt.outputs.insert(d(n), artifact);
+        }
+        assert_eq!(
+            seq.accept(receipt, current.policy, 104),
+            Err(AdmissionError::Preflight)
+        );
+        assert_eq!(seq.view().unwrap()[&1], TaskView::AwaitingReceipt);
+        assert_eq!(seq.view().unwrap()[&2], TaskView::WaitingDependency);
+        seq.accept(f.receipt(1), current.policy, 105).unwrap();
+        assert_eq!(seq.view().unwrap()[&2], TaskView::Candidate);
     }
 }
