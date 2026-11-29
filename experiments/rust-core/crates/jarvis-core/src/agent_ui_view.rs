@@ -50,6 +50,7 @@ pub enum Error {
 pub struct ClientView {
     scope: Scope,
     watermark: u64,
+    revoked: bool,
     displayed: Option<Snapshot>,
 }
 
@@ -61,14 +62,20 @@ impl ClientView {
         Ok(Self {
             scope,
             watermark: 0,
+            revoked: false,
             displayed: None,
         })
     }
 
-    /// Disconnect/authorization loss clears the visible payload but not
-    /// the high-water mark. No client action can start or approve work.
+    /// Disconnect clears the visible payload but not the high-water mark.
+    /// No client action can start or approve work.
     pub fn disconnect(&mut self) {
         self.displayed = None;
+    }
+
+    fn revoke(&mut self) {
+        self.revoked = true;
+        self.disconnect();
     }
 
     pub fn update(
@@ -78,11 +85,11 @@ impl ClientView {
         snapshot: Snapshot,
     ) -> Result<(), Error> {
         if current != self.scope || snapshot.scope != self.scope {
-            self.disconnect();
+            self.revoke();
             return Err(Error::Scope);
         }
-        if !display_allowed {
-            self.disconnect();
+        if !display_allowed || self.revoked {
+            self.revoke();
             return Err(Error::DisplayDenied);
         }
         if snapshot.sequence == 0 || snapshot.tasks.len() > MAX_TASKS {
@@ -106,7 +113,7 @@ impl ClientView {
     /// Recheck live display authority even in the absence of new events.
     pub fn visible(&mut self, current: Scope, display_allowed: bool) -> Option<&Snapshot> {
         if current != self.scope || !display_allowed {
-            self.disconnect();
+            self.revoke();
         }
         self.displayed.as_ref()
     }
@@ -177,6 +184,11 @@ mod tests {
         assert!(client.visible(scope(), false).is_none());
         assert_eq!(
             client.update(scope(), false, snapshot(2, TaskView::Running)),
+            Err(Error::DisplayDenied)
+        );
+        // Restoring a boolean alone cannot reopen a revoked policy scope.
+        assert_eq!(
+            client.update(scope(), true, snapshot(3, TaskView::Running)),
             Err(Error::DisplayDenied)
         );
         let foreign = Scope {
