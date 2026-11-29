@@ -29,7 +29,7 @@ class ScienceResearchTests(unittest.TestCase):
                               clock=profiles.PolicyClock())
 
     def test_catalog_is_closed_and_all_proposals_use_existing_gateway(self):
-        self.assertEqual(len(SCIENCE_TOOLS), 120)
+        self.assertEqual(len(SCIENCE_TOOLS), 123)
         for intent, tool in SCIENCE_TOOLS.items():
             with self.subTest(intent=intent):
                 call = propose(intent, "fixture-v1", args_for(intent))
@@ -139,6 +139,25 @@ class ScienceResearchTests(unittest.TestCase):
                                       True, True, True)
             self.assertEqual(Inventory((evidence,)).readiness(call),
                              "fixture_tested_activation_hold")
+
+
+    def test_qfits_and_dpuser_are_private_review_only(self):
+        from on_demand_engines import discover
+        for intent, adapter in (("qfitsview_fits_view", "qfitsview"),
+                                ("qfitsview_cube_view", "qfitsview"),
+                                ("dpuser_analysis", "dpuser")):
+            tool, action, classification, fields, state = route_info(intent)
+            self.assertEqual((tool.adapter, action, classification, fields, state),
+                             (adapter, "application_engine", "private",
+                              ("artifact", "digest", "output"), "PROPOSED_ACTIVATION_HOLD"))
+            self.assertEqual(discover(intent)[1], adapter)
+            args = args_for(intent)
+            for field in ("command", "script", "xpa_target", "filename", "url"):
+                with self.assertRaises(Refused):
+                    propose(intent, "fixture-v1", args + ((field, "unreviewed"),))
+        for intent in ("qfitsview_exec", "dpuser_shell", "dpuser_run_script"):
+            with self.assertRaises(Refused):
+                propose(intent, "fixture-v1", ())
 
 
 if __name__ == "__main__":
