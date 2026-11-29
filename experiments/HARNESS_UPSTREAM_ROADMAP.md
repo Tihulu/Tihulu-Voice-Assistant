@@ -49,6 +49,11 @@ treat adapter capability as a grant; Auto 1 only affects its own preset.
 Reject auto-approval, unbounded replay, raw terminal egress, arbitrary
 extensions and inherited shell. Existing #99 transport and stable gates hold.
 
+## Team routing follow-up
+See [Hybrid Team Builder](HYBRID_TEAM_BUILDER.md) for CrewAI, OpenAI Agents
+SDK, AutoGen and Temporal Rust research references and team UX/acceptance.
+No new mandatory runtime.
+
 ## Compact chat and definition portals (owner clarification)
 
 Chat is conversation-first and voice-first, not a settings dashboard.
