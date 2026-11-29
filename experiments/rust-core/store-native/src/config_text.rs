@@ -218,7 +218,7 @@ mod tests {
             assert_eq!(parse(text.as_bytes()), Err(Error::Invalid), "{text}");
         }
         assert_eq!(parse(&[0xff]), Err(Error::Invalid));
-        assert_eq!(parse(&vec![b' '; MAX_BYTES + 1]), Err(Error::Invalid));
+        assert_eq!(parse(&[b' '; MAX_BYTES + 1]), Err(Error::Invalid));
     }
 
     #[test]
