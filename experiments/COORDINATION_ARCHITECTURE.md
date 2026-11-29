@@ -1,0 +1,172 @@
+# Tihulu-Jarvis Coordination Architecture — execution quality, not agent count
+
+Owner follow-up 2026-11-29. General conversation, voice and project work;
+science is one domain. Rust-first, AGPL-3.0-only. Extend #539/#660,
+AGENT_ORCHESTRATION.md, HYBRID_TEAM_BUILDER.md and HARNESS_UPSTREAM_ROADMAP.md.
+Do not create another scheduler, approval broker or budget owner.
+
+## 1. Product behavior
+
+Chat stays compact: preset, coordinator, team badge, microphone, send/stop.
+Default simple conversation does not spawn agents. For complex requests,
+coordinator proposes a brief outcome-oriented plan and estimated budget;
+Automatic / Manual / Locked routing choices belong to the saved preset.
+Automatic chooses the minimum sufficient eligible team; Manual allows
+member selection, Locked preserves owner-specified task routing.
+Advanced drawer shows task board, actual model/host, waiting reason,
+artifact/evidence, cost, approval and cancel state. Voice and text are
+the same session; stopping TTS is not cancellation of jobs. No routine
+confirmation for read-only planning within scope; exact effect and
+disclosure approvals remain mandatory. User can revise goals or pause,
+but changing plan/preset/host cannot inherit old grants.
+
+## 2. One source of truth
+
+Use existing modules: agent_team DAG, team_assignment routing, chat
+selection/preset, harness/ACP transport, host_pool and budget, session,
+approval broker, privacy projection and existing native SQLite owner.
+Connect these, rather than stack competing frameworks.
+Coordinator is a replaceable model, not the authority. It proposes.
+Rust runtime validates/adopts exact revisions, queues eligible work,
+reserves, dispatches approved effects and records trusted observations.
+Only runtime owns canonical state; UI reads projections; other agents
+cannot edit task status, budgets or grants. No second truth in tmux,
+external harness memory, chat text or remote scheduler. Remote scheduler
+observations are reconciled against local owned job identity.
+
+## 3. Work package contract
+
+For each task: immutable task ID + plan revision, user objective and
+deliverable, primary member and optional reviewer, exact agent/model/
+harness/connection revision, execution target, input artifact hashes and
+schemas, writable output namespace, dependencies, acceptance checks,
+allowed operations and scope, resource/time/cost ceiling, attempt limit.
+Resolve role/skill compatibility against a trusted definition; role
+names alone are not permissions. User-defined roles remain allowed.
+Plan admission checks every task has exactly one primary, no duplicate
+or cyclic dependencies, model route and target consistent, replica
+limits, no missing dependencies, and explicit output ownership.
+Current joined fixture checks exact task coverage, matching model route,
+matching execution target (local target supplied by member), nonempty
+placement for operation/compute and per-wave member replica count.
+It conservatively refuses overbooked waves; production can split waves
+under existing ledger. Role-definition digest/actual model binding,
+reviewer capacity, artifact/effect conflict checking, exact cost and
+durable lifecycle still require real integration. No readiness claim.
+
+## 4. Execution and completion
+
+Proposed -> validated -> waiting dependency/approval/resource -> ready
+-> owned attempt -> running -> reported outcome -> draining/reconcile
+-> evidence validation/review -> accepted or failed/held/cancelled.
+UI may group states, never imply success from text or terminal exit alone.
+Exact attempts and monotonic event sequence; stale/duplicate events cannot
+mutate a new attempt. Bind evidence to plan revision, input and output
+hash, tool/engine version, test result and trusted process/job evidence.
+A downstream task needs verified accepted artifacts, not a dependency
+agent's claim. For software: isolated branch/worktree, disjoint write
+leases, exact diff and tests, no automatic merge. For documents: schema,
+content checks and rendered output; for science: units, provenance,
+uncertainty, conservation/convergence/reference checks as appropriate.
+For system operations: preflight, bounded approved command, observation
+and reversible plan when feasible. User approves publication, privilege
+and disclosure separately. Review member distinct from primary is
+necessary but not proof of independence; reviewers must not simply
+rubber-stamp a primary's summary. Verify with artifacts and separate
+checks; human review for high-impact actions.
+
+## 5. Quality-aware routing and useful parallelism
+
+Select based on exact available capability, permission, input locality,
+validated task-quality history, measured latency/memory and estimated
+cost. Do not route using model prestige, self-reported confidence or
+invented benchmarks. Treat unknown evidence as unknown. Prefer local
+for sensitive or simple tasks; cloud only when approved and useful.
+Model location independent of execution location. Auto 1's six-path
+shell matrix and minimization unchanged and opt-in only; never raw
+terminal egress or cloud shell. Other presets unaffected.
+Use specialist only for verifiable advantage; independent tasks can
+run concurrently, use serial work for shared mutable state. Reuse
+completed verified artifacts if full relevant input/config/tool identity
+matches; no unsafe result cache of side effects or across privacy scopes.
+Replicas mean different shards/parameters or explicitly justified
+independent review, not duplicate entire task. Each replica has unique
+input slice, attempt, output namespace and resource reservation;
+aggregate according to declared coverage/partial-result policy.
+No arbitrary agent-to-agent spawn cascade. Existing 10 concurrent local
+worker ceiling stays; proposed 1024 items not live worker capacity.
+Remote host and Slurm allocation enforce independent caps. Queue when
+capacity insufficient, never silently buy more tokens/nodes.
+Measure actual usage against run budget including retries, reviewers,
+summaries and cloud responses; stop or ask before exceeding. Reserve
+before execution; unknown job still holds relevant resources.
+
+## 6. Failure and recovery
+
+Classify transient transport, invalid plan, denied approval, missing
+capability, failed validation, resource exhaustion and unknown effect.
+Retry only bounded, known safe/idempotent operations within remaining
+budget; unknown submit or external effect must reconcile, never replay.
+Cancellation stops new dispatch, revokes grants, drains owned processes/
+remote jobs and retains reservation until verified; terminal report is
+not drain proof. A failed task blocks only descendants where safe;
+independent jobs can finish within scope. Recovery reconstructs exact
+durable owned attempts and artifacts, not replay model messages.
+Checkpoint plan, verified task state, event cursor and artifact manifest
+through existing storage owner; no hidden chain-of-thought. On disk
+disconnect, policy drift, changed host key or missing provider, hold,
+do not silently redirect. Coordinator failure preserves verified work;
+new coordinator only on reviewed compatible revision. Fallback cannot
+widen privileges, transfer, cost or host scope.
+
+## 7. Quality/economy benchmark and anti-slop release gates
+
+Compare the same user task, inputs, tools, model budget and acceptance
+criteria against single-agent baseline, repeated trials; report uncertainty
+and failures, not cherry-picked demos. Metrics: accepted task fraction,
+defects/rework, elapsed, total tokens/cost, peak RAM/VRAM, measured energy
+where available, duplicate work, user approval interruptions, privacy
+violations, recovery, time to first useful result. Do not assert multi-agent
+advantage without results; no arbitrary invented percentage. Prefer single
+agent if team overhead exceeds value. Require hard safety invariants with
+zero known violations in reviewed test corpus; this is not proof of
+absence of all flaws. Benchmark thresholds approved before measurement.
+
+Scenarios:
+A normal voice/text question: no worker, minimal latency.
+B local coding: two independent patches/tests, conflict detection and
+exact evidence, reviewer catches seeded defect.
+C cloud coordinator + local repair: Auto 1 shell Ask and sanitized
+typed context, no raw IP/USB/secret leakage; decline path tested.
+D SSH/HPC ensemble: disjoint shards, bounded budget, partial failure,
+lost submit response, disconnect/reconnect, cancel and reconcile.
+E document/research: source provenance, contradictory evidence, no
+duplicate work; output validation and minimal specialist use.
+F restart, disk full/unplug, policy revocation, stale response and
+malformed adapter events: fail closed and durable recovery.
+G user experience: narrow window, keyboard and voice flow, one-time
+team definition reused, readable errors, no giant permanent dashboard.
+H compare single vs team on representative small/medium/large workloads;
+reject unnecessary orchestration when not measurably helpful.
+
+## 8. Build order (separate from original 35 gates)
+
+C0 review contracts and known gaps; C1 connect existing DAG and assignment
+checks (initial pure check_plan); C2 bind exact role/capability and artifact
+contracts, effect/conflict leases and durable owner; C3 deterministic
+dispatch/attempt/approval and budget integration with synthetic adapters;
+C4 real disposable local Jan/Qwen + one structured ACP adapter, cancellation
+and evidence; C5 verified Auto 1 alias vault and cloud egress, then approved
+SSH/Slurm isolated pilot, failure reconciliation; C6 native compact chat,
+Team Builder and voice, test actual owner workflows; C7 measured quality/
+cost benchmarks, independent adversarial/physical acceptance and optional
+release promotion. Gate order may parallelize independent tests, not
+bypass prerequisites. No new feature waves until current end-to-end slice
+proves useful; do not grow a catalog to simulate implementation progress.
+
+Harness choices already recorded: Agent Orchestration Setup for Workshop
+UX/session patterns; ACP stable v1/Rust SDK structured transport first;
+CLI-Anything optional app adapter; OpenCode and native local path; MCP
+tools separate; Pi, Codex, Claude, OpenHands optional after review;
+CrewAI, LangGraph, Temporal and Agents SDK conceptual references, not
+additional schedulers. No new external code used in this checkpoint.
