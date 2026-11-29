@@ -87,6 +87,11 @@ than permanent full settings. Define agent/host/compute/voice profiles
 in their respective portals. See [Harness roadmap](HARNESS_UPSTREAM_ROADMAP.md).
 Voice and text use the same policy and session.
 
+## Hybrid teams
+Agent Workshop > Agents and Team Builder manage roles, exact definitions,
+primary and reviewer routing, resource targets and replicas. See
+[Hybrid Team Builder](HYBRID_TEAM_BUILDER.md).
+
 ## Documentation maintenance (owner requirement)
 Each development PR/checkpoint updates root README and/or relevant
 linked Markdown where user-visible scope, behavior, command, setup,

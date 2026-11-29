@@ -31,6 +31,7 @@ stable installer.
 | Model permissions, OAuth and token storage | [Privacy & Connections](experiments/PRIVACY_CONNECTIONS.md) |
 | General-purpose agent teams and chat presets | [Agent Orchestration & Auto 1](experiments/AGENT_ORCHESTRATION.md) |
 | Harness integration and voice-first chat | [Harness roadmap](experiments/HARNESS_UPSTREAM_ROADMAP.md) |
+| Hybrid team assignments and role editor | [Hybrid Team Builder](experiments/HYBRID_TEAM_BUILDER.md) |
 | Unified portal controls and user workflows | [Portal control specification](experiments/PORTAL_CONTROL_SPEC.md) |
 | Community credits and third-party references | [Acknowledgements register](experiments/UPSTREAM_ACKNOWLEDGEMENTS.md) |
 
