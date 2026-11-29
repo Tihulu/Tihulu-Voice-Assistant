@@ -194,11 +194,16 @@ pub fn validate(p: Proposal<'_>) -> Result<Checked, Error> {
 }
 
 impl Checked {
-    /// Project readiness from *trusted accepted* receipts only. This is not
+    /// Project dependency readiness from trusted accepted receipts and exact
+    /// owner attempt records only. This is not
     /// dispatch: runtime still checks attempts, drains, grants and budgets.
     /// Unknown or inconsistent evidence refuses the whole projection.
-    pub fn ready(&self, receipts: &[Receipt]) -> Result<Vec<u16>, Error> {
-        if receipts.len() > self.contracts.len() {
+    pub fn dependency_ready(
+        &self,
+        receipts: &[Receipt],
+        accepted_attempts: &BTreeMap<u16, Digest>,
+    ) -> Result<Vec<u16>, Error> {
+        if receipts.len() > self.contracts.len() || accepted_attempts.len() != receipts.len() {
             return Err(Error::Receipt);
         }
         let mut by_task = BTreeMap::new();
@@ -207,6 +212,7 @@ impl Checked {
             if r.revision != self.revision
                 || !self.contracts.contains_key(&r.task)
                 || !nonzero(r.attempt)
+                || accepted_attempts.get(&r.task) != Some(&r.attempt)
                 || !attempts.insert(r.attempt)
                 || by_task.insert(r.task, r).is_some()
                 || r.inputs.len() > 64
@@ -389,14 +395,23 @@ mod tests {
         }
     }
 
+    fn project(checked: &Checked, receipts: &[Receipt]) -> Result<Vec<u16>, Error> {
+        // Independent synthetic owner records, not derived from receipt attempts.
+        let expected = receipts
+            .iter()
+            .map(|r| (r.task, d(40 + r.task as u8)))
+            .collect();
+        checked.dependency_ready(receipts, &expected)
+    }
+
     #[test]
     fn exact_accepted_artifact_unlocks_only_dependent_task() {
         let f = Fixture::new();
         let checked = f.check().unwrap();
-        assert_eq!(checked.ready(&[]), Ok(vec![1]));
-        assert_eq!(checked.ready(&[f.receipt(1)]), Ok(vec![2]));
-        assert_eq!(checked.ready(&[f.receipt(2), f.receipt(1)]), Ok(vec![]));
-        assert_eq!(checked.ready(&[f.receipt(2)]), Err(Error::Receipt));
+        assert_eq!(project(&checked, &[]), Ok(vec![1]));
+        assert_eq!(project(&checked, &[f.receipt(1)]), Ok(vec![2]));
+        assert_eq!(project(&checked, &[f.receipt(2), f.receipt(1)]), Ok(vec![]));
+        assert_eq!(project(&checked, &[f.receipt(2)]), Err(Error::Receipt));
     }
 
     #[test]
@@ -427,13 +442,16 @@ mod tests {
         let checked = f.check().unwrap();
         let mut r = f.receipt(1);
         r.revision = d(31);
-        assert_eq!(checked.ready(&[r]), Err(Error::Receipt));
+        assert_eq!(project(&checked, &[r]), Err(Error::Receipt));
         let mut r = f.receipt(2);
         r.inputs.get_mut(&d(11)).unwrap().content = d(90);
-        assert_eq!(checked.ready(&[f.receipt(1), r]), Err(Error::Receipt));
+        assert_eq!(project(&checked, &[f.receipt(1), r]), Err(Error::Receipt));
+        let mut r = f.receipt(2);
+        r.attempt = d(99);
+        assert_eq!(project(&checked, &[f.receipt(1), r]), Err(Error::Receipt));
         let mut r = f.receipt(2);
         r.attempt = f.receipt(1).attempt;
-        assert_eq!(checked.ready(&[f.receipt(1), r]), Err(Error::Receipt));
+        assert_eq!(project(&checked, &[f.receipt(1), r]), Err(Error::Receipt));
     }
 
     #[test]
@@ -442,13 +460,13 @@ mod tests {
         let checked = f.check().unwrap();
         let mut r = f.receipt(1);
         r.outputs.get_mut(&d(11)).unwrap().schema = d(5);
-        assert_eq!(checked.ready(&[r]), Err(Error::Receipt));
+        assert_eq!(project(&checked, &[r]), Err(Error::Receipt));
         let mut r = f.receipt(1);
         r.acceptance = d(7);
-        assert_eq!(checked.ready(&[r]), Err(Error::Receipt));
+        assert_eq!(project(&checked, &[r]), Err(Error::Receipt));
         let mut r = f.receipt(1);
         r.primary.definition = d(7);
-        assert_eq!(checked.ready(&[r]), Err(Error::Receipt));
+        assert_eq!(project(&checked, &[r]), Err(Error::Receipt));
     }
 
     #[test]
