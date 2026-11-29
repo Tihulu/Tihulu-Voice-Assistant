@@ -62,10 +62,7 @@ mod tests {
 
     #[test]
     fn preset_cannot_override_hard_deny() {
-        assert_eq!(
-            intersect(ShellRule::Ask, ShellRule::Deny),
-            ShellRule::Deny
-        );
+        assert_eq!(intersect(ShellRule::Ask, ShellRule::Deny), ShellRule::Deny);
         assert_eq!(
             intersect(ShellRule::Deny, ShellRule::ExistingPolicy),
             ShellRule::Deny
