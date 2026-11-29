@@ -112,3 +112,44 @@ class Maintenance:
              "destination_id": self.destination_id,
              "destination_identity": self.destination_identity},
             sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
+
+
+@dataclass(frozen=True)
+class CatalogEntry:
+    """Trusted metadata projection from an existing catalog, never a download."""
+    catalog_id: str
+    name: str
+    kind: str
+    source_id: str
+
+    def checked(self):
+        identity(self.catalog_id)
+        identity(self.source_id)
+        if (type(self.name) is not str or not 1 <= len(self.name) <= 128
+                or not self.name.isprintable()
+                or type(self.kind) is not str or self.kind not in KINDS):
+            raise Refused("invalid_market_catalog_entry")
+        return self
+
+
+def search_catalog(entries, query="", *, kind=None):
+    """Search metadata supplied by the existing trusted market registries."""
+    if type(entries) is not tuple or len(entries) > 16384:
+        raise Refused("invalid_market_catalog")
+    if type(query) is not str or len(query) > 128 or (query and not query.isprintable()):
+        raise Refused("invalid_market_query")
+    if kind is not None and (type(kind) is not str or kind not in KINDS):
+        raise Refused("invalid_package_category")
+    seen, results = set(), []
+    for entry in entries:
+        if type(entry) is not CatalogEntry:
+            raise Refused("invalid_market_catalog_entry")
+        entry.checked()
+        if entry.catalog_id in seen:
+            raise Refused("duplicate_market_catalog_entry")
+        seen.add(entry.catalog_id)
+        if ((kind is None or entry.kind == kind)
+                and query.casefold() in (entry.name + " " + entry.catalog_id).casefold()):
+            results.append((entry, "metadata_only"))
+    return tuple(sorted(results, key=lambda pair: (pair[0].name.casefold(),
+                                                    pair[0].catalog_id)))
