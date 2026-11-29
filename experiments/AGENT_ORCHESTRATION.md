@@ -114,6 +114,11 @@ consent, cloud response binding and leakage tests pending.
 Initial diagnostic fixture exposes only finite enum status, no private
 raw data; no generic text sanitizer or actual alias-resolution engine.
 
+## Coordination execution quality
+The [coordination architecture](COORDINATION_ARCHITECTURE.md) defines
+single-owner runtime, task/evidence contracts, failure recovery and
+single-agent comparative benchmarks. Keep ordinary chat lightweight.
+
 ## Evidence and documentation
 
 Rust pure fixtures: Auto 1 six-path matrix, typed minimization, general
