@@ -94,6 +94,12 @@ References:
 - https://www.rfc-editor.org/info/rfc8252/
 - https://www.rfc-editor.org/rfc/rfc9700.html
 
+## Auto 1 preset scope
+See [Agent Orchestration & Auto 1](AGENT_ORCHESTRATION.md) for the exact
+six-path shell matrix and local-context minimization. These rules are
+specific to Auto 1, not global defaults. Custom presets cannot broaden
+existing hard ceilings. No raw terminal disclosure or automatic shell grant.
+
 ## Acceptance
 Rust typed projection first; integrate with existing single policy/runtime,
 durable owner edits/audit, exact root and OS enforcement, real portal and

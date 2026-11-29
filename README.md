@@ -29,6 +29,7 @@ stable installer.
 | SSH/HPC, Fortran and portable projects | [Remote Compute & Workspace](experiments/REMOTE_COMPUTE_WORKSPACE.md) |
 | Models, libraries, packages and locations | [Unified Market](experiments/UNIFIED_MARKET.md) |
 | Model permissions, OAuth and token storage | [Privacy & Connections](experiments/PRIVACY_CONNECTIONS.md) |
+| General-purpose agent teams and chat presets | [Agent Orchestration & Auto 1](experiments/AGENT_ORCHESTRATION.md) |
 | Unified portal controls and user workflows | [Portal control specification](experiments/PORTAL_CONTROL_SPEC.md) |
 | Community credits and third-party references | [Acknowledgements register](experiments/UPSTREAM_ACKNOWLEDGEMENTS.md) |
 

@@ -75,6 +75,12 @@ Privacy displays requested scope -> OS auth only if necessary -> Engine
 Foundry validates adapter -> explicit activation -> task-specific approval.
 No implicit authority passed between portals.
 
+## Chat orchestration and preset builder
+General-purpose [Agent Orchestration & Auto 1](AGENT_ORCHESTRATION.md)
+adds preset/coordinator/team/compute selectors to ordinary chat, custom
+role definitions, per-session revision and scope, and queue/replica controls.
+Science roles are optional. Auto 1 is opt-in and does not alter other profiles.
+
 ## Documentation maintenance (owner requirement)
 Each development PR/checkpoint updates root README and/or relevant
 linked Markdown where user-visible scope, behavior, command, setup,

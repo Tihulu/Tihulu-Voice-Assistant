@@ -5,10 +5,14 @@
 pub mod acp_framing;
 pub mod acp_json_guard;
 pub mod acp_v1;
+pub mod agent_team;
 pub mod approval;
 pub mod approval_broker;
+pub mod auto_disclosure;
+pub mod auto_preset;
 pub mod budget;
 pub mod chat;
+pub mod chat_orchestration;
 
 pub mod deadline;
 pub mod harness;

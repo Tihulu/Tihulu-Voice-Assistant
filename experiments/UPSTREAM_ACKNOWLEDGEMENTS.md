@@ -133,3 +133,6 @@ Research/design references only, no upstream code copied, no new dependency inst
 
 ## Portal controls and documentation checkpoint (2026-11-29)
 No new external community or third-party dependency was used in this checkpoint; original Rust projection changes and documentation extend existing references. Continue ongoing attribution and historical reconciliation before release.
+
+## General agent orchestration and Auto 1 checkpoint (2026-11-29)
+Original Rust fixtures and documentation extend existing in-repo harness, budget and privacy references; no new external community code or dependency used. Keep existing credits and release audit.
