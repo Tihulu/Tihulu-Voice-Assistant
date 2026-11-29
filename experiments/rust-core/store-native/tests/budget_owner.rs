@@ -729,3 +729,117 @@ fn recovery_view_rechecks_sidecar_identity_before_sqlite_read() {
     fs::remove_file(sidecar).unwrap();
     assert!(owner.recovery_view().is_ok());
 }
+
+#[test]
+fn coordination_attempt_matches_exact_plan_task_and_durable_identity() {
+    use jarvis_core::artifact_contract::coordination_label;
+    use jarvis_store_fixture::replay::guarded::budgeted::AttemptState;
+    let f = Fixture::new();
+    let revision = [21; 32];
+    let label = coordination_label(revision, 1).unwrap();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S), (Q, T)]).unwrap();
+    let id = identity(P, S, 7);
+    assert_eq!(
+        owner.coordination_attempt(P, S, revision, 1, id.attempt),
+        Ok(None)
+    );
+    let m = manifest();
+    let mut wave = owner.wave(runtime(), P, S).unwrap();
+    wave.prepare(
+        &label,
+        vec![worker(&m)],
+        BTreeMap::from([("a".into(), id)]),
+        100,
+    )
+    .unwrap();
+    let before = owner
+        .coordination_attempt(P, S, revision, 1, id.attempt)
+        .unwrap()
+        .unwrap();
+    assert_eq!(before.state, AttemptState::Unresolved);
+    assert_eq!(before.peers, vec![(id.worker, id.connection)]);
+    assert_eq!(before.demand.amount, demand());
+    assert_eq!(before.policy, worker(&m).current.policy);
+    assert_eq!(
+        owner.coordination_attempt(P, S, revision, 2, id.attempt),
+        Err(Error::Conflict)
+    );
+    assert_eq!(
+        owner.coordination_attempt(P, S, [22; 32], 1, id.attempt),
+        Err(Error::Conflict)
+    );
+    assert_eq!(
+        owner.coordination_attempt(P, S, revision, 1, [8; 32]),
+        Err(Error::Conflict)
+    );
+    assert_eq!(
+        owner.coordination_attempt(Q, S, revision, 1, id.attempt),
+        Err(Error::Conflict)
+    );
+    drop(wave);
+    drop(owner);
+    let mut owner = BudgetOwner::reopen(&f.0).unwrap();
+    assert_eq!(
+        owner.coordination_attempt(P, S, revision, 1, id.attempt),
+        Ok(Some(before))
+    );
+    owner
+        .observe_drained(S, id.attempt, &[(id.worker, id.connection)])
+        .unwrap();
+    let after = owner
+        .coordination_attempt(P, S, revision, 1, id.attempt)
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.state, AttemptState::Drained);
+    assert_eq!(after.demand.amount, demand());
+    assert_eq!(owner.usage().unwrap().held_and_charged.amount.generated, 16);
+    assert!(owner.pending().unwrap().is_empty());
+    // Drain cannot erase the immutable label, even with a fresh attempt.
+    let mut next = owner.wave(runtime(), P, S).unwrap();
+    let replacement = identity(P, S, 8);
+    assert!(next
+        .prepare(
+            &label,
+            vec![worker(&m)],
+            BTreeMap::from([("a".into(), replacement)]),
+            100,
+        )
+        .is_err());
+    assert_eq!(
+        owner.coordination_attempt(P, S, revision, 1, id.attempt),
+        Ok(Some(after))
+    );
+}
+
+#[test]
+fn coordination_attempt_does_not_treat_generic_claim_as_matching_task() {
+    let f = Fixture::new();
+    let mut owner = BudgetOwner::initialize(&f.0, capacity(), &[(P, S)]).unwrap();
+    let mut wave = owner.wave(runtime(), P, S).unwrap();
+    let m = manifest();
+    let id = identity(P, S, 7);
+    wave.prepare(
+        "legacy",
+        vec![worker(&m)],
+        BTreeMap::from([("a".into(), id)]),
+        100,
+    )
+    .unwrap();
+    assert_eq!(
+        owner.coordination_attempt(P, S, [21; 32], 1, id.attempt),
+        Err(Error::Conflict)
+    );
+    assert_eq!(
+        owner.coordination_attempt(P, S, [0; 32], 1, id.attempt),
+        Err(Error::Invalid)
+    );
+    assert_eq!(
+        owner.coordination_attempt(P, S, [21; 32], 0, id.attempt),
+        Err(Error::Invalid)
+    );
+    assert_eq!(
+        owner.coordination_attempt(P, S, [21; 32], 1, [0; 32]),
+        Err(Error::Invalid)
+    );
+    assert_eq!(owner.pending().unwrap().len(), 1);
+}
