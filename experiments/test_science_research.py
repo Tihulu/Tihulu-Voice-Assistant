@@ -141,5 +141,24 @@ class ScienceResearchTests(unittest.TestCase):
                              "fixture_tested_activation_hold")
 
 
+    def test_qfits_and_dpuser_are_private_review_only(self):
+        from on_demand_engines import discover
+        for intent, adapter in (("qfitsview_fits_view", "qfitsview"),
+                                ("qfitsview_cube_view", "qfitsview"),
+                                ("dpuser_analysis", "dpuser")):
+            tool, action, classification, fields, state = route_info(intent)
+            self.assertEqual((tool.adapter, action, classification, fields, state),
+                             (adapter, "application_engine", "private",
+                              ("artifact", "digest", "output"), "PROPOSED_ACTIVATION_HOLD"))
+            self.assertEqual(discover(intent)[1], adapter)
+            args = args_for(intent)
+            for field in ("command", "script", "xpa_target", "filename", "url"):
+                with self.assertRaises(Refused):
+                    propose(intent, "fixture-v1", args + ((field, "unreviewed"),))
+        for intent in ("qfitsview_exec", "dpuser_shell", "dpuser_run_script"):
+            with self.assertRaises(Refused):
+                propose(intent, "fixture-v1", ())
+
+
 if __name__ == "__main__":
     unittest.main()
