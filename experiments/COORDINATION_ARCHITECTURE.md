@@ -101,6 +101,26 @@ model/manifest/scope labels. Actual owner binding and persistence, review,
 artifact acceptance, subsequent waves, remote work and live adapters
 remain pending. No change to existing generic harness callers.
 
+### C3 local sequential pilot
+LocalSequence consumes the checked plan and the existing fresh scoped
+HarnessWave. It supports one owned native local chat/proposal task at a
+time with no cloud, SSH, shell, publish, compute, replicas or reviewer
+workflows. It retains one budget ledger for the whole sequence. Exact
+attempt IDs bind dispatch, events, settlement, receipt acceptance and
+never-started cleanup; no automatic retry. Prepared and AwaitingReceipt
+are distinct views. A measured report releases the worker reservation
+but does not unlock dependent tasks until a separately supplied trusted
+receipt matches the task, attempt, schema, input/output hashes and
+acceptance labels. Stop, unknown measured usage and observed policy drift
+block progress. Three regression methods include a two-task sequence,
+cumulative token accounting, stale events, cancellation and policy drift.
+This is a bounded in-memory synthetic pilot, not durable ownership,
+model identity authentication, actual artifact verification or process
+exit evidence. Receipt and manifest labels come from a trusted fixture
+caller. Real process supervision, policy updates, physical locks,
+independent reviewers, shard accounting, parallel admission and restart
+recovery remain required. Existing generic harness callers unchanged.
+
 ## 4. Execution and completion
 
 Proposed -> validated -> waiting dependency/approval/resource -> ready
