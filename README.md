@@ -33,6 +33,7 @@ stable installer.
 | Harness integration and voice-first chat | [Harness roadmap](experiments/HARNESS_UPSTREAM_ROADMAP.md) |
 | Hybrid team assignments and role editor | [Hybrid Team Builder](experiments/HYBRID_TEAM_BUILDER.md) |
 | Coordination quality, sequential pilot and typed durable ACP dependency admission | [Coordination architecture](experiments/COORDINATION_ARCHITECTURE.md) |
+| Community configurations and themes | [Community Market](experiments/COMMUNITY_MARKET.md) |
 | Unified portal controls and user workflows | [Portal control specification](experiments/PORTAL_CONTROL_SPEC.md) |
 | Community credits and third-party references | [Acknowledgements register](experiments/UPSTREAM_ACKNOWLEDGEMENTS.md) |
 
