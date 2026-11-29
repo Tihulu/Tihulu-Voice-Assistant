@@ -30,6 +30,7 @@ stable installer.
 | Models, libraries, packages and locations | [Unified Market](experiments/UNIFIED_MARKET.md) |
 | Model permissions, OAuth and token storage | [Privacy & Connections](experiments/PRIVACY_CONNECTIONS.md) |
 | General-purpose agent teams and chat presets | [Agent Orchestration & Auto 1](experiments/AGENT_ORCHESTRATION.md) |
+| Harness integration and voice-first chat | [Harness roadmap](experiments/HARNESS_UPSTREAM_ROADMAP.md) |
 | Unified portal controls and user workflows | [Portal control specification](experiments/PORTAL_CONTROL_SPEC.md) |
 | Community credits and third-party references | [Acknowledgements register](experiments/UPSTREAM_ACKNOWLEDGEMENTS.md) |
 
