@@ -2,7 +2,8 @@
 import unittest
 from dataclasses import replace, fields
 from gateway import Refused
-from unified_market import Package, Maintenance, search_inventory, KINDS
+from unified_market import (Package, Maintenance, search_inventory, KINDS,
+                            CatalogEntry, search_catalog)
 from native_package_auth import SystemTransaction, NativeAuthObservation, NativeAuthFixture
 
 
@@ -48,6 +49,18 @@ class UnifiedMarketTests(unittest.TestCase):
                         replace(plan, operation="remove")):
             with self.assertRaises(Refused):
                 changed.target()
+
+
+    def test_catalog_search_does_not_claim_installation_or_availability(self):
+        entries = tuple(CatalogEntry("id" + str(i), "Name " + str(i), kind, "source1")
+                        for i, kind in enumerate(KINDS))
+        self.assertEqual(len(search_catalog(entries)), 8)
+        self.assertEqual(search_catalog(entries, kind="ai_model"),
+                         ((entries[0], "metadata_only"),))
+        with self.assertRaises(Refused):
+            search_catalog(entries + (entries[0],), "unmatched")
+        with self.assertRaises(Refused):
+            search_catalog((replace(entries[0], source_id="/tmp/path"),))
 
 
 class NativePackageAuthTests(unittest.TestCase):
