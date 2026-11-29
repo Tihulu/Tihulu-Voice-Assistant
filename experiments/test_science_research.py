@@ -28,7 +28,7 @@ class ScienceResearchTests(unittest.TestCase):
                               clock=profiles.PolicyClock())
 
     def test_catalog_is_closed_and_all_proposals_use_existing_gateway(self):
-        self.assertEqual(len(SCIENCE_TOOLS), 33)
+        self.assertEqual(len(SCIENCE_TOOLS), 46)
         for intent, tool in SCIENCE_TOOLS.items():
             with self.subTest(intent=intent):
                 call = propose(intent, "fixture-v1", args_for(intent))
@@ -112,7 +112,8 @@ class ScienceResearchTests(unittest.TestCase):
         g = self.gateway(call, self.online, ("external_network",))
         grant = g.fixture_grant("one", call.request(self.online), 30)
         for intent in ("eso_catalogues", "esa_sky", "gaia_catalogue",
-                       "euclid_catalogue", "jpl_ephemeris", "mpc_observations"):
+                       "euclid_catalogue", "jpl_ephemeris", "mpc_observations",
+                       "scix_citations", "arxiv_search", "mast_observations"):
             changed = propose(intent, "fixture-v1", args_for(intent))
             with self.assertRaisesRegex(Refused, "request_mismatch"):
                 simulate(g, grant, self.online, changed)
