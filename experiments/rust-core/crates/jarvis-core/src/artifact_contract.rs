@@ -504,6 +504,51 @@ impl Checked {
             .map_err(AdmissionError::Runtime)
     }
 
+    /// Restricted root-task preflight for the existing durable ACP owner.
+    /// Trusted labels and manifests only; not authentication or a grant.
+    pub fn local_acp_root_label(
+        &self,
+        binding: &LocalBinding<'_>,
+        reviewed_pin: Digest,
+    ) -> Result<String, Error> {
+        use crate::harness::{Capability, Kind, Protocol, Route};
+        let task = binding.task;
+        let c = self.contracts.get(&task).ok_or(Error::Contract)?;
+        let worker = &binding.worker;
+        let manifest = worker.current.manifest;
+        let safe = |cap: &Capability| {
+            matches!(
+                cap,
+                Capability::Chat | Capability::Stream | Capability::Cancel | Capability::Propose
+            )
+        };
+        if !self.local_tasks.contains(&task)
+            || self.replicas.get(&task) != Some(&1)
+            || !self.dependencies.get(&task).is_some_and(Vec::is_empty)
+            || c.reviewer.is_some()
+            || matches!(c.work, Work::Operate | Work::Compute | Work::Publish)
+            || binding.pin != c.primary
+            || !nonzero(reviewed_pin)
+            || reviewed_pin != manifest.pin
+            || manifest.kind != Kind::OpenCode
+            || manifest.protocol != Protocol::AcpV1
+            || manifest.route != Route::Local
+            || worker.current.policy.generation == 0
+            || !worker.current.policy.local_only
+            || worker.demand.worker != format!("task-{task}")
+            || !manifest.supported.iter().all(safe)
+            || !worker.current.allowed.iter().all(safe)
+            || !worker.plan.requests(Capability::Chat)
+        {
+            return Err(Error::Pin);
+        }
+        worker
+            .plan
+            .recheck(manifest, worker.current.allowed, true)
+            .map_err(|_| Error::Pin)?;
+        coordination_label(self.revision, task).ok_or(Error::Contract)
+    }
+
     fn local_binding_valid(
         &self,
         b: &LocalBinding<'_>,
