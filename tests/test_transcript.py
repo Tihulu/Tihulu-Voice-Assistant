@@ -20,22 +20,47 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(text, "user: naber nasilsin\nassistant: Merhaba!\n")
 
     def test_a_header_states_the_fields_and_nothing_else(self):
-        head = render(history("naber"), started=1.0)
-        self.assertIn("# TIHULU JARVIS conversation exported locally", head)
-        self.assertIn("fields: speaker, time, text. Nothing else is recorded.", head)
+        exported = render(history("naber"), started=1.0)
+        self.assertEqual(exported.splitlines(), [
+            "# TIHULU JARVIS conversation exported locally",
+            "# fields: speaker, text. Nothing else is recorded.",
+            "user: naber",
+        ])
 
     def test_unknown_entries_are_skipped(self):
         mixed = history("naber nasilsin") + ((None, "x"), 5)
         self.assertEqual(render(mixed), "user: naber nasilsin\n")
 
-    def test_the_render_is_bounded_by_messages_and_bytes(self):
-        # The bound is on messages, not on one speaker: half of them are users.
-        rendered = render(history(*["naber"] * (MAX_MESSAGES + 20)))
-        self.assertEqual(rendered.count("user:"), MAX_MESSAGES // 2)
-        self.assertEqual(rendered.count("assistant:"), MAX_MESSAGES // 2)
-        out = render(history(*["x" * 3000] * 400))
-        self.assertIn("# truncated:", out)
-        self.assertLessEqual(len(out.encode("utf-8")), MAX_BYTES + 200)
+    def test_message_limit_is_disclosed_only_when_history_is_omitted(self):
+        for count in (MAX_MESSAGES - 1, MAX_MESSAGES, MAX_MESSAGES + 1):
+            with self.subTest(count=count):
+                rendered = render(history(*(f"message {i}" for i in range(count))))
+                kept = min(count, MAX_MESSAGES)
+                self.assertIn(f": message {kept - 1}\n", rendered)
+                self.assertNotIn(f": message {kept}\n", rendered)
+                self.assertEqual(rendered.count("# truncated:"), int(count > kept))
+
+    def test_exact_utf8_fit_with_header_and_one_byte_over(self):
+        header = render((), started=1.0)
+        space = MAX_BYTES - len((header + "user: \n").encode())
+        content = "α" * (space // 2) + "x" * (space % 2)
+        self.assertEqual(render(history(content), started=1.0),
+                         header + "user: " + content + "\n")
+        overflow = render(history(content + "x"), started=1.0)
+        self.assertTrue(overflow.startswith(header + "# truncated:"))
+        self.assertNotIn("α", overflow)
+
+    def test_notice_fits_even_when_previous_whole_line_filled_the_budget(self):
+        prefix = "user: önce\n"
+        remaining = MAX_BYTES - len((prefix + "assistant: \n").encode())
+        rendered = render(history("önce", "a" * remaining, "sonra"))
+        self.assertTrue(rendered.startswith(prefix + "# truncated:"))
+        self.assertNotIn("assistant:", rendered)
+        self.assertLessEqual(len(rendered.encode()), MAX_BYTES)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "conversation.txt"
+            write(str(path), rendered)
+            self.assertEqual(path.read_bytes(), rendered.encode())
 
 
 class WriteTests(unittest.TestCase):

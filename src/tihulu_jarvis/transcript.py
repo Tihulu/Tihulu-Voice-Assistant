@@ -2,8 +2,8 @@
 # Distributed without warranty; see LICENSE for the full terms.
 """Export a conversation the owner had, as a bounded local file.
 
-An export is a rendering of what the session holds: messages with their speaker
-and time, and nothing else. No endpoint, no model path, no profile rule and no
+An export is a rendering of each message's speaker and text, without timestamps.
+No endpoint, no model path, no profile rule and no
 policy decision is written, because none of those are part of what was said.
 The write is atomic and the file is private by mode.
 """
@@ -23,23 +23,32 @@ def render(history, started=None):
     A message that is not a (role, content) pair is skipped rather than guessed
     at, the total is bounded, and a cut is stated at the end rather than hidden.
     """
-    lines = []
+    header = ""
     if started is not None:
-        lines.append("# TIHULU JARVIS conversation exported locally")
-        lines.append("# fields: speaker, time, text. Nothing else is recorded.")
-    total = 0
+        header = ("# TIHULU JARVIS conversation exported locally\n"
+                  "# fields: speaker, text. Nothing else is recorded.\n")
+    lines = []
+    total = len(header.encode("utf-8"))
+    notice = ""
+    if len(history) > MAX_MESSAGES:
+        notice = f"# truncated: only the first {MAX_MESSAGES} entries were considered.\n"
     for entry in history[:MAX_MESSAGES]:
         role = getattr(entry, "role", None)
         content = getattr(entry, "content", None)
         if not isinstance(role, str) or not isinstance(content, str):
             continue
-        line = "%s: %s" % (role, content.replace("\r\n", " ").replace("\n", " "))
-        total += len(line) + 1
-        if total > MAX_BYTES:
-            lines.append("# truncated: the conversation is longer than %d bytes" % MAX_BYTES)
-            return "\n".join(lines) + "\n"
+        line = "%s: %s\n" % (role, content.replace("\r\n", " ").replace("\n", " "))
+        size = len(line.encode("utf-8"))
+        if total + size > MAX_BYTES:
+            notice = f"# truncated: the conversation exceeds the {MAX_BYTES}-byte limit.\n"
+            break
         lines.append(line)
-    return "\n".join(lines) + "\n"
+        total += size
+    # Reserve room for a notice only if the export actually needs one.
+    budget = MAX_BYTES - len(notice.encode("utf-8"))
+    while total > budget:
+        total -= len(lines.pop().encode("utf-8"))
+    return (header + "".join(lines) + notice) or "\n"
 
 
 def write(path, text):
