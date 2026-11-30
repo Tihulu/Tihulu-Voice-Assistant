@@ -20,9 +20,12 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(text, "user: naber nasilsin\nassistant: Merhaba!\n")
 
     def test_a_header_states_the_fields_and_nothing_else(self):
-        head = render(history("naber"), started=1.0)
-        self.assertIn("# TIHULU JARVIS conversation exported locally", head)
-        self.assertIn("fields: speaker, time, text. Nothing else is recorded.", head)
+        exported = render(history("naber"), started=1.0)
+        self.assertEqual(exported.splitlines(), [
+            "# TIHULU JARVIS conversation exported locally",
+            "# fields: speaker, text. Nothing else is recorded.",
+            "user: naber",
+        ])
 
     def test_unknown_entries_are_skipped(self):
         mixed = history("naber nasilsin") + ((None, "x"), 5)

@@ -2,8 +2,8 @@
 # Distributed without warranty; see LICENSE for the full terms.
 """Export a conversation the owner had, as a bounded local file.
 
-An export is a rendering of what the session holds: messages with their speaker
-and time, and nothing else. No endpoint, no model path, no profile rule and no
+An export is a rendering of each message's speaker and text, without timestamps.
+No endpoint, no model path, no profile rule and no
 policy decision is written, because none of those are part of what was said.
 The write is atomic and the file is private by mode.
 """
@@ -26,7 +26,7 @@ def render(history, started=None):
     header = ""
     if started is not None:
         header = ("# TIHULU JARVIS conversation exported locally\n"
-                  "# fields: speaker, time, text. Nothing else is recorded.\n")
+                  "# fields: speaker, text. Nothing else is recorded.\n")
     lines = []
     total = len(header.encode("utf-8"))
     notice = ""
