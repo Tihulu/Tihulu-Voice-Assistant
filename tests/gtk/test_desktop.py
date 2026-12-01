@@ -5647,6 +5647,42 @@ class LocalAnalysisTests(DesktopFixture):
         self.assertNotIn("SHA-256", paper.note.get_text())
         self.assertFalse(paper.preview_button.get_sensitive())
 
+    def test_return_to_paper_rechecks_grant_and_expiry_before_the_next_timer(self):
+        ui, view, paper = self.ui, self.ui.analysis, self.ui.manuscript
+        source = paper.source.get_buffer()
+        source.set_text("Manually written TeX")
+        for reason in ("grant", "expiry"):
+            with self.subTest(reason=reason):
+                clock = [time.time()]
+                profile = Profile(id="paper-" + reason, name="Paper read",
+                    filesystem_rules=(Rule("filesystem_read", ("csv_analysis",), "allow",
+                                           "fixture", clock[0] + 60),))
+                ui.store.save(profile)
+                ui.activate_profile(profile.id)
+                ui.stack.set_visible_child_name("conversation")
+                with patch.object(profiles.time, "time", side_effect=lambda: clock[0]):
+                    artifact = self.analyze()
+                    self.click(view.paper_button)
+                    view.dialog.response(Gtk.ResponseType.OK)
+                    self.click(paper.preview_button)
+                    diff = paper.diff.get_buffer()
+                    self.assertGreater(diff.get_char_count(), 0)
+                    ui.stack.set_visible_child_name("models")
+                    ui.stack.set_visible_child_name("paper")
+                    self.assertGreater(diff.get_char_count(), 0)
+                    ui.stack.set_visible_child_name("models")
+                    if reason == "grant":
+                        with view.lock:
+                            view.grants.remove(("artifact_read", artifact.id))
+                    else:
+                        clock[0] += 120
+                    # Return synchronously, without pumping the 500 ms watchdog.
+                    ui.stack.set_visible_child_name("paper")
+                    self.assertEqual(diff.get_char_count(), 0)
+                    self.assertNotIn("SHA-256", paper.note.get_text())
+                    self.assertFalse(paper.preview_button.get_sensitive())
+                    self.assertEqual(source.get_text(*source.get_bounds(), True), "Manually written TeX")
+
     def test_paper_source_diff_uses_pinned_data_and_expires_on_edit_or_revocation(self):
         ui, view, paper = self.ui, self.ui.analysis, self.ui.manuscript
 

@@ -498,6 +498,8 @@ def create_window(app, loop, bridge=None):
                                   tr("Paper Studio", "Makale Stüdyosu", "Manuskriptstudio"))
             self.analysis = AnalysisView(self, toolbox, Gtk, GLib, tr, lang,
                                          result_parent=self.result_actions_slot)
+            # A hidden proposal may have expired since the last result-watch tick.
+            self.manuscript.widget.connect("map", lambda _page: self.analysis.refresh_result_scope())
             self.chat_files = ChatFiles(self, toolbox, self.result_actions_slot, Gtk, tr)
             self.bind_responsive_layout(nav_scroll, top, connection, (title, local), queue_controls, chat,
                                         (send_actions, entryrow, *self.analysis.action_rows))
