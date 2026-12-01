@@ -8,6 +8,7 @@ import asyncio
 import hashlib
 import json
 import time
+from contextlib import contextmanager
 from contextvars import copy_context
 from functools import partial
 from itertools import islice
@@ -70,6 +71,7 @@ class AnalysisView:
         self.paper_lineage = ()
         self.manuscript_lineage = ()
         self.grants = set()
+        self._pending_result_read = None
         self.lock = Lock()
         self.controller = ac.AnalysisController(self.authorized)
         self.last = None
@@ -135,6 +137,7 @@ class AnalysisView:
             "Makale için incele", "Für Manuskript prüfen"), self.review_for_paper)
         self.paper_button.set_halign(Gtk.Align.START)
         self.latest_labels = self.recolor_button.get_label(), self.export_button.get_label()
+        self._changing_choices = False
         self.view_selector.connect("changed", self._target_changed)
         self._clear_choices()
         self.note = Gtk.Label(xalign=0, wrap=True)
@@ -145,10 +148,34 @@ class AnalysisView:
             "Lokale CSV · time_s,temperature_c oder step,time,x,y · kein Modell erforderlich"))
         self.refresh()
 
+    @contextmanager
+    def _change_choices(self):
+        """Finish a native model mutation before applying a reentrant reset."""
+        context = self.context
+        self._changing_choices = True
+        try:
+            yield
+        finally:
+            self._changing_choices = False
+            if self.context is not context:
+                self._clear_choices()
+
     def _clear_choices(self):
-        self.view_selector.remove_all()
-        self.view_selector.append("latest", self.tr("Latest result", "Son sonuç", "Letztes Ergebnis"))
-        self.view_selector.set_active_id("latest")
+        # A reset can arrive from the model's row-inserted signal, before
+        # GtkComboBoxText has finished populating that row with its ID.
+        if self._changing_choices:
+            return
+        with self._change_choices():
+            self.view_selector.remove_all()
+            self.view_selector.append("latest", self.tr("Latest result", "Son sonuç", "Letztes Ergebnis"))
+            self.view_selector.set_active_id("latest")
+
+    def _choice_index(self, ident):
+        column = self.view_selector.get_id_column()
+        for index, option in enumerate(self.view_selector.get_model()):
+            if option[column] == ident:
+                return index
+        return None
 
     def _target_changed(self, selector):
         number = selector.get_active()  # Index zero follows the latest result.
@@ -164,7 +191,10 @@ class AnalysisView:
     @property
     def target(self):
         choice = self.view_selector.get_active_id()
-        return self.last if choice == "latest" else choice
+        if self.last is None or choice == "latest":
+            return self.last
+        # A model signal can select an option before its row is committed.
+        return choice if any(row.artifact_id == choice for row in self.rows) else None
 
     @property
     def has_results(self):
@@ -255,29 +285,30 @@ class AnalysisView:
         self.pending = None
         self._drop_dialog()
         with self.lock:
-            self.grants = {g for g in self.grants if g[0] == "artifact_read"}
+            self.grants = {g for g in self.grants
+                           if g[0] == "artifact_read" and g != self._pending_result_read}
+            self._pending_result_read = None
         self._discard_orbit_candidate()
         self.controller.cancel()
         self.refresh()
 
     def reset(self, *, read_access_lost=False):
         self.pending = None
+        self.last = None
         candidate, self._orbit_candidate = self._orbit_candidate, None
         previous, self.orbit_card = self.orbit_card, None
         with self.lock:
             self.context = None
             self.live_policy = None
             self.grants.clear()
+            self._pending_result_read = None
         self.controller.hard_stop()
         self._discard_orbit(candidate)
         self._discard_orbit(previous)
         self._drop_dialog()
         self._clear_manuscript_evidence(read_access_lost=read_access_lost)
-        self.last = None
-        for row in self.rows:
-            if row.get_parent() is self.ui.log:
-                self.ui.log.remove(row)
-        self.rows.clear()
+        while self.rows:
+            self._remove_result_row(self.rows.pop())
         self._clear_choices()
         self.refresh()
 
@@ -716,25 +747,42 @@ class AnalysisView:
                 observation.check_id(ident)
                 read_grant = ("artifact_read", ident)
                 with self.lock:
-                    added_read = read_grant not in self.grants
-                    self.grants.add(read_grant)
+                    if read_grant not in self.grants:
+                        self._pending_result_read = read_grant
+                        self.grants.add(read_grant)
                 try:
                     artifact = self.controller.get(ident)
-                    self.controller.check_publication(job, artifact)
-                    self.display(artifact)
-                except BaseException:
-                    if added_read:
-                        with self.lock:
-                            self.grants.discard(read_grant)
+
+                    def check_display():
+                        self.ui.session.check(epoch)
+                        self._matches(context)
+                        self.controller.check_publication(job, artifact)
+
+                    check_display()
+                    self.display(artifact, check_display)
+                except BaseException as exc:
+                    self._revoke_pending_read(read_grant)
+                    if isinstance(exc, Hold) and epoch != self.ui.session.epoch:
+                        # End/Stop already cancelled the task. Do not retain
+                        # the detached row through the failed display traceback.
+                        return
                     raise
-            self.last = ident
+                else:
+                    self._pending_result_read = None
             self.ui.watch_local_results()
+            self.GLib.idle_add(self.ui.bottom)
         finally:
             if added_grant:
                 with self.lock:
                     self.grants.discard(grant)
         if speak:
             await self.speak(artifact, epoch, context)
+
+    def _revoke_pending_read(self, grant):
+        with self.lock:
+            if self._pending_result_read == grant:
+                self.grants.discard(grant)
+                self._pending_result_read = None
 
     async def speak(self, artifact, epoch, context):
         self.ui.session.check(epoch)
@@ -1029,7 +1077,7 @@ class AnalysisView:
         except Exception:
             raise Hold("chart_render_failed") from None
 
-    def display(self, artifact):
+    def display(self, artifact, check):
         """Main-thread only; decode the trusted engine's static SVG."""
         from .temperature_table import sample_table
 
@@ -1096,7 +1144,61 @@ class AnalysisView:
         )))
         # Deliberately separate from Session.history, which may be sent to a
         # model on a later text turn. No implicit disclosure or export.
-        self.ui.log.append(box)
-        self.rows.append(box)
-        self.view_selector.append(artifact.id, view_name)
-        self.GLib.idle_add(self.ui.bottom)
+        self._publish_result_row(box, view_name, check)
+
+    def _publish_result_row(self, row, name, check):
+        from .orbit_card import changing_card
+
+        log, selector = self.ui.log, self.view_selector
+        context = self.context
+        previous_choice = None
+        ident = row.artifact_id
+
+        def check_attached(*, visible=False):
+            check()
+            if row.get_parent() is not log or (visible and not row.get_visible()):
+                raise Hold("analysis_context_changed")
+
+        row.set_visible(False)
+        check()
+        try:
+            with changing_card(row):
+                log.append(row)
+            check_attached()
+            with changing_card(row):
+                row.set_visible(True)
+            check_attached(visible=True)
+            previous_choice = selector.get_active_id()
+            with self._change_choices():
+                selector.append(ident, name)
+            if self._choice_index(ident) is None:
+                raise Hold("analysis_context_changed")
+            check_attached(visible=True)
+        except BaseException:
+            # Unparenting and restoring the selector can themselves emit signals.
+            self._revoke_pending_read(("artifact_read", ident))
+            self._remove_result_row(row)
+            # Undo only our option. A nested reset or another valid selection wins.
+            if self.context is not context:
+                raise
+            with self._change_choices():
+                prior_id = self.last if previous_choice == "latest" else previous_choice
+                if (previous_choice is not None and selector.get_active_id() == ident
+                        and (prior_id is None or self.authorized(context, "artifact_read", prior_id))):
+                    selector.set_active_id(previous_choice)
+                index = self._choice_index(ident)
+                if index is not None:
+                    selector.remove(index)
+            raise
+        # No GTK signal between these updates. End sees either the whole
+        # result or a candidate whose publisher still owns its cleanup.
+        self.rows.append(row)
+        self.last = ident
+
+    def _remove_result_row(self, row):
+        from .orbit_card import changing_card, release_focus
+
+        release_focus(self.ui.win, row)
+        if row.get_parent() is self.ui.log:
+            with changing_card(row):
+                self.ui.log.remove(row)
