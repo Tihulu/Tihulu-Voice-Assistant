@@ -42,6 +42,35 @@ pub struct Demand {
     pub worker: String,
     pub amount: Amount,
 }
+
+/// Fixed local operations whose resource accounting requires RAM only.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FixedPaperWork {
+    MeasureSelectedTemperatureCsv,
+    PreviewTexTemperatureTable,
+}
+
+impl FixedPaperWork {
+    fn demand(self, ram: u64) -> Demand {
+        let worker = match self {
+            Self::MeasureSelectedTemperatureCsv => "selected_csv_analysis",
+            Self::PreviewTexTemperatureTable => "make_table_preview",
+        };
+        Demand {
+            worker: worker.into(),
+            amount: Amount {
+                ram,
+                ..Amount::default()
+            },
+        }
+    }
+}
+
+pub(crate) enum Reservation<'a> {
+    Inference(&'a [Demand]),
+    FixedPaper(FixedPaperWork, u64),
+}
+
 #[derive(Debug)]
 pub struct Lease {
     identity: Arc<()>,
@@ -79,7 +108,7 @@ pub struct Ledger {
     capacity: Amount,
     spent: Amount,
     entries: BTreeMap<(String, String), Entry>,
-    seen: BTreeSet<(String, String)>,
+    seen: BTreeMap<(String, String), Option<FixedPaperWork>>,
     closed: bool,
 }
 fn valid_id(s: &str) -> bool {
@@ -97,7 +126,7 @@ impl Ledger {
             capacity,
             spent: Amount::default(),
             entries: BTreeMap::new(),
-            seen: BTreeSet::new(),
+            seen: BTreeMap::new(),
             closed: false,
         })
     }
@@ -113,9 +142,25 @@ impl Ledger {
         }
     }
     pub fn reserve_wave(&mut self, attempt: &str, demands: &[Demand]) -> Result<Vec<Lease>, Error> {
+        self.reserve(attempt, Reservation::Inference(demands))
+    }
+
+    pub(crate) fn reserve(
+        &mut self,
+        attempt: &str,
+        reservation: Reservation<'_>,
+    ) -> Result<Vec<Lease>, Error> {
         if self.closed {
             return Err(Error::Closed);
         }
+        let fixed_demand;
+        let (demands, fixed) = match reservation {
+            Reservation::Inference(demands) => (demands, None),
+            Reservation::FixedPaper(work, ram) => {
+                fixed_demand = work.demand(ram);
+                (std::slice::from_ref(&fixed_demand), Some(work))
+            }
+        };
         if !valid_id(attempt) || demands.is_empty() || demands.len() > MAX_WAVE {
             return Err(Error::Invalid);
         }
@@ -124,6 +169,15 @@ impl Ledger {
         {
             return Err(Error::Limit);
         }
+        // A fixed reservation owns its entire attempt label, even after drain.
+        // Inference-only labels retain the existing per-worker replay rule.
+        let fixed_replay = self
+            .seen
+            .range((attempt.to_owned(), String::new())..)
+            .next()
+            .is_some_and(|((label, _), previous)| {
+                label == attempt && (fixed.is_some() || previous.is_some())
+            });
         let mut keys = BTreeSet::new();
         let mut total = self
             .snapshot()
@@ -134,13 +188,13 @@ impl Ledger {
             if !valid_id(&demand.worker)
                 || !demand.amount.valid()
                 || demand.amount.ram == 0
-                || demand.amount.generated == 0
-                || demand.amount.prompt == 0
+                || (fixed.is_none() && (demand.amount.generated == 0 || demand.amount.prompt == 0))
             {
                 return Err(Error::Invalid);
             }
             let key = (attempt.to_owned(), demand.worker.clone());
-            if self.seen.contains(&key)
+            if fixed_replay
+                || self.seen.contains_key(&key)
                 || !keys.insert(key)
                 || self
                     .entries
@@ -158,7 +212,7 @@ impl Ledger {
         for demand in demands {
             let key = (attempt.to_owned(), demand.worker.clone());
             let identity = Arc::new(());
-            self.seen.insert(key.clone());
+            self.seen.insert(key.clone(), fixed);
             self.entries.insert(
                 key.clone(),
                 Entry {

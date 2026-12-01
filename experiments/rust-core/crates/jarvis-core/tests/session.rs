@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+use jarvis_core::budget::FixedPaperWork::{
+    MeasureSelectedTemperatureCsv, PreviewTexTemperatureTable,
+};
 use jarvis_core::budget::{self, Amount, Demand};
 use jarvis_core::deadline;
 use jarvis_core::session::{Error, Session, Terminal};
@@ -173,4 +176,192 @@ fn valid_resize_within_reservation_does_not_stop_session() {
         s.settle_reaped(&rows[0], 102, Some((2, 3))),
         Ok(Terminal::Measured)
     );
+}
+
+#[test]
+fn both_fixed_operations_share_the_inference_ledger_without_spending_tokens() {
+    let mut s = Session::new(amount(32, 8, 16, 112), 100, 100, 20).unwrap();
+    let csv = s
+        .reserve_fixed_paper_work("csv", MeasureSelectedTemperatureCsv, 32, 100)
+        .unwrap();
+    assert_eq!(s.snapshot().reserved, amount(32, 0, 0, 0));
+    assert_eq!(
+        s.reserve_wave("model", &[demand("a")], 100).unwrap_err(),
+        Error::Busy
+    );
+    s.dispatch(&csv, 101).unwrap();
+    assert_eq!(
+        s.settle_reaped(&csv, 102, Some((0, 0))),
+        Ok(Terminal::Measured)
+    );
+    assert_eq!(s.snapshot().spent, Amount::default());
+
+    let model = s.reserve_wave("model", &[demand("a")], 103).unwrap();
+    assert_eq!(
+        s.reserve_fixed_paper_work("table", PreviewTexTemperatureTable, 24, 103)
+            .unwrap_err(),
+        Error::Busy
+    );
+    s.dispatch(&model[0], 104).unwrap();
+    s.settle_reaped(&model[0], 105, Some((16, 112))).unwrap();
+    let charged = s.snapshot();
+    assert_eq!(charged.reserved, Amount::default());
+    assert_eq!(charged.spent, amount(0, 0, 16, 112));
+
+    // Both token pools are exhausted. The preview needs only RAM.
+    let table = s
+        .reserve_fixed_paper_work("table", PreviewTexTemperatureTable, 24, 106)
+        .unwrap();
+    assert_eq!(s.snapshot().reserved, amount(24, 0, 0, 0));
+    assert_eq!(s.dispatch(&csv, 999), Err(Error::Foreign));
+    s.dispatch(&table, 107).unwrap();
+    assert_eq!(
+        s.settle_reaped(&table, 108, Some((0, 0))),
+        Ok(Terminal::Measured)
+    );
+    assert_eq!(s.snapshot(), charged);
+    assert_eq!(
+        s.reserve_wave("next", &[demand("a")], 109).unwrap_err(),
+        Error::Budget(budget::Error::Exhausted)
+    );
+    assert_eq!(s.snapshot(), charged);
+}
+
+#[test]
+fn ordinary_demands_always_require_both_token_ceilings() {
+    for worker in ["arbitrary", "selected_csv_analysis", "make_table_preview"] {
+        for (generated, prompt) in [(0, 0), (0, 1), (1, 0)] {
+            let mut s = session();
+            let before = s.snapshot();
+            let mut row = demand(worker);
+            row.amount = amount(8, 0, generated, prompt);
+            assert_eq!(
+                s.reserve_wave("one", &[demand("valid"), row], 100)
+                    .unwrap_err(),
+                Error::Budget(budget::Error::Invalid)
+            );
+            assert!(s.drained());
+            assert_eq!(s.snapshot(), before);
+        }
+    }
+}
+
+#[test]
+fn fixed_reservation_refuses_invalid_ram_capacity_and_expired_time_atomically() {
+    for (ram, now, error) in [
+        (0, 100, Error::Budget(budget::Error::Invalid)),
+        (u64::MAX, 100, Error::Budget(budget::Error::Invalid)),
+        (33, 100, Error::Budget(budget::Error::Exhausted)),
+        (8, 200, Error::Deadline(deadline::Error::Expired)),
+    ] {
+        let mut s = session();
+        let before = s.snapshot();
+        assert_eq!(
+            s.reserve_fixed_paper_work("one", MeasureSelectedTemperatureCsv, ram, now)
+                .unwrap_err(),
+            error
+        );
+        assert_eq!(s.snapshot(), before);
+        assert!(s.drained());
+    }
+}
+
+#[test]
+fn fixed_attempt_cannot_be_replayed_under_another_operation_or_inference_worker() {
+    for next in [
+        Some(MeasureSelectedTemperatureCsv),
+        Some(PreviewTexTemperatureTable),
+        None,
+    ] {
+        let mut s = session();
+        let row = s
+            .reserve_fixed_paper_work("one", MeasureSelectedTemperatureCsv, 8, 100)
+            .unwrap();
+        s.dispatch(&row, 100).unwrap();
+        s.settle_reaped(&row, 101, Some((0, 0))).unwrap();
+        let before = s.snapshot();
+        let error = match next {
+            Some(work) => s.reserve_fixed_paper_work("one", work, 8, 102).unwrap_err(),
+            None => s
+                .reserve_wave("one", &[demand("another-worker")], 102)
+                .unwrap_err(),
+        };
+        assert_eq!(error, Error::Budget(budget::Error::Duplicate));
+        assert_eq!(s.snapshot(), before);
+        assert!(s.drained());
+    }
+
+    let mut s = session();
+    // Inference retains its existing (attempt, worker) scope.
+    for worker in ["selected_csv_analysis", "another-worker"] {
+        let rows = s.reserve_wave("one", &[demand(worker)], 100).unwrap();
+        s.dispatch(&rows[0], 100).unwrap();
+        s.settle_reaped(&rows[0], 100, Some((1, 1))).unwrap();
+    }
+    let before = s.snapshot();
+    assert_eq!(
+        s.reserve_fixed_paper_work("one", PreviewTexTemperatureTable, 8, 101)
+            .unwrap_err(),
+        Error::Budget(budget::Error::Duplicate)
+    );
+    assert_eq!(s.snapshot(), before);
+}
+
+#[test]
+fn fixed_ram_is_held_until_the_exact_never_started_or_drained_observation() {
+    let mut prepared = session();
+    let mut running = session();
+    let a = prepared
+        .reserve_fixed_paper_work("one", PreviewTexTemperatureTable, 32, 100)
+        .unwrap();
+    let b = running
+        .reserve_fixed_paper_work("one", PreviewTexTemperatureTable, 32, 100)
+        .unwrap();
+    assert_eq!(prepared.dispatch(&b, 999), Err(Error::Foreign));
+    assert_eq!(prepared.void_unstarted(&a), Err(Error::WrongPhase));
+    prepared.stop();
+    assert_eq!(prepared.dispatch(&a, 101), Err(Error::Closed));
+    assert_eq!(prepared.void_unstarted(&b), Err(Error::Foreign));
+    assert_eq!(prepared.snapshot().reserved, amount(32, 0, 0, 0));
+    prepared.void_unstarted(&a).unwrap();
+    assert!(prepared.drained());
+    assert_eq!(prepared.snapshot().reserved, Amount::default());
+
+    running.dispatch(&b, 100).unwrap();
+    assert_eq!(running.remaining(&b, 119), Ok(1));
+    assert_eq!(
+        running.checkpoint(120),
+        Err(Error::Deadline(deadline::Error::Expired))
+    );
+    assert_eq!(running.void_unstarted(&b), Err(Error::WrongPhase));
+    assert_eq!(
+        running.settle_reaped(&a, 121, Some((0, 0))),
+        Err(Error::Foreign)
+    );
+    assert_eq!(running.snapshot().reserved, amount(32, 0, 0, 0));
+    assert_eq!(
+        running.settle_reaped(&b, 121, Some((0, 0))),
+        Ok(Terminal::Drained)
+    );
+    assert!(running.drained());
+    assert_eq!(running.snapshot().reserved, Amount::default());
+    assert_eq!(running.snapshot().spent, Amount::default());
+}
+
+#[test]
+fn unknown_or_nonzero_usage_for_fixed_work_stops_without_spending_tokens() {
+    for usage in [None, Some((1, 0)), Some((0, 1))] {
+        let mut s = session();
+        let before = s.snapshot();
+        let row = s
+            .reserve_fixed_paper_work("one", MeasureSelectedTemperatureCsv, 8, 100)
+            .unwrap();
+        s.dispatch(&row, 100).unwrap();
+        assert_eq!(
+            s.settle_reaped(&row, 101, usage),
+            Ok(Terminal::UnknownUsage)
+        );
+        assert!(s.drained());
+        assert_eq!(s.snapshot(), before);
+    }
 }
