@@ -18,12 +18,15 @@ import wave
 import unittest
 from collections import deque
 from contextlib import ExitStack
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
 from unittest.mock import patch
 
 from tihulu_jarvis import (a11y, agents, catalog_fetch, desktop, keys, market,
                            profiles, receipts, resources, settings, usage)
 from tihulu_jarvis.profiles import Profile, Rule
+from tihulu_jarvis.voice.jan import Jan
 from tihulu_jarvis.voice.m1 import Hold
 
 Gio, GLib, Gtk = desktop._gtk()
@@ -3065,6 +3068,52 @@ class AuditFilterUITests(AuditTrailUITests):
         self.choose(self.ui.audit_decision, "all")
         self.until(lambda: "allow" in self.ui.audit_list.get_text()
                    and "deny" in self.ui.audit_list.get_text())
+
+
+class ReconnectTests(DesktopFixture):
+    def test_reconnecting_after_a_lost_reply_does_not_repeat_the_post(self):
+        requests = []
+        accepted = []
+
+        class Provider(BaseHTTPRequestHandler):
+            def do_GET(self):
+                requests.append(("GET", self.path))
+                body = b'{"data":[{"id":"fixture-chat"}]}'
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                accepted.append(json.loads(body)["messages"][-1])
+                requests.append(("POST", self.path))
+                # The provider accepted the complete request but sends no reply.
+                self.close_connection = True
+
+            def log_message(self, format, *args):
+                pass
+
+        with HTTPServer(("127.0.0.1", 0), Provider) as server:
+            worker = Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                self.jan.side_effect = Jan
+                self.ui.url.set_text(f"http://127.0.0.1:{server.server_port}")
+                self.connect_model()
+                self.text("Merhaba!")
+                self.assertEqual(accepted, [{"role": "user", "content": "Merhaba!"}])
+                self.assertIsInstance(self.ui.session.active.exception(), Hold)
+                self.assertEqual(self.ui.session.history, ())
+                self.connect_model()
+            finally:
+                server.shutdown()
+                worker.join()
+        self.assertEqual(requests, [
+            ("GET", "/v1/models"),
+            ("POST", "/v1/chat/completions"),
+            ("GET", "/v1/models"),
+        ])
 
 
 class StreamingReplyTests(DesktopTests):
