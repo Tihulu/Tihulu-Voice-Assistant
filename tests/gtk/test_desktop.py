@@ -34,6 +34,11 @@ Gio, GLib, Gtk = desktop._gtk()
 # A Gtk.Application exports a fixed D-Bus interface at its application id, and that
 # export cannot be taken twice in one process. One application serves every test.
 APP_ID = "io.github.Tihulu.Jarvis.Test"
+CHANGED_FILE_NOTICES = {
+    "en": "The selected file changed. Choose it again to review the current version.",
+    "tr": "Seçilen dosya değişti. Güncel sürümü gözden geçirmek için dosyayı yeniden seçin.",
+    "de": "Die ausgewählte Datei wurde geändert. Wählen Sie sie erneut aus, um die aktuelle Version zu prüfen.",
+}
 
 
 class Backend:
@@ -5723,7 +5728,7 @@ class LocalAnalysisTests(DesktopFixture):
             self.assertFalse(self.ui.busy)
             analyze.assert_not_called()
             self.assertIsNone(view.dialog)
-            self.assertEqual(self.ui.status.get_text(), "csv_selection_changed")
+            self.assertEqual(self.ui.status.get_text(), CHANGED_FILE_NOTICES[view.language])
         self.assertFalse(view.rows)
 
     def test_expiry_after_csv_confirmation_prevents_analysis_dispatch(self):
@@ -6825,6 +6830,20 @@ class ReviewSecurityTests(DesktopFixture):
             finally:
                 release.set()
             self.assert_refused("csv_selection_changed")
+        notice = CHANGED_FILE_NOTICES[self.ui.analysis.language]
+        self.assertEqual(self.ui.status.get_text(), notice)
+        row = self.ui.activity_list.get_first_child()
+        self.assertEqual((row.task.state, row.task.reason), ("failed", "csv_selection_changed"))
+        self.assertTrue(row.get_child().get_text().endswith(notice))
+
+    def test_csv_changed_while_reading_explains_how_to_review_again(self):
+        from tihulu_jarvis import analysis_controller as ac
+
+        with patch.object(ac, "read_selected_csv", side_effect=Hold("csv_changed_during_read")):
+            self.ui.analysis.start_selected(str(self.fixture()))
+            self.assert_refused("csv_changed_during_read")
+        self.assertEqual(self.ui.status.get_text(), CHANGED_FILE_NOTICES[self.ui.analysis.language])
+        self.assertFalse(self.backend.requests)
 
     def test_worker_expiry_before_data_open_refuses_io_and_publication(self):
         from threading import Event
