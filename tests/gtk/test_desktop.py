@@ -5022,6 +5022,14 @@ class LocalAnalysisTests(DesktopFixture):
         self.assertLessEqual(adjustment.get_upper(), adjustment.get_page_size() + 1)
         self.jan.assert_not_called()
 
+    def test_latest_result_selectors_have_distinct_keyboard_labels(self):
+        self.analyze()
+        view = self.ui.analysis
+        for control, name in ((view.color, "Line color"), (view.export_format, "Export format")):
+            with self.subTest(name=name):
+                self.assertEqual([label.get_text() for label in control.list_mnemonic_labels()],
+                                 [name])
+
     def test_hard_stop_removes_local_results(self):
         result = self.analyze()
         self.click(self.ui.quick_stop)

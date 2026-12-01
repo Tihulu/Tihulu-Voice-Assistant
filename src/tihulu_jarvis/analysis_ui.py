@@ -44,8 +44,12 @@ class AnalysisView:
         self.result_actions.append(Gtk.Label(label=tr("Latest result", "Son sonuç",
             "Letztes Ergebnis"), xalign=0))
         result_row = Gtk.Box(spacing=6)
-        self.result_actions.append(result_row)
         self.color = Gtk.ComboBoxText()
+        color_label = Gtk.Label.new_with_mnemonic(tr("Line _color", "Çizgi _rengi", "Linien_farbe"))
+        color_label.set_xalign(0)
+        color_label.set_mnemonic_widget(self.color)
+        self.result_actions.append(color_label)
+        self.result_actions.append(result_row)
         for token, caption in (("blue", tr("Blue", "Mavi", "Blau")),
                                ("green", tr("Green", "Yeşil", "Grün")),
                                ("orange", tr("Orange", "Turuncu", "Orange")),
@@ -56,8 +60,12 @@ class AnalysisView:
         self.recolor_button = desktop.button(result_row, tr("Recolor last chart",
             "Son grafiği renklendir", "Letztes Diagramm umfärben"), self.recolor)
         export_row = Gtk.Box(spacing=6)
-        self.result_actions.append(export_row)
         self.export_format = Gtk.ComboBoxText()
+        format_label = Gtk.Label.new_with_mnemonic(tr("Export _format", "Dışa aktarma _biçimi", "Exportf_ormat"))
+        format_label.set_xalign(0)
+        format_label.set_mnemonic_widget(self.export_format)
+        self.result_actions.append(format_label)
+        self.result_actions.append(export_row)
         for token, caption in (
             ("svg", tr("Chart (SVG)", "Grafik (SVG)", "Diagramm (SVG)")),
             ("png", tr("Chart (PNG)", "Grafik (PNG)", "Diagramm (PNG)")),
