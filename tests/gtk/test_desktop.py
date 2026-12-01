@@ -5445,6 +5445,25 @@ class LocalAnalysisTests(DesktopFixture):
         self.assertIn("Which chart", self.ui.status.get_text())
         self.jan.assert_not_called()
 
+    def test_spoken_view_choice_resolves_ambiguous_recolor_locally(self):
+        first = self.analyze()
+        second = self.analyze()
+        self.ui.mute.set_active(True)
+        self.text("Make the plot purple.")
+        self.assertIn("Which chart", self.ui.status.get_text())
+        self.connect_model()
+        self.backend.transcript = "Select view 1"
+        self.begin_voice()
+        self.click(self.ui.finish_btn)
+        self.until(lambda: not self.ui.busy)
+        self.assert_no_failed_turn()
+        self.assertEqual(self.ui.analysis.last, second.id)
+        self.text("Make the plot purple.")
+        result = self.ui.analysis.controller.get(self.ui.analysis.last)
+        self.assertEqual(result.parent_id, first.id)
+        self.assertEqual(result.color, "purple")
+        self.assertFalse(self.backend.requests)
+
     def test_voice_recolor_uses_same_artifact_and_speech_path(self):
         first = self.analyze()
         self.connect_model()
@@ -5585,6 +5604,62 @@ class LocalAnalysisTests(DesktopFixture):
             self.ui.refresh()
             self.assertIsNone(view.dialog)
             self.assertTrue(view.export_button.get_sensitive())
+
+    def test_selected_recolored_view_exports_after_another_file_finishes(self):
+        ui, view = self.ui, self.ui.analysis
+        path_a = self.fixture()
+        a = self.analyze(path_a)
+        path_a.unlink()
+        ui.mute.set_active(True)
+        self.text("Make the plot purple.")
+        purple = view.controller.get(view.last)
+        self.assertEqual(purple.parent_id, a.id)
+        self.text("Select view 2")
+        ui.entry.set_text("Unsent draft about A")
+        ui.entry.grab_focus()
+
+        path_b = path_a.with_name("second.csv")
+        path_b.write_bytes(b"time_s,temperature_c\n0,50\n5,40\n")
+        with patch.object(view.controller, "analyze_selected",
+                          wraps=view.controller.analyze_selected) as compute:
+            b = self.analyze(path_b)
+            self.assertEqual(b.series.mean_c, 45)
+            self.assertEqual(ui.entry.get_text(), "Unsent draft about A")
+            self.assertTrue(ui.win.get_focus().is_ancestor(ui.entry) or ui.win.get_focus() == ui.entry)
+            self.assertEqual(view.target, purple.id)
+            self.assertEqual([label.get_text() for label in view.view_selector.list_mnemonic_labels()],
+                             ["Result view"])
+            for kind, filename, expected in (
+                ("svg", "selected.svg", purple.svg),
+                ("data", "selected.csv",
+                 b"time_s,temperature_c\n0.0,20.0\n10.0,22.0\n20.0,24.0\n30.0,26.0\n40.0,28.0\n"),
+            ):
+                with self.subTest(kind=kind):
+                    target = path_b.with_name(filename)
+                    view.export_format.set_active_id(kind)
+                    self.click(view.export_button)
+                    dialog = view.dialog
+                    self.assertIsNotNone(dialog)
+                    # The modal picker owns the captured ID even if the
+                    # underlying selector subsequently follows the latest row.
+                    view.view_selector.set_active_id("latest")
+                    self.assertEqual(view.target, b.id)
+                    with patch.object(dialog, "get_file", return_value=Gio.File.new_for_path(str(target))), \
+                            patch.object(view, "save_selected", wraps=view.save_selected) as save:
+                        dialog.emit("response", Gtk.ResponseType.ACCEPT)
+                        save.assert_called_once_with(str(target), kind, view.context, purple.id)
+                    self.assertEqual(target.read_bytes(), expected)
+                    view.view_selector.set_active_id(purple.id)
+            denied = path_b.with_name("after-revocation.csv")
+            self.click(view.export_button)
+            dialog = view.dialog
+            with view.lock:
+                view.grants.remove(("artifact_read", purple.id))
+            with patch.object(dialog, "get_file", return_value=Gio.File.new_for_path(str(denied))):
+                dialog.emit("response", Gtk.ResponseType.ACCEPT)
+            self.assertFalse(denied.exists())
+            self.assertEqual(compute.call_count, 1)
+        self.assertFalse(self.backend.requests)
 
 
 class PickerLifecycleTests(DesktopFixture):

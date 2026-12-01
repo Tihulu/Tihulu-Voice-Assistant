@@ -11,6 +11,7 @@ class Intent:
     action: str
     language: str
     color: str | None = None
+    view_number: int | None = None
 
 # Exact, complete commands only. Quoted examples, questions and compound
 # instructions must not be silently turned into side effects.
@@ -29,11 +30,30 @@ COLOR_NAMES = {
 }
 PREFIX = {"task": "en", "gorev": "tr", "aufgabe": "de"}
 
+# Complete commands for the controller's sixteen display slots. A transcript
+# may spell out the number instead of emitting digits.
+_VIEW_COMMANDS = {}
+for _language, _templates, _words in (
+    ("en", ("select view {}",),
+     "one,two,three,four,five,six,seven,eight,nine,ten,eleven,twelve,thirteen,fourteen,fifteen,sixteen"),
+    ("tr", ("gorunum {} sec", "{} numarali gorunumu sec"),
+     "bir,iki,uc,dort,bes,alti,yedi,sekiz,dokuz,on,on bir,on iki,on uc,on dort,on bes,on alti"),
+    ("de", ("ansicht {} auswahlen", "wahle ansicht {}"),
+     "eins,zwei,drei,vier,funf,sechs,sieben,acht,neun,zehn,elf,zwolf,dreizehn,vierzehn,funfzehn,sechzehn"),
+):
+    for _number, _word in enumerate(_words.split(","), 1):
+        for _template in _templates:
+            for _token in (str(_number), _word):
+                _VIEW_COMMANDS[_template.format(_token)] = Intent(
+                    "select", _language, view_number=_number)
+
 
 def direct(text):
     if not isinstance(text, str) or len(text) > 512:
         return None
     normalized = fold(text.strip()).removesuffix(".").strip()
+    if normalized in _VIEW_COMMANDS:
+        return _VIEW_COMMANDS[normalized]
     for language, commands in ANALYZE.items():
         if normalized in commands:
             return Intent("analyze", language)
