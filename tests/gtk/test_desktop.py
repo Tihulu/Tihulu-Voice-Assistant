@@ -281,6 +281,45 @@ class FreshStartTests(DesktopFixture):
     """Real GTK construction with blank model configuration, fixture transport."""
     fresh_settings = True
 
+    def test_compact_navigation_preserves_page_draft_and_focus(self):
+        ui = self.ui
+        ui.entry.set_text("Unsent draft")
+        ui.entry.grab_focus()
+        focus = ui.win.get_focus()
+        self.assertLessEqual(ui.win.measure(Gtk.Orientation.HORIZONTAL, -1).minimum, 480)
+        ui.win.set_default_size(480, 900)
+        self.until(lambda: ui.win.get_width() == 480)
+        self.assertIs(ui.win.get_focus(), focus)
+        self.assertEqual(ui.stack.get_visible_child_name(), "conversation")
+        menu = ui.page_menu
+        self.assertTrue(menu.get_mapped())
+        self.assertFalse(ui.navigation.get_mapped())
+        self.assertEqual(menu.get_label(), "Page: Chat & Voice")
+        model = menu.get_menu_model()
+        pages = [(page.get_title(), page.get_name()) for page in ui.stack.get_pages()]
+        items = [(model.get_item_attribute_value(i, "label", None).unpack(),
+                  model.get_item_attribute_value(i, "target", None).unpack())
+                 for i in range(model.get_n_items())]
+        self.assertEqual(items, pages)
+        self.assertTrue(menu.activate_action("win.page", GLib.Variant("s", "settings")))
+        self.assertEqual(ui.stack.get_visible_child_name(), "settings")
+        self.assertEqual(menu.get_label(), "Page: Settings")
+        menu.grab_focus()
+        menu.popup()
+        self.until(lambda: menu.get_popover().get_mapped())
+        ui.win.set_default_size(920, 900)
+        self.until(lambda: ui.navigation.get_mapped())
+        self.assertFalse(menu.get_mapped())
+        self.assertFalse(menu.get_popover().get_mapped())
+        self.assertTrue(ui.win.get_focus().is_ancestor(ui.navigation))
+        self.assertEqual(ui.stack.get_visible_child_name(), "settings")
+        ui.win.set_default_size(480, 900)
+        self.until(lambda: menu.get_mapped())
+        self.assertTrue(ui.win.get_focus().is_ancestor(menu))
+        ui.stack.set_visible_child_name("conversation")
+        self.assertEqual(menu.get_label(), "Page: Chat & Voice")
+        self.assertEqual(ui.entry.get_text(), "Unsent draft")
+
     def test_idle_composer_does_not_show_inactive_turn_actions(self):
         self.assertTrue(self.ui.quick_stop.get_visible())
         self.assertTrue(self.ui.talk.get_visible())
