@@ -19,17 +19,29 @@ LIMIT = 524288
 MAX_EVENTS = 4096
 MAX_TEXT = 32000
 AUTH_POLL = .25
+_HTTP_TEXT = re.compile(rb"[\t\x20-\x7e\x80-\xff]*")
+_TOKEN = rb"[!#$%&'*+.^_`|~0-9A-Za-z-]+"
+_CODING = re.compile(_TOKEN)
+_COMMA = re.compile(rb"[ \t]*,[ \t]*")
+_QUOTED = rb'"(?:[\t\x20-\x21\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\t\x20-\x7e\x80-\xff])*"'
+_PARAMETER = re.compile(rb"[ \t]*;[ \t]*" + _TOKEN + rb"[ \t]*=[ \t]*(?:" + _TOKEN + rb"|" + _QUOTED + rb")")
 
 
 class UnconfirmedReply(Hold):
     """The chat request was written, but a complete reply could not be read."""
 
 
+class AcceptedWithoutReply(Hold):
+    """A complete 202 head acknowledged the streaming POST; no chat reply is available."""
+
+
 @dataclass(slots=True, repr=False)
 class _StreamAttempt:
     """Only this streaming call's write boundary and on-time outcome."""
     written: bool = False
-    outcome: str | Hold | None = None
+    # Transport failures carry no exception chain. Caller-supplied authority
+    # holds keep their original type and arguments.
+    outcome: str | tuple[type[Hold], str] | Hold | None = None
 
 
 def endpoint(raw):
@@ -62,14 +74,9 @@ async def line(r, cap):
     return val[:-2]
 
 
-async def response_head(r):
-    """One HTTP parser for both reply modes; bounded framing and header bytes."""
-    status = re.fullmatch(rb"HTTP/1\.[01] ([0-9]{3})(?: [^\r\n]*)?", await line(r, 1024))
-    if not status:
-        raise Hold("jan_invalid_http")
-    if status[1] != b"200":
-        raise Hold("jan_http_" + status[1].decode("ascii"))
-    headers, size, count = {}, 0, 0
+async def _header_fields(r, *, accepted=False):
+    size, count = 0, 0
+    name_pattern = _TOKEN if accepted else rb"[a-z0-9-]+"
     while True:
         field = await line(r, 4096)
         if not field:
@@ -78,11 +85,80 @@ async def response_head(r):
         count += 1
         k, colon, v = field.partition(b":")
         k = k.lower()
-        if size > 16384 or count > 128 or not colon or not re.fullmatch(rb"[a-z0-9-]+", k):
+        if size > 16384 or count > 128 or not colon or not re.fullmatch(name_pattern, k):
             raise Hold("jan_invalid_http")
-        if k in (b"content-length", b"transfer-encoding", b"content-encoding") and k in headers:
+        if accepted and not _HTTP_TEXT.fullmatch(v):
             raise Hold("jan_invalid_http")
-        headers[k] = v.strip()
+        yield k, v.strip()
+
+
+def _validate_codings(fields, *, transfer):
+    if not fields:
+        return
+    # One bounded list in wire order. A quoted transfer parameter may contain
+    # a comma, so consume parameters before looking for the next separator.
+    value = b",".join(fields)
+    pos = 0
+    seen = False
+    chunked = False
+    while pos < len(value):
+        coding = _CODING.match(value, pos)
+        if coding:
+            if chunked:  # The last nonempty item must be the chunked coding.
+                raise Hold("jan_invalid_http")
+            seen = True
+            pos = coding.end()
+            chunked = transfer and coding[0].lower() == b"chunked"
+            if transfer and not chunked:
+                while param := _PARAMETER.match(value, pos):
+                    pos = param.end()
+            if pos == len(value):
+                break
+        # Ignore empty list members in this already size-limited head.
+        comma = _COMMA.match(value, pos)
+        if not comma:
+            raise Hold("jan_invalid_http")
+        pos = comma.end()
+    if not seen:
+        raise Hold("jan_invalid_http")
+
+
+async def _accepted_head(r, minor_version):
+    length_seen = False
+    transfer, content = [], []
+    async for name, value in _header_fields(r, accepted=True):
+        if name == b"content-length":
+            if length_seen or not value.isdigit():
+                raise Hold("jan_invalid_http")
+            length_seen = True
+        elif name == b"transfer-encoding":
+            transfer.append(value)
+        elif name == b"content-encoding":
+            content.append(value)
+    if transfer and (minor_version == b"0" or length_seen):
+        raise Hold("jan_invalid_http")
+    _validate_codings(transfer, transfer=True)
+    _validate_codings(content, transfer=False)
+
+
+async def response_head(r, *, streaming_chat=False):
+    """One bounded head; acknowledgement never requires reading a body."""
+    status = re.fullmatch(rb"HTTP/1\.([01]) ([0-9]{3})(?: ([^\r\n]*))?", await line(r, 1024))
+    if not status:
+        raise Hold("jan_invalid_http")
+    if streaming_chat and status[2] == b"202":
+        if status[3] is None or not _HTTP_TEXT.fullmatch(status[3]):
+            raise Hold("jan_invalid_http")
+        await _accepted_head(r, status[1])
+        raise AcceptedWithoutReply("jan_http_202")
+    if status[2] != b"200":
+        raise Hold("jan_http_" + status[2].decode("ascii"))
+    headers = {}
+    async for k, v in _header_fields(r):
+        if k in (b"content-length", b"transfer-encoding", b"content-encoding"):
+            if k in headers:
+                raise Hold("jan_invalid_http")
+            headers[k] = v
     length, enc = headers.get(b"content-length"), headers.get(b"transfer-encoding")
     if headers.get(b"content-encoding", b"identity").lower() != b"identity":
         raise Hold("jan_invalid_http")
@@ -320,9 +396,9 @@ class Jan:
             # The waiter can wake late even when the stream finished on time.
             pass
         except OSError:
-            raise Hold("jan_unavailable") from None
+            attempt.outcome = Hold, "jan_unavailable"
         except (ValueError, EOFError, UnicodeError, RecursionError):
-            raise Hold("jan_invalid_response") from None
+            attempt.outcome = Hold, "jan_invalid_response"
 
         self._checkpoint()
         if attempt.outcome is None:
@@ -330,12 +406,21 @@ class Jan:
             raise error("jan_timeout") from None
         if isinstance(attempt.outcome, Hold):
             raise attempt.outcome
+        if isinstance(attempt.outcome, tuple):
+            kind, reason = attempt.outcome
+            raise kind(reason)
         return attempt.outcome
 
     async def _stream(self, payload, on_delta, deadline, attempt):
+        callback_hold = None
         def guarded_delta(piece):
-            deadline.check()
-            on_delta(piece)
+            nonlocal callback_hold
+            try:
+                deadline.check()
+                on_delta(piece)
+            except Hold as exc:
+                callback_hold = exc
+                raise
 
         deadline.check()
         async with self._slots:
@@ -355,20 +440,27 @@ class Jan:
                 try:
                     await w.drain()
                     deadline.check()
-                    text = await self._stream_body(r, guarded_delta)
-                except Hold as exc:
-                    if str(exc) not in ("jan_invalid_http", "jan_invalid_response"):
-                        raise
-                    raise UnconfirmedReply(str(exc)) from None
+                    try:
+                        text = await self._stream_body(r, guarded_delta)
+                    except Hold as exc:
+                        if exc is callback_hold or type(exc) not in (Hold, AcceptedWithoutReply):
+                            raise
+                        reason = str(exc)
+                        kind = type(exc)
+                        if reason in ("jan_invalid_http", "jan_invalid_response"):
+                            kind = UnconfirmedReply
+                        outcome = kind, reason
+                    else:
+                        outcome = text if text.strip() and len(text) <= MAX_TEXT else (Hold, "jan_invalid_response")
                 except EOFError:
-                    raise UnconfirmedReply("jan_invalid_response") from None
+                    outcome = UnconfirmedReply, "jan_invalid_response"
                 except ConnectionError:
-                    raise UnconfirmedReply("jan_unavailable") from None
-                # The joined text is validated exactly like a whole answer.
-                if not text.strip() or len(text) > MAX_TEXT:
-                    raise Hold("jan_invalid_response")
-                deadline.check()
-                attempt.outcome = text
+                    outcome = UnconfirmedReply, "jan_unavailable"
+                if isinstance(outcome, str):
+                    deadline.check()
+                elif deadline.remaining() <= 0:
+                    return
+                attempt.outcome = outcome
             except Hold as exc:
                 if deadline.remaining() <= 0:
                     raise
@@ -377,7 +469,7 @@ class Jan:
                 w.close()
 
     async def _stream_body(self, r, on_delta):
-        length, chunked = await response_head(r)
+        length, chunked = await response_head(r, streaming_chat=True)
         parts = body_parts(r, length, chunked)
         lines = event_lines(parts)
         try:

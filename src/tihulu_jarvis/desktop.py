@@ -23,7 +23,7 @@ from . import analysis_intent, local_actions
 from . import locks, search, states
 from . import market, profiles, settings
 from .voice import audio
-from .voice.jan import Jan, UnconfirmedReply
+from .voice.jan import AcceptedWithoutReply, Jan, UnconfirmedReply
 from .voice.m1 import Hold, SpeechRequest
 from .voice.session import Session
 
@@ -4331,31 +4331,62 @@ def create_window(app, loop, bridge=None):
                 self.bubble("You",message.content)
                 self.set_state("thinking")
                 answer=self.bubble("JARVIS","")
+                receiving_deltas = True
                 def grow(piece):
-                    if epoch == self.session.epoch:
+                    if receiving_deltas and epoch == self.session.epoch:
                         self.extend(answer,"JARVIS",piece)
                 try:
-                    result,_=await self.session.reply(text,backend,
-                                                      epoch,on_delta=grow,route=route,
-                                                      attachment=item,model=self.cfg["llm"],
-                                                      authorize=permitted)
+                    try:
+                        result,_=await self.session.reply(text,backend,
+                                                          epoch,on_delta=grow,route=route,
+                                                          attachment=item,model=self.cfg["llm"],
+                                                          authorize=permitted)
+                    finally:
+                        # A synchronous label notification can flush a buffered
+                        # delta while a rejected turn is clearing its reply.
+                        receiving_deltas = False
                     self.session.check(epoch)
                 except (Hold, asyncio.CancelledError) as exc:
                     # Earlier authorized deltas cannot be unseen, but a
                     # rejected turn must not retain a partial assistant reply.
-                    self.growing.pop(answer, None)
-                    if answer.get_parent() == self.log:
-                        if isinstance(exc, UnconfirmedReply) and epoch == self.session.epoch:
-                            answer.remove_css_class("assistant")
-                            answer.set_text(tr(
+                    placeholder = "JARVIS\n"
+                    def discard_partial():
+                        partial = self.growing.pop(answer, None)
+                        visible = answer.get_text()
+                        if (partial is None or answer.get_parent() != self.log or not visible.startswith(placeholder)
+                                or not partial.startswith(visible[len(placeholder):])):
+                            return False
+                        if visible != placeholder:
+                            answer.set_text(placeholder)
+                        return True
+
+                    if discard_partial():
+                        def can_publish():
+                            return (epoch == self.session.epoch and answer.get_parent() == self.log
+                                    and answer.get_text() == placeholder and answer not in self.growing)
+
+                        notice = None
+                        if isinstance(exc, AcceptedWithoutReply):
+                            notice = tr(
+                                "The provider accepted your message, but no complete reply is available. "
+                                "Reconnecting will not send it again.",
+                                "Sağlayıcı mesajınızı kabul etti, ancak tam bir yanıt yok. "
+                                "Yeniden bağlanmak mesajınızı tekrar göndermez.",
+                                "Der Anbieter hat Ihre Nachricht angenommen, aber es liegt keine vollständige "
+                                "Antwort vor. Ihre Nachricht wird beim erneuten Verbinden nicht noch einmal gesendet.")
+                        elif isinstance(exc, UnconfirmedReply):
+                            notice = tr(
                                 "No complete reply was received. The provider may have received "
                                 "your message. Reconnecting will not send it again.",
                                 "Tam yanıt alınamadı. Sağlayıcı mesajınızı almış olabilir. "
                                 "Yeniden bağlanmak mesajınızı tekrar göndermez.",
                                 "Keine vollständige Antwort erhalten. Der Anbieter hat Ihre Nachricht "
-                                "möglicherweise erhalten. Beim erneuten Verbinden wird sie nicht noch einmal gesendet."))
-                        else:
-                            answer.set_text("JARVIS\n")
+                                "möglicherweise erhalten. Beim erneuten Verbinden wird sie nicht noch einmal gesendet.")
+                        if notice is not None and can_publish():
+                            answer.remove_css_class("assistant")
+                            # notify::css-classes can stop this turn or replace its label.
+                            if can_publish():
+                                answer.set_text(notice)
                     raise
                 if item is not None and self.history_attachment_live is None:
                     self.history_attachment_live = selected_live

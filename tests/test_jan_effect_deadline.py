@@ -4,7 +4,7 @@ import asyncio
 import json
 import unittest
 from unittest.mock import Mock, patch
-from tihulu_jarvis.voice.jan import Jan, UnconfirmedReply
+from tihulu_jarvis.voice.jan import AcceptedWithoutReply, Jan, UnconfirmedReply
 from tihulu_jarvis.voice.m1 import Hold, Message
 
 
@@ -144,6 +144,124 @@ class JanEffectDeadlineTests(unittest.IsolatedAsyncioTestCase):
                 writer.write.assert_called_once()
                 writer.close.assert_called_once()
 
+    async def test_only_a_complete_valid_202_head_acknowledges_the_streaming_post(self):
+        status = b"HTTP/1.1 202 Accepted\r\n"
+        client = Jan("http://127.0.0.1:1", "fixture", timeout=1)
+        messages = (Message("user", "synthetic"),)
+        for case, head, acknowledged in (
+                ("held body", status + b"Location: /fixture\r\nContent-Length: 42\r\n\r\n", True),
+                ("empty headers", b"HTTP/1.0 202 \r\n\r\n", True),
+                ("extension header", status + b"X_Queue: \tready\r\n\r\n", True),
+                ("encoded held body", status + b"Content-Encoding: gzip\r\n"
+                 b'Transfer-Encoding: fixture; note="x,y", chunked\r\n\r\n', True),
+                ("split coding lists", status + b"Content-Encoding: gzip\r\nContent-Encoding: br\r\n"
+                 b'Transfer-Encoding: fixture; note="x,\\"y"\r\nTransfer-Encoding: CHUNKED\r\n\r\n', True),
+                ("joined coding lists", status + b"Content-Encoding: gzip, br\r\n"
+                 b'Transfer-Encoding: fixture; note="x,\\"y", CHUNKED\r\n\r\n', True),
+                ("empty list members", status + b"Content-Encoding: , gzip, , br,\r\n"
+                 b"Transfer-Encoding: , gzip, , chunked, ,\r\n\r\n", True),
+                ("no real coding", status + b"Content-Encoding: , ,\r\n\r\n", False),
+                ("coding after chunked and empty members", status + b"Transfer-Encoding: chunked, , gzip\r\n\r\n", False),
+                ("HTTP/1.0 transfer coding", b"HTTP/1.0 202 Accepted\r\nTransfer-Encoding: chunked\r\n\r\n", False),
+                ("large unread body", status + b"Content-Length: 98765432109\r\n\r\n", True),
+                ("partial status", b"HTTP/1.1 202 Accept", False),
+                ("status only", status, False),
+                ("missing status separator", b"HTTP/1.1 202\r\n\r\n", False),
+                ("invalid reason", b"HTTP/1.1 202 Accepted\x7f\r\n\r\n", False),
+                ("partial field", status + b"Location: /fixture\r", False),
+                ("missing terminator", status + b"Location: /fixture\r\n", False),
+                ("bad field name", status + b"Bad field: value\r\n\r\n", False),
+                ("control in field", status + b"Location: /fixture\x00\r\n\r\n", False),
+                ("bad length", status + b"Content-Length: -1\r\n\r\n", False),
+                ("duplicate length", status + b"Content-Length: 3\r\n" * 2 + b"\r\n", False),
+                ("ambiguous framing", status + b"Content-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n", False),
+                ("invalid transfer coding", status + b"Transfer-Encoding: ?\r\n\r\n", False),
+                ("repeated chunked coding", status + b"Transfer-Encoding: chunked, chunked\r\n\r\n", False),
+                ("split nonfinal chunked", status + b"Transfer-Encoding: chunked\r\nTransfer-Encoding: gzip\r\n\r\n", False),
+                ("parameterized chunked", status + b"Transfer-Encoding: chunked; x=y\r\n\r\n", False),
+                ("unfinished quoted parameter", status + b'Transfer-Encoding: gzip; x="a,b\r\n\r\n', False),
+                ("over header count", status + b"X: y\r\n" * 129 + b"\r\n", False),
+                ("over header budget", status + (b"X:" + b"y" * 4090 + b"\r\n") * 5 + b"\r\n", False)):
+            with self.subTest(case=case):
+                reader, writer = asyncio.StreamReader(), Mock(spec=asyncio.StreamWriter)
+                reader.feed_data(head)
+                if not acknowledged:
+                    reader.feed_eof()
+                with patch.object(client, "_connect", return_value=(reader, writer)) as connect:
+                    # assertRaises discards the traceback before the test can inspect it.
+                    try:
+                        await client.chat(messages, on_delta=self.fail)
+                    except Hold as exc:
+                        self.assertIs(type(exc), AcceptedWithoutReply if acknowledged else UnconfirmedReply)
+                        self.assertEqual(str(exc), "jan_http_202" if acknowledged else "jan_invalid_http")
+                        self.assertIsNone(exc.__context__)
+                        self.assertIsNone(exc.__cause__)
+                        trace = exc.__traceback__
+                        while trace is not None:
+                            frame = trace.tb_frame
+                            if frame.f_globals.get("__name__") == "tihulu_jarvis.voice.jan":
+                                self.assertEqual(frame.f_code.co_name, "chat")
+                                self.assertEqual(frame.f_locals["attempt"].outcome, (type(exc), str(exc)))
+                            trace = trace.tb_next
+                    else:
+                        self.fail("An incomplete chat turn returned a reply")
+                connect.assert_awaited_once()
+                writer.write.assert_called_once()
+                writer.close.assert_called_once()
+
+    async def test_stream_preserves_a_custom_live_authority_hold_from_delta(self):
+        class PermissionEnded(Hold):
+            def __init__(self, reason, scope):
+                super().__init__(reason)
+                self.scope = scope
+
+        denial = PermissionEnded("jan_invalid_response", object())
+        def denied(_piece):
+            raise denial
+
+        reader, writer = asyncio.StreamReader(), Mock(spec=asyncio.StreamWriter)
+        reader.feed_data(b'HTTP/1.1 200 OK\r\n\r\ndata: {"choices":[{"delta":{"content":"Ready"}}]}\n\n')
+        client = Jan("http://127.0.0.1:1", "fixture")
+        with patch.object(client, "_connect", return_value=(reader, writer)):
+            with self.assertRaises(PermissionEnded) as failure:
+                await client.chat((Message("user", "synthetic"),), on_delta=denied)
+        self.assertIs(failure.exception, denial)
+        writer.close.assert_called_once()
+
+    async def test_202_header_completed_after_deadline_is_still_unconfirmed(self):
+        loop = asyncio.get_running_loop()
+        clock = loop.time
+        offset = 0
+
+        class Reader(asyncio.StreamReader):
+            async def readline(self):
+                nonlocal offset
+                field = await super().readline()
+                if field == b"\r\n":
+                    offset = 20
+                return field
+
+        client = Jan("http://127.0.0.1:1", "fixture", timeout=10)
+        reader, writer = Reader(), Mock(spec=asyncio.StreamWriter)
+        reader.feed_data(b"HTTP/1.1 202 Accepted\r\nLocation: /fixture\r\n\r\n")
+        with patch.object(loop, "time", side_effect=lambda: clock() + offset), \
+                patch.object(client, "_connect", return_value=(reader, writer)):
+            with self.assertRaisesRegex(UnconfirmedReply, "jan_timeout"):
+                await client.chat((Message("user", "synthetic"),), on_delta=self.fail)
+        writer.write.assert_called_once()
+        writer.close.assert_called_once()
+
+    async def test_status_only_202_keeps_ordinary_http_handling_outside_streaming_chat(self):
+        client = Jan("http://127.0.0.1:1", "fixture", timeout=1)
+        for operation in (client.models, lambda: client.chat((Message("user", "synthetic"),))):
+            reader, writer = asyncio.StreamReader(), Mock(spec=asyncio.StreamWriter)
+            reader.feed_data(b"HTTP/1.1 202 Accepted\r\n")
+            with patch.object(client, "_connect", return_value=(reader, writer)):
+                with self.assertRaisesRegex(Hold, "jan_http_202") as failure:
+                    await operation()
+            self.assertIs(type(failure.exception), Hold)
+            writer.close.assert_called_once()
+
     async def test_stream_late_read_no_delta(self):
         await self.exercise("stream", "read")
 
@@ -153,7 +271,7 @@ class JanEffectDeadlineTests(unittest.IsolatedAsyncioTestCase):
     async def test_deadline_after_last_delta_rejects_late_completion(self):
         await self.exercise("stream", "last_delta")
 
-    async def delayed_handoff(self, *, refused=False, revoke=False, cancel=False):
+    async def delayed_handoff(self, *, status=200, revoke=False, cancel=False):
         loop = asyncio.get_running_loop()
         original_time = loop.time
         late = False
@@ -169,9 +287,11 @@ class JanEffectDeadlineTests(unittest.IsolatedAsyncioTestCase):
                 raise Hold("fixture_revoked")
 
         reader = asyncio.StreamReader()
-        reader.feed_data(b"HTTP/1.1 403 Forbidden\r\n\r\n" if refused else
-                         b'HTTP/1.1 200 OK\r\n\r\ndata: {"choices":[{"delta":{"content":"Ready"}}]}\n\n'
-                         b'data: [DONE]\n\n')
+        reader.feed_data({
+            200: b'HTTP/1.1 200 OK\r\n\r\ndata: {"choices":[{"delta":{"content":"Ready"}}]}\n\ndata: [DONE]\n\n',
+            202: b"HTTP/1.1 202 Accepted\r\n\r\n",
+            403: b"HTTP/1.1 403 Forbidden\r\n\r\n",
+        }[status])
         reader.feed_eof()
         writer = Mock(spec=asyncio.StreamWriter)
         writer.close.side_effect = lambda: loop.call_soon(after_close)
@@ -184,22 +304,24 @@ class JanEffectDeadlineTests(unittest.IsolatedAsyncioTestCase):
                 return await task
             finally:
                 self.assertTrue(late)
-                self.assertEqual(deltas, [] if refused else ["Ready"])
+                self.assertEqual(deltas, ["Ready"] if status == 200 else [])
 
     async def test_late_waiter_preserves_on_time_reply_and_http_refusal(self):
         self.assertEqual(await self.delayed_handoff(), "Ready")
         with self.assertRaisesRegex(Hold, "jan_http_403") as failure:
-            await self.delayed_handoff(refused=True)
+            await self.delayed_handoff(status=403)
         self.assertIs(type(failure.exception), Hold)
+        with self.assertRaisesRegex(AcceptedWithoutReply, "jan_http_202"):
+            await self.delayed_handoff(status=202)
 
     async def test_revocation_and_cancellation_override_on_time_outcome(self):
-        for refused in (False, True):
-            with self.subTest(refused=refused):
+        for status in (200, 202, 403):
+            with self.subTest(status=status):
                 with self.assertRaisesRegex(Hold, "fixture_revoked") as failure:
-                    await self.delayed_handoff(refused=refused, revoke=True)
+                    await self.delayed_handoff(status=status, revoke=True)
                 self.assertIs(type(failure.exception), Hold)
                 with self.assertRaises(asyncio.CancelledError):
-                    await self.delayed_handoff(refused=refused, cancel=True)
+                    await self.delayed_handoff(status=status, cancel=True)
 
     async def test_revocation_priority_no_write(self):
         await self.exercise("full", "connect", revoke=True)
