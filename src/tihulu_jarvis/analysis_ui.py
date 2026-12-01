@@ -658,9 +658,14 @@ class AnalysisView:
                     entry.grab_focus_without_selecting()
             self.ui.session.active.add_done_callback(restore_focus)
 
-    def _dispatch_job(self, job):
-        return self._dispatch_work(partial(self.controller.run_job, job),
-                                   partial(self.controller.discard_job, job))
+    def _dispatch_job(self, job, observation):
+        def discard():
+            self.controller.discard_job(job)
+            # Disarming the job orders this read after its last possible claim.
+            # run_job can already have finished while its future is still pending.
+            return observation.claimed
+
+        return self._dispatch_work(partial(self.controller.run_job, job), discard)
 
     @staticmethod
     async def _dispatch_work(work, discard):
@@ -682,6 +687,7 @@ class AnalysisView:
             # An abandoned queue entry must not retain this view, its input
             # or the caller's context while the pool has no working thread.
             invoke = None
+            discard()
             raise
         finally:
             submitted.set()
@@ -699,27 +705,34 @@ class AnalysisView:
         self.ui.session.check(epoch)
         self._matches(context)
         with self.lock:
+            added_grant = grant not in self.grants
             self.grants.add(grant)
         try:
             self.ui.set_state("thinking")
-            with prepare(color) as job:
-                ident = await self._dispatch_job(job)
-            self.ui.session.check(epoch)
-            self._matches(context)
-            with self.lock:
-                self.grants.add(("artifact_read", ident))
-            try:
-                artifact = self.controller.get(ident)
-                self.display(artifact)
-            except Exception:
+            with prepare(color) as job, self.controller.observe_reserved_job(job) as observation:
+                ident = await self._dispatch_job(job, observation)
+                self.ui.session.check(epoch)
+                self._matches(context)
+                observation.check_id(ident)
+                read_grant = ("artifact_read", ident)
                 with self.lock:
-                    self.grants.discard(("artifact_read", ident))
-                raise
+                    added_read = read_grant not in self.grants
+                    self.grants.add(read_grant)
+                try:
+                    artifact = self.controller.get(ident)
+                    self.controller.check_publication(job, artifact)
+                    self.display(artifact)
+                except BaseException:
+                    if added_read:
+                        with self.lock:
+                            self.grants.discard(read_grant)
+                    raise
             self.last = ident
             self.ui.watch_local_results()
         finally:
-            with self.lock:
-                self.grants.discard(grant)
+            if added_grant:
+                with self.lock:
+                    self.grants.discard(grant)
         if speak:
             await self.speak(artifact, epoch, context)
 
