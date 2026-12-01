@@ -10,7 +10,7 @@ from pathlib import Path
 from threading import get_ident
 from unittest.mock import patch
 
-from test_desktop import CHANGED_FILE_NOTICE, DesktopFixture, Gio, Gtk
+from test_desktop import CHANGED_FILE_NOTICES, DesktopFixture, Gio, Gtk
 from tihulu_jarvis import analysis_ui, orbit_card, profiles
 from tihulu_jarvis.profiles import Profile, Rule
 from tihulu_jarvis.selected_csv import SelectedCSV
@@ -128,12 +128,12 @@ class OrbitCardTests(DesktopFixture):
         path.rename(path.with_suffix(".old"))
         path.write_bytes(SECOND)
         review.response(Gtk.ResponseType.ACCEPT)
-        self.assertEqual(self.ui.status.get_text(), CHANGED_FILE_NOTICE)
+        self.assertEqual(self.ui.status.get_text(), CHANGED_FILE_NOTICES[view.language])
         self.assertIs(view.orbit_card, first)
         review = self.review(path)
         with patch.object(analysis_ui, "read_selected_csv", return_value=SelectedCSV(FIRST)):
             self.confirm(review)
-        self.assertEqual(self.ui.status.get_text(), CHANGED_FILE_NOTICE)
+        self.assertEqual(self.ui.status.get_text(), CHANGED_FILE_NOTICES[view.language])
         self.assertIs(view.orbit_card, first)
         build = orbit_card.orbit_card
         def change_during_build(*args, **kwargs):
@@ -143,7 +143,7 @@ class OrbitCardTests(DesktopFixture):
         review = self.review(path)
         with patch.object(orbit_card, "orbit_card", side_effect=change_during_build):
             self.confirm(review)
-        self.assertEqual(self.ui.status.get_text(), CHANGED_FILE_NOTICE)
+        self.assertEqual(self.ui.status.get_text(), CHANGED_FILE_NOTICES[view.language])
         self.assertIs(view.orbit_card, first)
 
     def test_expiry_during_build_never_appends_the_card(self):
@@ -211,7 +211,7 @@ class OrbitCardTests(DesktopFixture):
         previous.connect("notify::parent", rewrite)
         self.confirm(self.review(second))
         self.assertEqual(rewrites, [True])
-        self.assertEqual(ui.status.get_text(), CHANGED_FILE_NOTICE)
+        self.assertEqual(ui.status.get_text(), CHANGED_FILE_NOTICES[view.language])
         self.assertIs(view.orbit_card, previous)
         self.assertIs(previous.get_parent(), ui.log)
         self.assertEqual([w for w in ui.log if hasattr(w, "selection_id")], [previous])
