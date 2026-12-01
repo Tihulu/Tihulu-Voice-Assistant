@@ -167,6 +167,7 @@ def create_window(app, loop, bridge=None):
     """
     _, GLib, Gtk = _gtk()
     from gi.repository import GObject, Pango
+    from .manuscript_ui import ManuscriptPage
     lang = (locale.getlocale()[0] or "en").split("_")[0]
     def tr(en, tur, de):
         return {"tr":tur, "de":de}.get(lang,en)
@@ -492,6 +493,9 @@ def create_window(app, loop, bridge=None):
                 self.transcribe_recording)
             self.chat_transcribe_note = Gtk.Label(xalign=0, wrap=True)
             toolbox.append(self.chat_transcribe_note)
+            self.manuscript = ManuscriptPage(tr)
+            self.stack.add_titled(self.manuscript.widget, "paper",
+                                  tr("Paper Studio", "Makale Stüdyosu", "Manuskriptstudio"))
             self.analysis = AnalysisView(self, toolbox, Gtk, GLib, tr, lang,
                                          result_parent=self.result_actions_slot)
             self.chat_files = ChatFiles(self, toolbox, self.result_actions_slot, Gtk, tr)
@@ -632,12 +636,16 @@ def create_window(app, loop, bridge=None):
 
         def run_send(self, *_):
             """Send, but never while a turn is running or the field is empty."""
+            if self.stack.get_visible_child_name() == "paper":
+                return False
             if self.busy or not self.entry.get_text().strip():
                 return True
             self.send_text()
             return True
 
         def run_focus_search(self, *_):
+            if self.stack.get_visible_child_name() == "paper":
+                return False
             self.stack.set_visible_child_name("conversation")
             self.search_panel.set_expanded(True)
             self.search_entry.grab_focus()
@@ -658,6 +666,8 @@ def create_window(app, loop, bridge=None):
             return True
 
         def run_attach(self, *_):
+            if self.stack.get_visible_child_name() == "paper":
+                return False
             if not self.busy:
                 self.attach_file()
             return True

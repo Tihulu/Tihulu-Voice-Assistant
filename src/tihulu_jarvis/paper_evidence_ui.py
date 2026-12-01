@@ -10,6 +10,8 @@ def evidence_dialog(parent, tr, evidence, selected_number, original_number, text
                "Ergebnis für das Manuskript prüfen")
     dialog = Gtk.Dialog(title=title, transient_for=parent, modal=True)
     dialog.add_button(tr("Close", "Kapat", "Schließen"), Gtk.ResponseType.CLOSE)
+    dialog.add_button(tr("Open in Paper Studio", "Makale Stüdyosu’nda aç",
+                         "Im Manuskriptstudio öffnen"), Gtk.ResponseType.OK)
     dialog.set_default_response(Gtk.ResponseType.CLOSE)
     dialog.set_default_size(540, 540)
     scroll = Gtk.ScrolledWindow(vexpand=True)
