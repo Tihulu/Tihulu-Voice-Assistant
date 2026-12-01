@@ -40,6 +40,49 @@ or providers automatically. Support general articles, reports, theses,
 AASTeX, A&A, MNRAS, IEEE and REVTeX as candidate on-demand templates,
 after official version/license and real compile compatibility review.
 
+### Previewing a selected result in an existing TeX file
+
+The experimental Rust core's `paper_studio::preview_evidence` checks two
+accepted task receipts from one reviewed plan. The result task consumed
+the selected data and produced the selected view. The writer consumed
+that exact view and the original TeX file and produced a complete proposed
+replacement. This single-result path requires one writer input produced by
+another task. A manuscript base is an external input in the plan. The data
+identity describes the result task's direct input. An earlier observation
+behind a derived view needs its own provenance chain. The caller captures
+the plan, tasks, attempts, port identities
+and content digests when the selection and proposal are made. A later
+result with the same view bytes still has a different output port.
+
+On each preview, the existing owner supplies current task rows, receipts,
+the target manuscript and an independently policy-checked display projection
+for this session, document and preview. It owns port meanings, scope, byte
+verification and scientific review. An expired permission, changed manuscript
+or mismatched receipt holds the preview. The returned manifest describes one
+proposed TeX change. The native picker, byte-level diff and approval to save
+are separate integration work. The preview leaves the manuscript and
+bibliography intact.
+
+`LocalSequence::preview_paper_edit` supplies the checked plan, rows and
+receipts from the sequence that accepted the work. On each open or refresh,
+the runtime owner supplies its clock and policy to the existing heartbeat,
+the current manuscript, and a separately authorized display projection. A
+measured and drained task awaiting its receipt cannot supply the preview.
+The owner must match the project, session and policy generation. Stop and
+deadline expiry still take effect; previewing adds no task, charge or edit.
+This pilot keeps accepted receipts in memory. It neither recovers them
+across restart nor admits the desktop CSV engine as a compute worker.
+
+For the [native temperature table](https://github.com/Tihulu/Tihulu-Voice-Assistant/pull/719),
+the recolor operation reads its immediate parent's temperature series and
+renders a new SVG. The table writer reads those selected measurements,
+checked against the normalized CSV, and the current TeX source. It does
+not parse the SVG to recover measurements. A reviewed input must therefore
+identify the producing task and the measured data the writer consumed;
+an SVG digest alone cannot establish that handoff. Keep the root input
+CSV digest separate from the direct parent of a recolor. Native result
+IDs do not establish which runtime attempt was admitted.
+
 ## Citation Assistant — individual review and style control
 Scan the selected manuscript revision for potentially unsupported claims,
 methods/software/data acknowledgements, numerical assertions, unresolved

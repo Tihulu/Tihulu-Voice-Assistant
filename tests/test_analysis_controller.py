@@ -67,6 +67,33 @@ class AnalysisControllerTests(unittest.TestCase):
             self.assertEqual(result.color, color)
             ident = new
 
+    def test_selected_view_exports_original_series_after_another_result_completes(self):
+        original = self.analyze()
+        self.grants.add(("artifact_recolor", original))
+        selected = self.controller.recolor(original, color="green")
+        self.grants.add(("artifact_read", selected))
+        selected_svg = self.controller.get(selected).svg
+        self.assertNotEqual(selected_svg, self.controller.get(original).svg)
+
+        # The same selected path now supplies different data for the next run.
+        Path(self.path).write_bytes(b"time_s,temperature_c\n0,90\n5,95\n")
+        latest = self.analyze()
+        Path(self.path).unlink()
+        with patch.object(ac, "analyze_temperature") as compute:
+            view = self.controller.get(selected)
+            self.assertEqual(view.id, selected)
+            self.assertEqual(view.parent_id, original)
+            self.assertEqual(view.series.input_sha256, hashlib.sha256(DATA).hexdigest())
+            self.assertEqual(analysis_export.encode(view, "svg"), selected_svg)
+            self.assertEqual(analysis_export.encode(view, "data"),
+                             b"time_s,temperature_c\n0.0,20.0\n10.0,22.0\n20.0,24.0\n30.0,26.0\n40.0,28.0\n")
+            self.assertEqual(analysis_export.encode(self.controller.get(latest), "data"),
+                             b"time_s,temperature_c\n0.0,90.0\n5.0,95.0\n")
+            self.grants.remove(("artifact_read", selected))
+            with self.assertRaisesRegex(Hold, "analysis_not_authorized"):
+                self.controller.get(selected)
+            compute.assert_not_called()
+
     def test_review_digest_mismatch_stops_before_computation(self):
         with patch.object(ac, "analyze_temperature") as compute:
             with self.assertRaisesRegex(Hold, "csv_selection_changed"):
