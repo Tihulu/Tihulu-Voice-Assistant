@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Reject new Jan effects after an observable monotonic operation deadline."""
 import asyncio
+import builtins
 import json
 import unittest
 from unittest.mock import Mock, patch
@@ -204,6 +205,37 @@ class JanEffectDeadlineTests(unittest.IsolatedAsyncioTestCase):
                 if reason:
                     self.assertEqual(caught.exception.args, (reason,))
                     self.assertIsNone(caught.exception.__context__)
+                writer.close.assert_called_once()
+
+    async def test_only_the_observing_post_owns_a_complete_or_interrupted_202(self):
+        client = Jan("http://127.0.0.1:1", "fixture")
+        for end, kind in ((b"\r\n", AcceptedWithoutReply), (b"Location: /fixture", UnconfirmedReply)):
+            with self.subTest(kind=kind):
+                reader, writer = asyncio.StreamReader(), Mock(spec=asyncio.StreamWriter)
+                reader.feed_data(b"HTTP/1.1 202 Accepted\r\n" + end)
+                reader.feed_eof()
+                key = object()
+                with patch.object(client, "_connect", return_value=(reader, writer)):
+                    with self.assertRaises(kind) as observed:
+                        await client.chat((Message("user", "fixture"),), on_delta=self.fail, _attempt_key=key)
+                self.assertTrue(observed.exception.belongs_to(key))
+                self.assertFalse(observed.exception.belongs_to(object()))
+                writer.write.assert_called_once()
+
+    async def test_observer_errors_leave_a_200_stream_with_their_original_identity(self):
+        client = Jan("http://127.0.0.1:1", "fixture")
+        errors = [OSError("observer failed")]
+        if hasattr(builtins, "ExceptionGroup"):
+            errors.append(builtins.ExceptionGroup("observer failed", [RuntimeError("child")]))
+        for error in errors:
+            with self.subTest(kind=type(error)):
+                reader, writer = asyncio.StreamReader(), Mock(spec=asyncio.StreamWriter)
+                reader.feed_data(b'HTTP/1.1 200 OK\r\n\r\ndata: {"choices":[{"delta":{"content":"Hello"}}]}\n\n')
+                with patch.object(client, "_connect", return_value=(reader, writer)):
+                    with self.assertRaises(type(error)) as observed:
+                        await client.chat((Message("user", "fixture"),), on_delta=Mock(side_effect=error))
+                self.assertIs(observed.exception, error)
+                writer.write.assert_called_once()
                 writer.close.assert_called_once()
 
     async def test_only_a_complete_valid_202_head_acknowledges_the_streaming_post(self):

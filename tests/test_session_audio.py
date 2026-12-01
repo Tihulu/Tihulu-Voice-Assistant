@@ -11,12 +11,36 @@ from unittest.mock import Mock, patch
 from tihulu_jarvis import settings
 from tihulu_jarvis.voice import audio
 from tihulu_jarvis.voice.audio import has_signal, voice_for
-from tihulu_jarvis.voice.jan import Jan, StreamNotWritten
+from tihulu_jarvis.voice.jan import AcceptedWithoutReply, Jan, StreamNotWritten, UnconfirmedReply
 from tihulu_jarvis.voice.m1 import Hold, Message
 from tihulu_jarvis.voice.session import Session
 
 
 class SessionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_foreign_delivery_from_a_200_observer_is_not_attested_for_this_turn(self):
+        session = Session()
+        client = Jan("http://127.0.0.1:1", "fixture")
+        for end, kind in ((b"\r\n", AcceptedWithoutReply), (b"Location: /fixture", UnconfirmedReply)):
+            with self.subTest(kind=kind):
+                previous_key, current_key = object(), object()
+                first, second = asyncio.StreamReader(), asyncio.StreamReader()
+                first.feed_data(b"HTTP/1.1 202 Accepted\r\n" + end)
+                first.feed_eof()
+                second.feed_data(b'HTTP/1.1 200 OK\r\n\r\ndata: {"choices":[{"delta":{"content":"Hello"}}]}\n\n')
+                writers = [Mock(spec=asyncio.StreamWriter), Mock(spec=asyncio.StreamWriter)]
+                with patch.object(client, "_connect", side_effect=zip((first, second), writers)):
+                    with self.assertRaises(kind) as previous:
+                        await session.reply("Hello", client, session.epoch, on_delta=self.fail, _turn_key=previous_key)
+                    self.assertTrue(previous.exception.belongs_to(previous_key))
+                    with self.assertRaises(kind) as propagated:
+                        await session.reply("Hello", client, session.epoch, on_delta=Mock(side_effect=previous.exception),
+                                            _turn_key=current_key)
+                self.assertIs(propagated.exception, previous.exception)
+                self.assertFalse(propagated.exception.belongs_to(current_key))
+                self.assertEqual(session.history, ())
+                for writer in writers:
+                    writer.write.assert_called_once()
+
     async def test_foreign_unwritten_error_from_delta_has_no_proof_for_this_post(self):
         session = Session()
         client = Jan("http://127.0.0.1:1", "fixture")

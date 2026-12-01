@@ -27,23 +27,28 @@ _QUOTED = rb'"(?:[\t\x20-\x21\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\t\x20-\x7e\x80-\xf
 _PARAMETER = re.compile(rb"[ \t]*;[ \t]*" + _TOKEN + rb"[ \t]*=[ \t]*(?:" + _TOKEN + rb"|" + _QUOTED + rb")")
 
 
-class StreamNotWritten(Hold):
-    """This individual streaming POST never entered write()."""
-
-    def __init__(self, reason, *, disconnected=False, _origin=None):
+class StreamDelivery(Hold):
+    """A delivery disposition belongs only to the physical POST that observed it."""
+    def __init__(self, reason, *, _origin=None):
         super().__init__(reason)
-        self.disconnected = disconnected
         self._origin = _origin
 
     def belongs_to(self, origin):
         return origin is not None and self._origin is origin
 
 
-class UnconfirmedReply(Hold):
+class StreamNotWritten(StreamDelivery):
+    """This individual streaming POST never entered write()."""
+    def __init__(self, reason, *, disconnected=False, _origin=None):
+        super().__init__(reason, _origin=_origin)
+        self.disconnected = disconnected
+
+
+class UnconfirmedReply(StreamDelivery):
     """Writing the chat request began, but a complete reply could not be confirmed."""
 
 
-class AcceptedWithoutReply(Hold):
+class AcceptedWithoutReply(StreamDelivery):
     """A complete 202 head acknowledged the streaming POST; no chat reply is available."""
 
 
@@ -53,8 +58,8 @@ class _StreamAttempt:
     origin: object
     write_started: bool = False
     # Transport failures carry no exception chain. Caller-supplied authority
-    # holds keep their original type and arguments.
-    outcome: str | tuple[type[Hold], str] | Hold | None = None
+    # and delta errors retain their identity; they are never HTTP evidence.
+    outcome: str | tuple[type[Hold], str] | Exception | None = None
 
 
 def endpoint(raw):
@@ -400,7 +405,7 @@ class Jan:
         payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
         if len(payload) > LIMIT:
             raise Hold("jan_request_too_large")
-        attempt = _StreamAttempt(_attempt_key)
+        attempt = _StreamAttempt(object() if _attempt_key is None else _attempt_key)
         try:
             deadline = OperationDeadline(self.timeout, self._checkpoint)
             await await_with_deadline(lambda: self._stream(payload, on_delta, deadline, attempt),
@@ -416,24 +421,25 @@ class Jan:
         self._checkpoint()
         if attempt.outcome is None:
             if attempt.write_started:
-                raise UnconfirmedReply("jan_timeout") from None
-            raise StreamNotWritten("jan_timeout", _origin=_attempt_key)
-        if isinstance(attempt.outcome, Hold):
+                raise UnconfirmedReply("jan_timeout", _origin=attempt.origin) from None
+            raise StreamNotWritten("jan_timeout", _origin=attempt.origin)
+        if isinstance(attempt.outcome, Exception):
             raise attempt.outcome
         if isinstance(attempt.outcome, tuple):
             kind, reason = attempt.outcome
+            if issubclass(kind, StreamDelivery):
+                raise kind(reason, _origin=attempt.origin)
             raise kind(reason)
         return attempt.outcome
 
     async def _stream(self, payload, on_delta, deadline, attempt):
-        callback_hold = None
         def guarded_delta(piece):
-            nonlocal callback_hold
             try:
                 deadline.check()
                 on_delta(piece)
-            except Hold as exc:
-                callback_hold = exc
+            except Exception as exc:
+                if not isinstance(exc, asyncio.TimeoutError) or deadline.remaining() > 0:
+                    attempt.outcome = exc
                 raise
 
         deadline.check()
@@ -472,8 +478,10 @@ class Jan:
                     deadline.check()
                     try:
                         text = await self._stream_body(r, guarded_delta)
-                    except Hold as exc:
-                        if exc is callback_hold or type(exc) not in (Hold, AcceptedWithoutReply):
+                    except Exception as exc:
+                        if exc is attempt.outcome:
+                            return  # already captured at the observer/authority boundary
+                        if type(exc) not in (Hold, AcceptedWithoutReply):
                             raise
                         reason = str(exc)
                         kind = type(exc)

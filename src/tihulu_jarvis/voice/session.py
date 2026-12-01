@@ -6,7 +6,7 @@ import re
 import json
 
 from .. import attachments
-from .jan import LIMIT, Jan, StreamNotWritten
+from .jan import LIMIT, Jan, StreamDelivery, StreamNotWritten
 
 from .m1 import Hold, LANGUAGES, LanguageContext, Message, complete_turn, lexical_identifier, route_language, valid_response
 
@@ -150,11 +150,14 @@ class Session:
                     result = await chat(request, on_delta=guarded_delta)
                 else:
                     result = await jan(request)
-            except StreamNotWritten as exc:
+            except StreamDelivery as exc:
                 if not exc.belongs_to(key):
                     raise  # A callback may propagate another operation's exact exception.
-                kind = StreamNotWritten if attempt else UnsentTurn
-                failure = kind(str(exc), disconnected=exc.disconnected, _origin=_turn_key)
+                if isinstance(exc, StreamNotWritten):
+                    kind = StreamNotWritten if attempt else UnsentTurn
+                    failure = kind(str(exc), disconnected=exc.disconnected, _origin=_turn_key)
+                else:
+                    failure = type(exc)(str(exc), _origin=_turn_key)
                 break
             checkpoint()
             if (isinstance(result,str) and result.strip() and len(result)<=32000

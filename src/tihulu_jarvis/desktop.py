@@ -23,7 +23,7 @@ from . import analysis_intent, local_actions
 from . import locks, search, states
 from . import market, profiles, settings
 from .voice import audio
-from .voice.jan import AcceptedWithoutReply, Jan, StreamNotWritten, UnconfirmedReply
+from .voice.jan import AcceptedWithoutReply, Jan, StreamDelivery, StreamNotWritten, UnconfirmedReply
 from .voice.m1 import Hold, SpeechRequest
 from .voice.session import Session, UnsentTurn
 
@@ -75,12 +75,62 @@ class _TypedComposer:
     def __init__(self, ui):
         self.entry, self.log, self.stack = ui.entry, ui.log, ui.stack
         self.buffer = self.entry.get_buffer()
+        # Track insertions and deletions even while another buffer is shown.
+        # The handlers retain neither the window, the turn nor the draft text.
+        if not hasattr(self.buffer, "_jarvis_edit_count"):
+            self.buffer._jarvis_edit_count = 0
+            self.buffer.connect("inserted-text", self._edited)
+            self.buffer.connect("deleted-text", self._edited)
+        self.expected_edits = self.buffer._jarvis_edit_count
         self.page = self.stack.get_visible_child()
         self.conversation = self.stack.get_child_by_name("conversation")
         self.models = ui.models
         self.store = self.models.get_model()
         self.inventory, self.model = ui.inventory, self.models.get_active_text()
-        self.epoch, self.revision = ui.session.epoch, ui.entry_revision
+        self.epoch = ui.session.epoch
+
+    @staticmethod
+    def _edited(buffer, *_):
+        buffer._jarvis_edit_count += 1
+
+    def untouched(self):
+        return self.buffer._jarvis_edit_count == self.expected_edits
+
+    def clear_owned_text(self):
+        from gi.repository import GObject, Gtk
+        # GtkEntryBuffer deletes in its RUN_LAST class handler. Stage the
+        # deletion against this buffer revision: if an earlier listener edits
+        # the buffer, veto only our pending default, never its nested edits.
+        emission = None
+
+        def capture(buffer, *_):
+            nonlocal emission
+            if emission is None and buffer == self.buffer:
+                emission = GObject.signal_get_invocation_hint(buffer)
+            return True
+
+        def before_default(buffer, *_):
+            if GObject.signal_get_invocation_hint(buffer) == emission and not self.untouched():
+                GObject.signal_stop_emission_by_name(buffer, "deleted-text")
+
+        self.expected_edits += 1
+        guard = self.buffer.connect("deleted-text", before_default)
+        hook = GObject.add_emission_hook(Gtk.EntryBuffer, "deleted-text", capture)
+        try:
+            self.buffer.delete_text(0, -1)
+        finally:
+            GObject.remove_emission_hook(Gtk.EntryBuffer, "deleted-text", hook)
+            self.buffer.disconnect(guard)
+
+    def restore(self, draft, current):
+        # Insertion into the empty original buffer commits before notification;
+        # there is no GtkEditable default left to prepend the draft after End.
+        self.expected_edits += 1
+        self.buffer.insert_text(0, draft, -1)
+        if not current() and self.untouched() and self.buffer.get_text() == draft:
+            # A listener may have detached this buffer during the insertion.
+            # Retract only our own text, including from the detached original.
+            self.clear_owned_text()
 
     def same_view(self, ui):
         return (ui.entry is self.entry and self.entry.get_buffer() == self.buffer
@@ -95,13 +145,28 @@ class _TypedComposer:
                 and ui.inventory is inventory and self.models.get_active_text() == model)
 
 
-async def _run_typed(work, epoch):
+async def _run_typed(work, epoch, turn_key):
     """Leave a bounded error on the finished task, without its request frames."""
     try:
         return await work(epoch)
-    except (Exception, asyncio.CancelledError) as exc:
-        failure = exc.with_traceback(None)
-        failure.__context__ = failure.__cause__ = None
+    except StreamDelivery as exc:
+        if exc.belongs_to(turn_key):
+            # Session constructed this turn's receipt; discard its request stack.
+            failure = exc.with_traceback(None)
+            failure.__context__ = failure.__cause__ = None
+        else:
+            # An observer's earlier receipt does not describe the current task.
+            failure = RuntimeError("Local operation failed")
+    except Hold as exc:
+        failure = Hold(str(exc))
+    except asyncio.CancelledError:
+        failure = asyncio.CancelledError()
+    except asyncio.TimeoutError:
+        failure = asyncio.TimeoutError()
+    except Exception:
+        # An observer's exception may own arbitrary objects or nested exception
+        # groups. The UI task needs only the bounded local failure.
+        failure = RuntimeError("Local operation failed")
     del work
     raise failure
 
@@ -370,11 +435,7 @@ def create_window(app, loop, bridge=None):
             self.send = self.button(send_actions,tr("Send","Gönder","Senden"),self.send_text)
             self.attach = self.button(send_actions,tr("Attach a file","Dosya ekle","Datei anhängen"),self.attach_file)
             self.entry.connect("activate",lambda *_:self.send_text())
-            self.entry_revision = 0
-            def entry_changed(*_):
-                self.entry_revision += 1
-                self.refresh_send()
-            self.entry.connect("changed", entry_changed)
+            self.entry.connect("changed", lambda *_: self.refresh_send())
             self.attachment_note = Gtk.Label(xalign=0, wrap=True)
             self.talk = self.button(send_actions, tr("Talk", "Konuş", "Sprechen"), self.voice)
             chat.append(entryrow)
@@ -4332,9 +4393,8 @@ def create_window(app, loop, bridge=None):
         def recover_unwritten_stream(self, failure, composer, *, live, draft, user_label, answer):
             entry, log = composer.entry, composer.log
             inventory, model = composer.inventory, composer.model
-            revision = composer.revision + 1
             def current():
-                return live() and composer.same_view(self) and composer.selected(self, inventory, model)
+                return live() and composer.selected(self, inventory, model)
 
             if not current():
                 return
@@ -4357,11 +4417,13 @@ def create_window(app, loop, bridge=None):
                 return
 
             def same_composer():
-                return (current() and composer.page == composer.conversation
+                return (current() and composer.same_view(self) and composer.page == composer.conversation
                         and entry.get_mapped() and self.attachment is None and not self.attachment_invalidated)
 
             def empty_composer():
-                return same_composer() and self.entry_revision == revision and not entry.get_text()
+                limit = composer.buffer.get_max_length()
+                return (same_composer() and composer.untouched() and not entry.get_text()
+                        and (not limit or len(draft) <= limit))
 
             def owns_user():
                 return (user_label.get_parent() == log and user_label.get_text() == "You\n" + draft.strip()
@@ -4377,14 +4439,10 @@ def create_window(app, loop, bridge=None):
             self.growing.pop(user_label)
             with self.changing_log():
                 log.remove(user_label)
-            if user_label.get_parent() is None and answer.get_parent() is None and empty_composer():
-                entry.set_text(draft)
-                # A changed handler can end this turn during restoration. Retract
-                # only our own insertion, never text written by that handler.
-                if (self.entry_revision == revision + 1 and entry.get_buffer() == composer.buffer
-                        and entry.get_text() == draft and (not same_composer()
-                        or user_label.get_parent() is not None or answer.get_parent() is not None)):
-                    entry.set_text("")
+            def rows_removed():
+                return user_label.get_parent() is None and answer.get_parent() is None
+            if rows_removed() and empty_composer():
+                composer.restore(draft, lambda: rows_removed() and same_composer())
 
         def send_text(self):
             draft = self.entry.get_text()
@@ -4428,13 +4486,13 @@ def create_window(app, loop, bridge=None):
             item = self.attachment
             selected_route = self.attachment_context
             selected_live = self.attachment_live
-            def same_input(revision, expected_item):
+            def same_input(expected_item):
                 return (composer.same_view(self) and composer.selected(self, composer.inventory, composer.model)
-                        and self.entry_revision == revision and self.attachment is expected_item
+                        and composer.untouched() and self.attachment is expected_item
                         and not self.attachment_invalidated)
             def still_selected():
                 return (self.session.epoch == composer.epoch and self.route_current(submitted_route)
-                        and same_input(composer.revision, item))
+                        and same_input(item))
             self.record_disclosure()
             if not still_selected():
                 return
@@ -4462,38 +4520,39 @@ def create_window(app, loop, bridge=None):
             if not still_selected():
                 return
             self.turn_note = text[:80]
+            turn_key = object()
             async def run(epoch):
                 def permitted():
                     return allowed() and self.conversation_authorized(submitted_route)
-                def check_input(revision, expected_item):
+                def check_input(expected_item):
                     self.session.check(epoch)
-                    if not permitted() or not same_input(revision, expected_item):
+                    if not permitted() or not same_input(expected_item):
                         raise Hold("attachment_context_changed")
                     self.session.check(epoch)
                 self.session.check(epoch)
                 if epoch != composer.epoch + 1:
                     raise Hold("turn_cancelled")
-                if not self.route_current(submitted_route) or not same_input(composer.revision, item):
+                if not self.route_current(submitted_route) or not same_input(item):
                     raise Hold("attachment_context_changed")
                 backend, route = self.conversation_backend(extra=allowed)
                 if route != submitted_route:
                     raise Hold("attachment_context_changed")
                 _, message = self.session.prepare_text(text, attachment=item, model=route[4])
-                check_input(composer.revision, item)
-                revision = composer.revision + 1
-                composer.entry.set_text("")
-                check_input(revision, item)
+                check_input(item)
+                composer.clear_owned_text()
+                check_input(item)
+                if composer.buffer.get_length():
+                    raise Hold("attachment_context_changed")
                 if item is not None:
                     self.clear_attachment()
-                    check_input(revision, None)
+                    check_input(None)
                 user_label = self.bubble("You",message.content)
                 del message
-                check_input(revision, None)
+                check_input(None)
                 self.set_state("thinking")
-                check_input(revision, None)
+                check_input(None)
                 answer=self.bubble("JARVIS","")
-                check_input(revision, None)
-                turn_key = object()
+                check_input(None)
                 receiving_deltas = True
                 def grow(piece):
                     if receiving_deltas and epoch == self.session.epoch:
@@ -4523,7 +4582,8 @@ def create_window(app, loop, bridge=None):
                             answer.set_text(placeholder)
                         return True
 
-                    unwritten = isinstance(exc, StreamNotWritten) and exc.belongs_to(turn_key)
+                    delivery = isinstance(exc, StreamDelivery) and exc.belongs_to(turn_key)
+                    unwritten = delivery and isinstance(exc, StreamNotWritten)
                     if unwritten and isinstance(exc, UnsentTurn):
                         # The first stream supplied no deltas. A nonempty or
                         # replaced label here belongs to another UI update.
@@ -4538,7 +4598,7 @@ def create_window(app, loop, bridge=None):
                             exc, composer, live=lambda: permitted() and epoch == self.session.epoch,
                             draft=draft if item is None else None, user_label=user_label,
                             answer=answer if cleared else None)
-                    elif cleared:
+                    elif delivery and cleared:
                         def owns_answer(expected_text):
                             return (epoch == self.session.epoch and answer.get_parent() == self.log
                                     and answer.get_text() == expected_text and answer not in self.growing)
@@ -4574,7 +4634,7 @@ def create_window(app, loop, bridge=None):
                 if item is not None and self.history_attachment_live is None:
                     self.history_attachment_live = selected_live
                 self.extend(answer,"JARVIS",result,replace=True)
-            self.submit(lambda epoch: _run_typed(run, epoch))
+            self.submit(lambda epoch: _run_typed(run, epoch, turn_key))
 
         def voice(self):
             if self.attachment is not None or self.attachment_invalidated:
