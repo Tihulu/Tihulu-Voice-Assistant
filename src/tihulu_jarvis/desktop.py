@@ -4361,9 +4361,9 @@ def create_window(app, loop, bridge=None):
                         return True
 
                     if discard_partial():
-                        def can_publish():
+                        def owns_answer(expected_text):
                             return (epoch == self.session.epoch and answer.get_parent() == self.log
-                                    and answer.get_text() == placeholder and answer not in self.growing)
+                                    and answer.get_text() == expected_text and answer not in self.growing)
 
                         notice = None
                         if isinstance(exc, AcceptedWithoutReply):
@@ -4382,11 +4382,16 @@ def create_window(app, loop, bridge=None):
                                 "Yeniden bağlanmak mesajınızı tekrar göndermez.",
                                 "Keine vollständige Antwort erhalten. Der Anbieter hat Ihre Nachricht "
                                 "möglicherweise erhalten. Beim erneuten Verbinden wird sie nicht noch einmal gesendet.")
-                        if notice is not None and can_publish():
+                        if notice is not None and owns_answer(placeholder):
                             answer.remove_css_class("assistant")
                             # notify::css-classes can stop this turn or replace its label.
-                            if can_publish():
+                            if owns_answer(placeholder):
                                 answer.set_text(notice)
+                                # The label change can also end the turn or switch views.
+                                if (hasattr(Gtk.Accessible, "announce") and answer.get_mapped()
+                                        and self.stack.get_visible_child_name() == "conversation"
+                                        and permitted() and owns_answer(notice)):
+                                    answer.announce(notice, Gtk.AccessibleAnnouncementPriority.MEDIUM)
                     raise
                 if item is not None and self.history_attachment_live is None:
                     self.history_attachment_live = selected_live
