@@ -243,11 +243,13 @@ def create_window(app, loop, bridge=None):
             self.state_row = Gtk.Label(xalign=0, wrap=True)
             root.append(self.state_row)
             self.stack = Gtk.Stack(vexpand=True)
+            self.page_menu = Gtk.MenuButton(halign=Gtk.Align.START, visible=False)
+            root.append(self.page_menu)
             workspace = Gtk.Box(spacing=12, vexpand=True)
             root.append(workspace)
             self.navigation = Gtk.StackSidebar(stack=self.stack)
-            nav_scroll = Gtk.ScrolledWindow(vexpand=True)
-            nav_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            nav_scroll = Gtk.ScrolledWindow(vexpand=True, propagate_natural_width=True)
+            nav_scroll.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.AUTOMATIC)
             nav_scroll.set_child(self.navigation)
             workspace.append(nav_scroll)
             self.stack.set_hexpand(True)
@@ -481,8 +483,58 @@ def create_window(app, loop, bridge=None):
             self.analysis = AnalysisView(self, toolbox, Gtk, GLib, tr, lang,
                                          result_parent=self.result_actions_slot)
             self.chat_files = ChatFiles(self, toolbox, self.result_actions_slot, Gtk, tr)
+            self.bind_page_navigation(nav_scroll)
             self.refresh()
             self.win.present()
+
+        def bind_page_navigation(self, nav_scroll):
+            from gi.repository import Gio
+
+            stack, menu = self.stack, self.page_menu
+            self.win.add_action(Gio.PropertyAction.new("page", stack, "visible-child-name"))
+            pages = Gio.Menu()
+            for page in stack.get_pages():
+                item = Gio.MenuItem.new(page.get_title(), None)
+                item.set_action_and_target_value("win.page", GLib.Variant("s", page.get_name()))
+                pages.append_item(item)
+            menu.set_menu_model(pages)
+
+            def label(*_):
+                title = stack.get_page(stack.get_visible_child()).get_title()
+                menu.set_label(tr("Page: %s", "Sayfa: %s", "Seite: %s") % title)
+
+            label()
+            stack.connect("notify::visible-child-name", label)
+
+            def layout(surface, width, _height):
+                # Keep the sidebar only while the page has at least one
+                # sidebar-width of space beyond its minimum. Measure in the
+                # active font and language, excluding the workspace padding.
+                horizontal = Gtk.Orientation.HORIZONTAL
+                sidebar_width = self.navigation.measure(horizontal, -1).minimum
+                padding = self.win.get_child().get_style_context().get_padding()
+                available = width - padding.left - padding.right - stack.get_parent().get_spacing()
+                compact = available < stack.measure(horizontal, -1).minimum + 2 * sidebar_width
+                if compact == menu.get_visible():
+                    return
+                focus = self.win.get_focus()
+                leaving = nav_scroll if compact else menu
+                transfer = focus is not None and (focus == leaving or focus.is_ancestor(leaving))
+                if not compact:
+                    menu.popdown()
+                nav_scroll.set_visible(not compact)
+                menu.set_visible(compact)
+                if transfer:
+                    if compact:
+                        menu.grab_focus()
+                    else:
+                        self.navigation.child_focus(Gtk.DirectionType.TAB_FORWARD)
+
+            def realized(window):
+                surface = window.get_surface()
+                surface.connect("layout", layout)
+
+            self.win.connect("realize", realized)
 
         def apply_text_scale(self):
             """Apply one stylesheet for the stored scale, and nothing else.
