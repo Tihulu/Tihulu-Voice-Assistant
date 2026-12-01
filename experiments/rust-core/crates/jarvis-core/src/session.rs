@@ -9,12 +9,27 @@ use std::sync::Arc;
 pub struct Handle {
     identity: Arc<()>,
     sequence: u64,
+    fixed_paper: bool,
 }
 
 struct Entry {
     identity: Arc<()>,
     lease: budget::Lease,
     ticket: Option<Ticket>,
+}
+
+impl Handle {
+    fn entry<'a>(&self, entries: &'a BTreeMap<u64, Entry>) -> Result<&'a Entry, Error> {
+        let entry = entries.get(&self.sequence).ok_or(Error::Foreign)?;
+        if !Arc::ptr_eq(&entry.identity, &self.identity) {
+            return Err(Error::Foreign);
+        }
+        Ok(entry)
+    }
+
+    fn fixed_cancelled(&self, entry: &Entry, ledger: &mut Ledger) -> Result<bool, Error> {
+        Ok(self.fixed_paper && ledger.is_cancelled(&entry.lease).map_err(Error::Budget)?)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -109,6 +124,17 @@ impl Session {
         Ok(handles.pop().expect("one fixed paper reservation"))
     }
 
+    /// Cancel only this fixed attempt. Repeating cancellation is harmless while
+    /// the handle is live. RAM stays reserved until `void_unstarted` or a trusted
+    /// `settle_reaped`; a known-usage drain does not close the session.
+    pub fn cancel_fixed_paper_work(&mut self, handle: &Handle) -> Result<(), Error> {
+        let entry = handle.entry(&self.entries)?;
+        if !handle.fixed_paper {
+            return Err(Error::WrongPhase);
+        }
+        self.ledger.cancel(&entry.lease).map_err(Error::Budget)
+    }
+
     fn reserve(
         &mut self,
         attempt: &str,
@@ -119,6 +145,7 @@ impl Session {
         if !self.entries.is_empty() {
             return Err(Error::Busy);
         }
+        let fixed_paper = matches!(reservation, Reservation::FixedPaper(..));
         let leases = match self.ledger.reserve(attempt, reservation) {
             Ok(leases) => leases,
             Err(error) => {
@@ -142,17 +169,10 @@ impl Session {
             handles.push(Handle {
                 identity,
                 sequence: self.next,
+                fixed_paper,
             });
         }
         Ok(handles)
-    }
-
-    fn entry(&self, handle: &Handle) -> Result<&Entry, Error> {
-        let entry = self.entries.get(&handle.sequence).ok_or(Error::Foreign)?;
-        if !Arc::ptr_eq(&entry.identity, &handle.identity) {
-            return Err(Error::Foreign);
-        }
-        Ok(entry)
     }
 
     pub fn resize_memory(&mut self, ram: u64, vram: u64) -> Result<(), Error> {
@@ -167,10 +187,17 @@ impl Session {
     }
 
     pub fn dispatch(&mut self, handle: &Handle, now: u64) -> Result<(), Error> {
-        if self.entry(handle)?.ticket.is_some() {
+        if handle.entry(&self.entries)?.ticket.is_some() {
             return Err(Error::WrongPhase);
         }
         self.checkpoint(now)?;
+        let entry = self
+            .entries
+            .get_mut(&handle.sequence)
+            .ok_or(Error::Foreign)?;
+        if handle.fixed_cancelled(entry, &mut self.ledger)? {
+            return Err(Error::WrongPhase);
+        }
         let ticket = match self.deadlines.start(now) {
             Ok(ticket) => ticket,
             Err(error) => {
@@ -178,10 +205,6 @@ impl Session {
                 return Err(Error::Deadline(error));
             }
         };
-        let entry = self
-            .entries
-            .get_mut(&handle.sequence)
-            .ok_or(Error::Foreign)?;
         if let Err(error) = self.ledger.dispatch(&entry.lease) {
             self.deadlines.finish(&ticket).map_err(Error::Deadline)?;
             self.stop();
@@ -192,11 +215,14 @@ impl Session {
     }
 
     pub fn remaining(&mut self, handle: &Handle, now: u64) -> Result<u64, Error> {
-        if self.entry(handle)?.ticket.is_none() {
+        if handle.entry(&self.entries)?.ticket.is_none() {
             return Err(Error::WrongPhase);
         }
         self.checkpoint(now)?;
         let entry = self.entries.get(&handle.sequence).ok_or(Error::Foreign)?;
+        if handle.fixed_cancelled(entry, &mut self.ledger)? {
+            return Err(Error::WrongPhase);
+        }
         let ticket = entry.ticket.as_ref().ok_or(Error::WrongPhase)?;
         match self.deadlines.remaining(ticket, now) {
             Ok(value) => Ok(value),
@@ -215,7 +241,7 @@ impl Session {
         now: u64,
         measured: Option<(u64, u64)>,
     ) -> Result<Terminal, Error> {
-        if self.entry(handle)?.ticket.is_none() {
+        if handle.entry(&self.entries)?.ticket.is_none() {
             return Err(Error::WrongPhase);
         }
         if !self.stopped {
@@ -223,6 +249,7 @@ impl Session {
         }
         let entry = self.entries.get(&handle.sequence).ok_or(Error::Foreign)?;
         let ticket = entry.ticket.as_ref().ok_or(Error::WrongPhase)?;
+        let drained = self.stopped || handle.fixed_cancelled(entry, &mut self.ledger)?;
         let mut unknown = measured.is_none();
         if let Err(error) = self.ledger.settle_reaped(&entry.lease, measured) {
             if error != budget::Error::Invalid {
@@ -239,22 +266,27 @@ impl Session {
             self.stop();
             return Ok(Terminal::UnknownUsage);
         }
-        if self.stopped {
+        if drained {
             Ok(Terminal::Drained)
         } else {
             Ok(Terminal::Measured)
         }
     }
 
+    /// The owner has confirmed the cancelled reservation was never dispatched.
+    /// Inference still requires a session-wide stop.
     pub fn void_unstarted(&mut self, handle: &Handle) -> Result<(), Error> {
-        if !self.stopped || self.entry(handle)?.ticket.is_some() {
+        if !self.stopped && !handle.fixed_paper {
             return Err(Error::WrongPhase);
         }
-        let entry = self.entries.get(&handle.sequence).ok_or(Error::Foreign)?;
-        self.ledger
-            .void_unstarted(&entry.lease)
-            .map_err(Error::Budget)?;
-        self.entries.remove(&handle.sequence);
-        Ok(())
+        let entry = handle.entry(&self.entries)?;
+        match self.ledger.void_unstarted(&entry.lease) {
+            Ok(()) => {
+                self.entries.remove(&handle.sequence);
+                Ok(())
+            }
+            Err(budget::Error::WrongPhase) => Err(Error::WrongPhase),
+            Err(error) => Err(Error::Budget(error)),
+        }
     }
 }
