@@ -15,7 +15,7 @@ from threading import Event, Lock
 from uuid import uuid4
 from weakref import ref
 
-from . import analysis_controller as ac, analysis_export, analysis_intent, profiles
+from . import analysis_controller as ac, analysis_export, analysis_intent, orbit_trajectory, profiles
 from .owned_wait import finish_owned
 from .selected_csv import read_selected_csv, selection_identity
 from .temperature_engine import temperature_points
@@ -39,6 +39,7 @@ class AnalysisView:
         self.lock = Lock()
         self.controller = ac.AnalysisController(self.authorized)
         self.last = None
+        self.orbit_card = None
         self.pending = None
         self.rows = []
         row = Gtk.Box(spacing=6)
@@ -104,9 +105,9 @@ class AnalysisView:
         self.note = Gtk.Label(xalign=0, wrap=True)
         parent.append(self.note)
         self.note.set_text(tr(
-            "Local analysis · time_s,temperature_c · no model required",
-            "Yerel analiz · time_s,temperature_c · model gerekmez",
-            "Lokale Analyse · time_s,temperature_c · kein Modell erforderlich"))
+            "Local CSV · time_s,temperature_c or step,time,x,y · no model required",
+            "Yerel CSV · time_s,temperature_c veya step,time,x,y · model gerekmez",
+            "Lokale CSV · time_s,temperature_c oder step,time,x,y · kein Modell erforderlich"))
         self.refresh()
 
     def _clear_choices(self):
@@ -129,6 +130,10 @@ class AnalysisView:
     def target(self):
         choice = self.view_selector.get_active_id()
         return self.last if choice == "latest" else choice
+
+    @property
+    def has_results(self):
+        return self.last is not None or self.orbit_card is not None
 
     @staticmethod
     def _read_allowed(live):
@@ -222,6 +227,7 @@ class AnalysisView:
     def reset(self, *, read_access_lost=False):
         self.pending = None
         self._drop_dialog()
+        self._clear_orbit()
         self._clear_manuscript_evidence(read_access_lost=read_access_lost)
         with self.lock:
             self.context = None
@@ -244,11 +250,22 @@ class AnalysisView:
     def _lineage_readable(self, lineage):
         return all(self.authorized(self.context, "artifact_read", ident) for ident in lineage)
 
+    def _clear_orbit(self):
+        card, self.orbit_card = self.orbit_card, None
+        if card is not None:
+            with self.lock:
+                self.grants.discard(("artifact_read", card.selection_id))
+            if card.get_parent() is self.ui.log:
+                self.ui.log.remove(card)
+
     def refresh_result_scope(self):
-        if self.last is not None and not self._read_allowed(self.live_policy):
+        if self.has_results and not self._read_allowed(self.live_policy):
             self.reset(read_access_lost=True)
             self.ui.refresh()
             return
+        if self.orbit_card is not None and not self.authorized(
+                self.context, "artifact_read", self.orbit_card.selection_id):
+            self._clear_orbit()
         if self.manuscript_lineage and not self._lineage_readable(self.manuscript_lineage):
             self._clear_manuscript_evidence(read_access_lost=True)
         if self.paper_lineage and not self._lineage_readable(self.paper_lineage):
@@ -305,29 +322,45 @@ class AnalysisView:
         self.refresh()
         self.ui.refresh()
 
-    def _preview_selected(self, context, path, identity, language, speak):
-        live = self.live_policy
+    async def _read_snapshot(self, path, identity, allowed, prepare):
+        """One selected-file read, whose worker checks live scope and drains on Stop."""
         stop = Event()
+        started = Event()
 
-        def read_preview():
-            def allowed():
-                with self.lock:
-                    return self.context == context and self._read_allowed(live)
+        def read():
+            started.set()
             data = read_selected_csv(path, authorized=allowed, cancelled=stop.is_set,
                                      expected_identity=identity).data
-            preview = tuple(islice(temperature_points(data, cancelled=stop.is_set), 5))
+            def cancelled():
+                if not allowed():
+                    raise Hold("analysis_not_authorized")
+                return stop.is_set()
+            return prepare(data, cancelled)
+
+        def cancel():
+            stop.set()
+            return started.is_set()
+
+        return await self._dispatch_work(read, cancel)
+
+    def _preview_selected(self, context, path, identity, language, speak):
+        live = self.live_policy
+
+        def allowed():
+            with self.lock:
+                return self.context == context and self._read_allowed(live)
+
+        def preview_file(data, cancelled):
+            # The header offers an interpretation, never a claim about origin.
+            if orbit_trajectory.has_orbit_header(data):
+                return None, hashlib.sha256(data).hexdigest()
+            preview = tuple(islice(temperature_points(data, cancelled=cancelled), 5))
             return preview, hashlib.sha256(data).hexdigest()
 
         async def run(epoch):
             self.ui.session.check(epoch)
             self._matches(context)
-            worker = asyncio.create_task(asyncio.to_thread(read_preview))
-            try:
-                points, digest = await asyncio.shield(worker)
-            except asyncio.CancelledError:
-                stop.set()
-                await asyncio.gather(worker, return_exceptions=True)
-                raise
+            points, digest = await self._read_snapshot(path, identity, allowed, preview_file)
             self.ui.session.check(epoch)
             self._matches(context)
             self._review_file(context, epoch, path, identity, digest, points, language, speak)
@@ -341,16 +374,26 @@ class AnalysisView:
         title = self.tr("Review file", "Dosyayı incele", "Datei prüfen")
         dialog = Gtk.Dialog(title=title, transient_for=self.ui.win, modal=True)
         dialog.add_button(self.tr("Cancel", "İptal", "Abbrechen"), Gtk.ResponseType.CANCEL)
-        dialog.add_button(self.tr("Analyze file", "Dosyayı analiz et", "Datei analysieren"),
-                          Gtk.ResponseType.ACCEPT)
+        orbit = points is None
+        action = (self.tr("View as normalized orbit", "Normalize yörünge olarak göster",
+                          "Als normierte Bahn anzeigen") if orbit else
+                  self.tr("Analyze file", "Dosyayı analiz et", "Datei analysieren"))
+        dialog.add_button(action, Gtk.ResponseType.ACCEPT)
         dialog.set_default_response(Gtk.ResponseType.CANCEL)
         area = dialog.get_content_area()
         name = "".join(c if c.isprintable() else "�" for c in Path(path).name)
         area.append(Gtk.Label(label=name, wrap=True, xalign=0))
-        area.append(Gtk.Label(label=self.tr("First samples (up to 5). No analysis has started.",
-            "İlk ölçümler (en fazla 5). Analiz başlamadı.",
-            "Erste Messwerte (bis zu 5). Die Analyse wurde noch nicht gestartet."), wrap=True, xalign=0))
-        area.append(sample_table(points, title, ("time_s (s)", "temperature_c (°C)")))
+        if orbit:
+            area.append(Gtk.Label(label=self.tr(
+                "Interpret step,time,x,y as normalized trajectory samples? The file does not verify units or origin.",
+                "step,time,x,y normalize yörünge örnekleri olarak yorumlansın mı? Dosya birimleri veya kaynağı doğrulamaz.",
+                "step,time,x,y als normierte Bahnpunkte interpretieren? Die Datei belegt weder Einheiten noch Herkunft."),
+                wrap=True, xalign=0))
+        else:
+            area.append(Gtk.Label(label=self.tr("First samples (up to 5). No analysis has started.",
+                "İlk ölçümler (en fazla 5). Analiz başlamadı.",
+                "Erste Messwerte (bis zu 5). Die Analyse wurde noch nicht gestartet."), wrap=True, xalign=0))
+            area.append(sample_table(points, title, ("time_s (s)", "temperature_c (°C)")))
         self.dialog = dialog
 
         def validate():
@@ -381,13 +424,77 @@ class AnalysisView:
             except Hold as exc:
                 self.ui.set_state("ready", str(exc))
                 return
-            self.start_selected(path, language=language, speak=speak, identity=identity,
-                                expected_sha256=digest)
+            if orbit:
+                self._view_orbit(context, path, name, identity, digest)
+            else:
+                self.start_selected(path, language=language, speak=speak, identity=identity,
+                                    expected_sha256=digest)
 
         self.handler = dialog.connect("response", response)
         self.review_watch = self.GLib.timeout_add(500, check_live)
         self.refresh()
+        try:
+            validate()
+        except Hold as exc:
+            self._drop_dialog()
+            self.ui.set_state("ready", str(exc))
+            return
         dialog.present()
+
+    def _view_orbit(self, context, path, name, identity, digest):
+        from .orbit_card import orbit_card
+
+        grant = ("selected_csv_analysis", path)
+        def allowed():
+            return self.authorized(context, *grant)
+
+        def prepare(data, cancelled):
+            if hashlib.sha256(data).hexdigest() != digest:
+                raise Hold("csv_selection_changed")
+            samples = orbit_trajectory.parse_trajectory(data, cancelled=cancelled)
+            return samples, orbit_trajectory.trajectory_svg(samples, cancelled=cancelled)
+
+        async def publish(epoch):
+            self.ui.session.check(epoch)
+            self._matches(context)
+            with self.lock:
+                self.grants.add(grant)
+            try:
+                samples, svg = await self._read_snapshot(path, identity, allowed, prepare)
+                ident = uuid4().hex
+                card = orbit_card(self.tr, name, ident, digest, samples, self._texture(svg),
+                                  replacing=self.orbit_card is not None)
+                # GTK preparation can outlast the grant or the selected file.
+                self.ui.session.check(epoch)
+                self._matches(context)
+                if selection_identity(path, authorized=allowed) != identity:
+                    raise Hold("csv_selection_changed")
+                self._clear_orbit()
+                self.ui.session.check(epoch)
+                if not allowed():
+                    raise Hold("analysis_not_authorized")
+                with self.lock:
+                    self.grants.add(("artifact_read", ident))
+                self.orbit_card = card
+                self.ui.log.append(card)
+                self.ui.watch_local_results()
+                self.GLib.idle_add(self.ui.bottom)
+            finally:
+                with self.lock:
+                    self.grants.discard(grant)
+
+        async def run(epoch):
+            # Session.active retains its terminal exception. Leave private rows
+            # and the unpublished widget out of its traceback on denial.
+            try:
+                await publish(epoch)
+                return
+            except Hold as exc:
+                reason = str(exc)
+            raise Hold(reason)
+
+        self.ui.submit(run, label=self.tr("View normalized orbit", "Normalize yörüngeyi göster",
+                                          "Normierte Bahn anzeigen"))
 
     def start_selected(self, path, *, language=None, speak=False, identity=None, expected_sha256=None):
         """Start an explicitly authorized local analysis of the selected input."""
@@ -444,11 +551,16 @@ class AnalysisView:
                     entry.grab_focus_without_selecting()
             self.ui.session.active.add_done_callback(restore_focus)
 
-    async def _dispatch_job(self, job):
+    def _dispatch_job(self, job):
+        return self._dispatch_work(partial(self.controller.run_job, job),
+                                   partial(self.controller.discard_job, job))
+
+    @staticmethod
+    async def _dispatch_work(work, discard):
         # A pool can queue the callable, then fail to start another thread.
         # An existing thread must not open the CSV until submission succeeds.
         submitted = Event()
-        invoke = partial(copy_context().run, self.controller.run_job, job)
+        invoke = partial(copy_context().run, work)
 
         def run_if_submitted():
             submitted.wait()
@@ -469,7 +581,7 @@ class AnalysisView:
         try:
             return await asyncio.shield(worker)
         except asyncio.CancelledError:
-            if not self.controller.discard_job(job):
+            if not discard():
                 invoke = None
                 worker.cancel()  # Never claimed; it cannot start or affect a successor.
             await finish_owned(asyncio.gather(worker, return_exceptions=True))

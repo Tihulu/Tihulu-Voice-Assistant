@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+import math
+import unittest
+from xml.etree import ElementTree
+
+from tihulu_jarvis import orbit_trajectory as orbit
+from tihulu_jarvis.voice.m1 import Hold
+
+HEADER = b"step,time,x,y\n"
+
+
+def chart_points(samples):
+    svg = ElementTree.fromstring(orbit.trajectory_svg(samples))
+    line = svg.find("{http://www.w3.org/2000/svg}polyline")
+    return [tuple(map(float, pair.split(","))) for pair in line.attrib["points"].split()]
+
+
+class OrbitTrajectoryTests(unittest.TestCase):
+    def test_exact_schema_fortran_spelling_and_irregular_final_interval(self):
+        steps = [*range(0, 6201, 100), 6283]
+        # Synthetic coordinates, not reference-solver output.
+        data = b"\xef\xbb\xbfstep,time,x,y\r\n" + b"".join(
+            f"{step}, {step * .001:.16E}, -2.500E+000, 1.250E+000\r\n".encode() for step in steps)
+        samples = orbit.parse_trajectory(data)
+        self.assertEqual(len(samples), 64)
+        self.assertEqual([row[0] for row in samples], steps)
+        self.assertEqual(samples[-1], (6283, 6.283, -2.5, 1.25))
+        for header in (b"time_s,temperature_c", b"step,time,y,x", b"step,time,x,y,z", b" step,time,x,y"):
+            self.assertFalse(orbit.has_orbit_header(header + b"\n"))
+            with self.assertRaisesRegex(Hold, "csv_invalid_header"):
+                orbit.parse_trajectory(header + b"\n0,0,0,0")
+
+    def test_invalid_or_unbounded_rows_are_not_silently_truncated(self):
+        for rows in (b"", b"0,0,1", b"0,0,1,1,1", b"-1,0,1,1", b"1.0,0,1,1",
+                     b"0,0.0,NaN,2", b"1,1,0,1e999", b"0,1,2,\xff", b'0,1,2,"3',
+                     b"0,0,1,2\n0,1,2,3", b"0,0,1,2\n5,0,2,3"):
+            with self.subTest(rows=rows), self.assertRaises(Hold):
+                orbit.parse_trajectory(HEADER + rows)
+        with self.assertRaisesRegex(Hold, "csv_invalid_size"):
+            orbit.parse_trajectory(HEADER + b"1" * orbit.MAX_BYTES)
+        data = HEADER + b"".join(f"{n},{n},1,2\n".encode() for n in range(orbit.MAX_ROWS + 1))
+        with self.assertRaisesRegex(Hold, "csv_too_many_rows"):
+            orbit.parse_trajectory(data)
+        with self.assertRaisesRegex(Hold, "analysis_cancelled"):
+            orbit.parse_trajectory(HEADER + b"0,1,2,3", cancelled=lambda: True)
+
+    def test_equal_scale_orientation_row_order_and_open_endpoint(self):
+        samples = orbit.parse_trajectory(HEADER + b"0,0,4,-1\n1,1,5,0\n3,2,1,-1\n")
+        a, b, c = chart_points(samples)
+        self.assertGreater(b[0], a[0])
+        self.assertGreater(a[1], b[1])
+        self.assertAlmostEqual(b[0] - a[0], a[1] - b[1])
+        self.assertAlmostEqual(b[0] - c[0], 4 * (a[1] - b[1]))
+        self.assertEqual(a[1], c[1])
+        self.assertNotEqual(c, a)
+
+    def test_degenerate_subnormal_and_opposite_extreme_coordinates(self):
+        single, = chart_points(((0, 0, 4.0, 6.0),))
+        self.assertEqual(single, (160, 132))
+        flat = chart_points(((0, 0, 4.0, 6.0), (1, 1, 4.0, 6.0)))
+        self.assertEqual(flat, [single, single])
+        for delta in (5e-324, 1e-300, 1.79e308):
+            with self.subTest(delta=delta):
+                a, b = chart_points(((0, 0, -delta, -delta), (1, 1, delta, delta)))
+                self.assertEqual(b[0] - a[0], 220)
+                self.assertEqual(a[1] - b[1], 220)
+                self.assertTrue(all(map(math.isfinite, (*a, *b))))
+        vertical = chart_points(((0, 0, 1.79e308, 0), (1, 1, 1.79e308, 5e-324)))
+        self.assertEqual(vertical, [(160, 242), (160, 22)])
