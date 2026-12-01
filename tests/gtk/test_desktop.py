@@ -22,7 +22,7 @@ from functools import partial
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tihulu_jarvis import (a11y, agents, catalog_fetch, desktop, keys, market,
                            profiles, receipts, resources, settings, usage)
@@ -3111,6 +3111,53 @@ class AuditFilterUITests(AuditTrailUITests):
 
 
 class ReconnectTests(DesktopFixture):
+    def test_accepted_stream_shows_notice_across_rediscovery_until_end_conversation(self):
+        requests = []
+        models = b'{"data":[{"id":"fixture-chat"}]}'
+        queued = b'{"status":"queued"}'
+
+        def connect():
+            reader, writer = asyncio.StreamReader(), Mock(spec=asyncio.StreamWriter)
+
+            def respond(data):
+                head, body = data.split(b"\r\n\r\n", 1)
+                request = head.split(b"\r\n", 1)[0]
+                requests.append(request)
+                if request == b"GET /v1/models HTTP/1.1":
+                    reader.feed_data(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(models) + models)
+                else:
+                    self.assertEqual(request, b"POST /v1/chat/completions HTTP/1.1")
+                    self.assertIs(json.loads(body)["stream"], True)
+                    reader.feed_data(b"HTTP/1.1 202 Accepted\r\nLocation: /fixture-job\r\n"
+                                     b"Content-Type: application/json\r\nContent-Length: %d\r\n\r\n"
+                                     % len(queued) + queued)
+                reader.feed_eof()
+
+            writer.write.side_effect = respond
+            return reader, writer
+
+        self.jan.side_effect = Jan
+        notice = ("The provider accepted your message, but no complete reply is available. "
+                  "Reconnecting will not send it again.")
+        with patch.object(Jan, "_connect", side_effect=connect):
+            self.connect_model()
+            self.text("Merhaba!")
+            self.assertIn("jan_http_202", self.ui.status.get_text())
+            bubble = self.ui.log.get_last_child()
+            self.assertFalse(bubble.has_css_class("assistant"))
+            self.assertEqual(self.bubbles(), ["You\nMerhaba!", notice])
+            self.assertEqual(self.ui.session.history, ())
+            self.connect_model()
+            self.assertIs(self.ui.log.get_last_child(), bubble)
+            self.assertEqual(self.bubbles(), ["You\nMerhaba!", notice])
+            epoch = self.ui.session.epoch
+            self.click(self.ui.end)
+            self.assertGreater(self.ui.session.epoch, epoch)
+            self.assertEqual(self.bubbles(), [])
+            self.assertEqual(self.ui.session.history, ())
+        self.assertEqual(requests, [b"GET /v1/models HTTP/1.1", b"POST /v1/chat/completions HTTP/1.1",
+                                    b"GET /v1/models HTTP/1.1"])
+
     def test_reconnecting_after_a_lost_reply_does_not_repeat_the_post(self):
         for reply, reason in (("close", "jan_invalid_http"), ("silent", "jan_timeout"),
                               ("partial", "jan_timeout")):

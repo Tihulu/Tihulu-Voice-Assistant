@@ -19,10 +19,24 @@ LIMIT = 524288
 MAX_EVENTS = 4096
 MAX_TEXT = 32000
 AUTH_POLL = .25
+_HTTP_TEXT = re.compile(rb"[\t\x20-\x7e\x80-\xff]*")
+_TOKEN = rb"[!#$%&'*+.^_`|~0-9A-Za-z-]+"
+_CONTENT_CODINGS = re.compile(_TOKEN + rb"(?:[ \t]*,[ \t]*" + _TOKEN + rb")*")
+# Transfer extensions can carry parameters, including quoted commas. For an
+# acknowledgement only their header syntax matters; no decoder is invoked.
+_QUOTED = rb'"(?:[\t\x20-\x21\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\t\x20-\x7e\x80-\xff])*"'
+_PARAMETER = rb"[ \t]*;[ \t]*" + _TOKEN + rb"[ \t]*=[ \t]*(?:" + _TOKEN + rb"|" + _QUOTED + rb")"
+_TRANSFER_EXTENSION = rb"(?!chunked(?:[ \t;,]|$))" + _TOKEN + rb"(?:" + _PARAMETER + rb")*"
+_TRANSFER_CODINGS = re.compile(rb"(?:" + _TRANSFER_EXTENSION + rb"[ \t]*,[ \t]*)*(?:chunked|"
+                               + _TRANSFER_EXTENSION + rb")", re.I)
 
 
 class UnconfirmedReply(Hold):
     """The chat request was written, but a complete reply could not be read."""
+
+
+class AcceptedWithoutReply(Hold):
+    """A complete 202 head acknowledged the streaming POST; no chat reply is available."""
 
 
 @dataclass(slots=True, repr=False)
@@ -62,14 +76,19 @@ async def line(r, cap):
     return val[:-2]
 
 
-async def response_head(r):
+async def response_head(r, *, streaming_chat=False):
     """One HTTP parser for both reply modes; bounded framing and header bytes."""
-    status = re.fullmatch(rb"HTTP/1\.[01] ([0-9]{3})(?: [^\r\n]*)?", await line(r, 1024))
+    status = re.fullmatch(rb"HTTP/1\.[01] ([0-9]{3})(?: ([^\r\n]*))?", await line(r, 1024))
     if not status:
         raise Hold("jan_invalid_http")
-    if status[1] != b"200":
+    accepted = streaming_chat and status[1] == b"202"
+    if accepted:
+        if status[2] is None or not _HTTP_TEXT.fullmatch(status[2]):
+            raise Hold("jan_invalid_http")
+    elif status[1] != b"200":
         raise Hold("jan_http_" + status[1].decode("ascii"))
     headers, size, count = {}, 0, 0
+    name_pattern = _TOKEN if accepted else rb"[a-z0-9-]+"
     while True:
         field = await line(r, 4096)
         if not field:
@@ -78,18 +97,32 @@ async def response_head(r):
         count += 1
         k, colon, v = field.partition(b":")
         k = k.lower()
-        if size > 16384 or count > 128 or not colon or not re.fullmatch(rb"[a-z0-9-]+", k):
+        if size > 16384 or count > 128 or not colon or not re.fullmatch(name_pattern, k):
             raise Hold("jan_invalid_http")
-        if k in (b"content-length", b"transfer-encoding", b"content-encoding") and k in headers:
+        if accepted and not _HTTP_TEXT.fullmatch(v):
             raise Hold("jan_invalid_http")
-        headers[k] = v.strip()
+        if k in (b"content-length", b"transfer-encoding", b"content-encoding"):
+            if k in headers:
+                raise Hold("jan_invalid_http")
+            headers[k] = v.strip()
     length, enc = headers.get(b"content-length"), headers.get(b"transfer-encoding")
+    if length is not None and (not length.isdigit() or enc is not None):
+        raise Hold("jan_invalid_http")
+    if accepted:
+        # The complete head is the acknowledgement. No body decoding, job
+        # lookup or retry is needed, even if the body never arrives.
+        if enc is not None and not _TRANSFER_CODINGS.fullmatch(enc):
+            raise Hold("jan_invalid_http")
+        coding = headers.get(b"content-encoding")
+        if coding is not None and not _CONTENT_CODINGS.fullmatch(coding):
+            raise Hold("jan_invalid_http")
+        raise AcceptedWithoutReply("jan_http_202")
     if headers.get(b"content-encoding", b"identity").lower() != b"identity":
         raise Hold("jan_invalid_http")
-    if enc is not None and (enc.lower() != b"chunked" or length is not None):
+    if enc is not None and enc.lower() != b"chunked":
         raise Hold("jan_invalid_http")
     if length is not None:
-        if not re.fullmatch(rb"[0-9]{1,10}", length):
+        if len(length) > 10:
             raise Hold("jan_invalid_http")
         length = int(length)
         if length > LIMIT:
@@ -372,12 +405,15 @@ class Jan:
             except Hold as exc:
                 if deadline.remaining() <= 0:
                     raise
+                if isinstance(exc, AcceptedWithoutReply):
+                    # The notice must not retain the reader or queued job metadata.
+                    exc = exc.with_traceback(None)
                 attempt.outcome = exc
             finally:
                 w.close()
 
     async def _stream_body(self, r, on_delta):
-        length, chunked = await response_head(r)
+        length, chunked = await response_head(r, streaming_chat=True)
         parts = body_parts(r, length, chunked)
         lines = event_lines(parts)
         try:

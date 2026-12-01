@@ -23,7 +23,7 @@ from . import analysis_intent, local_actions
 from . import locks, search, states
 from . import market, profiles, settings
 from .voice import audio
-from .voice.jan import Jan, UnconfirmedReply
+from .voice.jan import AcceptedWithoutReply, Jan, UnconfirmedReply
 from .voice.m1 import Hold, SpeechRequest
 from .voice.session import Session
 
@@ -4345,15 +4345,26 @@ def create_window(app, loop, bridge=None):
                     # rejected turn must not retain a partial assistant reply.
                     self.growing.pop(answer, None)
                     if answer.get_parent() == self.log:
-                        if isinstance(exc, UnconfirmedReply) and epoch == self.session.epoch:
-                            answer.remove_css_class("assistant")
-                            answer.set_text(tr(
+                        notice = None
+                        if isinstance(exc, AcceptedWithoutReply):
+                            notice = tr(
+                                "The provider accepted your message, but no complete reply is available. "
+                                "Reconnecting will not send it again.",
+                                "Sağlayıcı mesajınızı kabul etti, ancak tam bir yanıt yok. "
+                                "Yeniden bağlanmak mesajınızı tekrar göndermez.",
+                                "Der Anbieter hat Ihre Nachricht angenommen, aber es liegt keine vollständige "
+                                "Antwort vor. Ihre Nachricht wird beim erneuten Verbinden nicht noch einmal gesendet.")
+                        elif isinstance(exc, UnconfirmedReply):
+                            notice = tr(
                                 "No complete reply was received. The provider may have received "
                                 "your message. Reconnecting will not send it again.",
                                 "Tam yanıt alınamadı. Sağlayıcı mesajınızı almış olabilir. "
                                 "Yeniden bağlanmak mesajınızı tekrar göndermez.",
                                 "Keine vollständige Antwort erhalten. Der Anbieter hat Ihre Nachricht "
-                                "möglicherweise erhalten. Beim erneuten Verbinden wird sie nicht noch einmal gesendet."))
+                                "möglicherweise erhalten. Beim erneuten Verbinden wird sie nicht noch einmal gesendet.")
+                        if notice is not None and epoch == self.session.epoch:
+                            answer.remove_css_class("assistant")
+                            answer.set_text(notice)
                         else:
                             answer.set_text("JARVIS\n")
                     raise
