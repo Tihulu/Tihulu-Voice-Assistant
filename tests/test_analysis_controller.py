@@ -2,11 +2,13 @@
 import hashlib
 import tempfile
 import unittest
+from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 from threading import Event, Thread
 from unittest.mock import patch
 
 from tihulu_jarvis import analysis_controller as ac
+from tihulu_jarvis import analysis_export
 from tihulu_jarvis.voice.m1 import Hold
 
 DATA = b"time_s,temperature_c\n0,20\n10,22\n20,24\n30,26\n40,28\n"
@@ -29,6 +31,12 @@ class AnalysisControllerTests(unittest.TestCase):
         ident = self.controller.analyze_selected(self.path, **kw)
         self.grants.add(("artifact_read", ident))
         return ident
+
+    def recolor(self, ident, color):
+        self.grants.add(("artifact_recolor", ident))
+        child = self.controller.recolor(ident, color=color)
+        self.grants.add(("artifact_read", child))
+        return child
 
     def test_exact_artifact_and_summary(self):
         ident = self.analyze()
@@ -64,6 +72,87 @@ class AnalysisControllerTests(unittest.TestCase):
             with self.assertRaisesRegex(Hold, "csv_selection_changed"):
                 self.analyze(expected_sha256=hashlib.sha256(b"different input").hexdigest())
             compute.assert_not_called()
+
+    def test_paper_evidence_uses_selected_lineage_and_exact_export_bytes(self):
+        root_id = self.analyze()
+        middle_id = self.recolor(root_id, "green")
+        selected_id = self.recolor(middle_id, "purple")
+        original = self.controller.get(root_id)
+        selected = self.controller.get(selected_id)
+        Path(self.path).write_bytes(DATA.replace(b"\n", b"\r\n"))
+        latest = self.controller.get(self.analyze(color="purple"))
+        self.assertEqual(latest.svg, selected.svg)
+        self.assertNotEqual(latest.series.input_sha256, original.series.input_sha256)
+        Path(self.path).unlink()
+        lineage = (root_id, middle_id, selected_id)
+        self.grants = {("artifact_read", ident) for ident in lineage}
+
+        with patch.object(self.controller, "_authorize", wraps=self.controller._authorize) as authorize:
+            evidence = self.controller.paper_evidence(selected_id)
+        self.assertEqual({call.args[1:] for call in authorize.call_args_list}, self.grants)
+        self.assertEqual(evidence.lineage, lineage)
+        self.assertIs(evidence.original, original)
+        self.assertIs(evidence.selected, selected)
+        self.assertEqual(evidence.original.series.input_sha256, hashlib.sha256(DATA).hexdigest())
+        expected_csv = (b"time_s,temperature_c\n0.0,20.0\n10.0,22.0\n"
+                        b"20.0,24.0\n30.0,26.0\n40.0,28.0\n")
+        self.assertEqual(evidence.data_csv, expected_csv)
+        self.assertEqual(evidence.data_sha256, hashlib.sha256(expected_csv).hexdigest())
+        self.assertEqual(evidence.selected.svg_sha256, hashlib.sha256(selected.svg).hexdigest())
+        with self.assertRaises(FrozenInstanceError):
+            evidence.lineage = ()
+
+        self.grants = {("artifact_read", root_id)}
+        root_only = self.controller.paper_evidence(root_id)
+        self.assertEqual(root_only.lineage, (root_id,))
+        self.assertIs(root_only.original, root_only.selected)
+
+    def test_paper_evidence_requires_live_read_on_every_link(self):
+        root = self.analyze()
+        middle = self.recolor(root, "green")
+        selected = self.recolor(middle, "orange")
+        for label, ident in (("original", root), ("middle", middle), ("selected", selected)):
+            with self.subTest(label), patch.object(
+                    self, "grants", self.grants - {("artifact_read", ident)}):
+                with self.assertRaisesRegex(Hold, "^analysis_not_authorized$"):
+                    self.controller.paper_evidence(selected)
+
+        encode = analysis_export.encode
+
+        def revoke_during_export(artifact, kind):
+            data = encode(artifact, kind)
+            self.grants.discard(("artifact_read", middle))
+            return data
+
+        with patch.object(analysis_export, "encode", side_effect=revoke_during_export):
+            with self.assertRaisesRegex(Hold, "^analysis_not_authorized$"):
+                self.controller.paper_evidence(selected)
+
+    def test_paper_evidence_rejects_broken_lineage_and_corrupt_svg(self):
+        root = self.analyze()
+        selected = self.recolor(root, "green")
+        other = self.analyze()
+        parent = self.controller.get(root)
+        child = self.controller.get(selected)
+        self.assertEqual(parent.series, self.controller.get(other).series)
+        artifacts = self.controller._artifacts
+        with patch.dict(artifacts):
+            del artifacts[root]
+            with self.assertRaisesRegex(Hold, "^analysis_artifact_not_found$"):
+                self.controller.paper_evidence(selected)
+        for label, key, invalid in (
+            ("cycle", root, replace(parent, parent_id=selected)),
+            ("wrong lookup ID", root, self.controller.get(other)),
+            ("unrelated equal series", selected, replace(child, parent_id=other)),
+            ("repeated task", selected, replace(child, task_id=parent.task_id)),
+            ("different engine", selected, replace(child, engine="other")),
+        ):
+            with self.subTest(label), patch.dict(artifacts, {key: invalid}):
+                with self.assertRaisesRegex(Hold, "^analysis_invalid_lineage$"):
+                    self.controller.paper_evidence(selected)
+        with patch.dict(artifacts, {selected: replace(child, svg=b"changed")}):
+            with self.assertRaisesRegex(Hold, "^export_digest_mismatch$"):
+                self.controller.paper_evidence(selected)
 
     def test_denies_unselected_file_before_io(self):
         with patch.object(ac, "read_selected_csv", side_effect=AssertionError("io")):
