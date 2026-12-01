@@ -2,6 +2,8 @@
 
 The local review covered 28 conversations and 472 ordered turns. The entries below summarize their project implications; numbers indicate review order, not original timestamps. See [the roadmap discussion](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/79) and [the UX evidence thread](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/667) for public follow-up.
 
+Of the 472 turns, 444 had an assistant answer and 28 had none. All 444 answered turns had a record of what was displayed; 421 also had the authored presentation source. The other 23 had the displayed structure only. These counts describe the selected conversation paths. They do not establish that every attachment, external preview or original file was collected. The later [OpenCode conversation](opencode-handoff.md) is a separate source.
+
 | No. | What must carry forward |
 |---:|---|
 | 1 | Voice and text must accomplish real work. The user can edit app and engine settings and change routes and modes. |

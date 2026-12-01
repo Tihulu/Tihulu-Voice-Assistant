@@ -41,6 +41,10 @@ These are separate branches, not capabilities verified in the #712 desktop packa
 
 ## Current handoff
 
+For the current decisions, test results, open questions and next owners, read the [OpenCode conversation handoff](opencode-handoff.md). The notes immediately below record the earlier checkpoint around #719; later sections preserve what changed.
+
+### Earlier checkpoint at #719
+
 - **Desktop:** The English 320×1000 packaged check passed at default and doubled text. The user can choose an earlier result before opening export. Physical COSMIC/Wayland, equipment and Orca speech after Stop have not been verified.
 - **Recovery:** At `b8fa661` a synthetic provider accepted one POST, assigned a job ID and dropped its reply before sending any bytes. A new desktop process using the same profile sent only a model-list GET on explicit reconnect: one chat POST in total, two model discoveries. The earlier turn, delivery notice and job ID did not reappear. [Packaged relaunch observation](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/79#issuecomment-7301630775). Recovering the same identified job remains open; cold-launch conversation selection and typed-turn retention remain owner decisions.
 - **Science and paper:** After reviewing a selected chart, its measurements and producer identities, the user can preview a table against manually entered TeX. Changing the draft invalidates the proposal even if undo restores the same bytes. Independently accepted producer and writer receipts, separately approved insertion and verified citations remain open. [Coordination handoff](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/79#issuecomment-7300959196) · [Receipt handoff](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/683#issuecomment-7301140669).
