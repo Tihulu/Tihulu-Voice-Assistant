@@ -21,7 +21,8 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install fixture packages in the disposable runner
-        run: python -m pip install --only-binary=:all: astropy==7.1.1 numpy==2.2.6
+        run: |
+          python -m pip install --only-binary=:all: astropy==7.1.1 numpy==2.2.6
       - name: Inspect the synthetic exposure with the cataloged adapter
         env:
           PYTHONPATH: experiments:src
