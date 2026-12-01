@@ -508,6 +508,8 @@ class AnalysisView:
 
     def display(self, artifact):
         """Main-thread only; decode the trusted engine's static SVG."""
+        from .temperature_table import sample_table
+
         Gtk = self.Gtk
         texture = self._texture(artifact.svg)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -525,6 +527,11 @@ class AnalysisView:
         picture.set_alternative_text(self.tr("Temperature versus time",
             "Sıcaklık-zaman grafiği", "Temperatur über Zeit"))
         box.append(picture)
+        caption = self.tr(
+            "Markers show the supplied samples. The line connects successive samples in time order.",
+            "Noktalar verilen ölçümleri gösterir. Çizgi ardışık ölçümleri zaman sırasıyla birleştirir.",
+            "Die Punkte zeigen die Messwerte. Die Linie verbindet aufeinanderfolgende Messwerte in zeitlicher Reihenfolge.")
+        box.append(Gtk.Label(label=caption, xalign=0, wrap=True))
         series = artifact.series
         detail = self.tr("Samples: %d · Duration: %.6g s · Change: %.6g °C",
                          "Ölçüm: %d · Süre: %.6g s · Değişim: %.6g °C",
@@ -548,6 +555,13 @@ class AnalysisView:
                 xalign=1, selectable=True)
             table.attach(label, 1, index, 1, 1)
         box.append(table)
+        name = self.tr("Temperature samples · view %d", "Sıcaklık ölçümleri · görünüm %d",
+                       "Temperaturmesswerte · Ansicht %d") % (len(self.rows) + 1)
+        box.append(Gtk.Label(label=name, xalign=0))
+        box.append(sample_table(series, name, (
+            self.tr("Time (s)", "Zaman (s)", "Zeit (s)"),
+            self.tr("Temperature (°C)", "Sıcaklık (°C)", "Temperatur (°C)"),
+        )))
         # Deliberately separate from Session.history, which may be sent to a
         # model on a later text turn. No implicit disclosure or export.
         self.ui.log.append(box)

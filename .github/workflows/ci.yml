@@ -113,6 +113,7 @@ jobs:
               "tihulu_jarvis/profiles.py", "tihulu_jarvis/market.py", "tihulu_jarvis/contracts.py",
               "tihulu_jarvis/transfer_http.py",
               "tihulu_jarvis/selected_csv.py", "tihulu_jarvis/temperature_engine.py",
+              "tihulu_jarvis/temperature_table.py",
               "tihulu_jarvis/analysis_controller.py", "tihulu_jarvis/analysis_ui.py",
               "tihulu_jarvis/analysis_intent.py", "tihulu_jarvis/analysis_export.py",
               "tihulu_jarvis/voice/__init__.py", "tihulu_jarvis/voice/m1.py",
@@ -153,7 +154,7 @@ jobs:
           grep -qE "^/usr/share/applications/io\\.github\\.Tihulu\\.Jarvis\\.desktop$" .release-work/deb-files.txt
           grep -qE "^/usr/share/icons/hicolor/scalable/apps/io\\.github\\.Tihulu\\.Jarvis\\.svg$" .release-work/deb-files.txt
           grep -qE "^/usr/share/tihulu-jarvis/launch\\.py$" .release-work/deb-files.txt
-          for module in desktop market profiles transfer_http selected_csv temperature_engine analysis_controller analysis_ui analysis_intent analysis_export; do
+          for module in desktop market profiles transfer_http selected_csv temperature_engine temperature_table analysis_controller analysis_ui analysis_intent analysis_export; do
             grep -qFx "/usr/share/tihulu-jarvis/python/tihulu_jarvis/$module.py" .release-work/deb-files.txt
           done
           if grep -qE '/venv/|/pyvenv.cfg$' .release-work/deb-files.txt; then
