@@ -5129,6 +5129,38 @@ class LocalAnalysisTests(DesktopFixture):
                 self.assertEqual([label.get_text() for label in control.list_mnemonic_labels()],
                                  [name])
 
+    def test_narrow_result_actions_scroll_to_focus_and_keep_draft(self):
+        artifact = self.analyze()
+        ui = self.ui
+        ui.entry.set_text("Unsent temperature question")
+        ui.entry.grab_focus()
+        original_focus = ui.win.get_focus()
+        page = ui.stack.get_visible_child()
+        self.assertIsInstance(page, Gtk.ScrolledWindow)
+        ui.win.set_default_size(420, 800)
+        self.until(lambda: ui.win.get_child().get_first_child().get_orientation() == Gtk.Orientation.VERTICAL)
+        ui.win.set_default_size(320, 640)
+        export = ui.analysis.export_button
+        self.until(lambda: export.get_parent().get_orientation() == Gtk.Orientation.VERTICAL)
+        self.assertIs(ui.win.get_focus(), original_focus)
+        horizontal = page.get_hadjustment()
+        self.assertLessEqual(horizontal.get_upper(), horizontal.get_page_size() + 1)
+        vertical = page.get_vadjustment()
+        def export_in_view():
+            y = export.translate_coordinates(page, 0, 0)[1]
+            return y >= 0 and y + export.get_height() <= page.get_height()
+
+        vertical.set_value(0)
+        self.until(lambda: not export_in_view())
+        self.assertTrue(export.grab_focus())
+        self.until(export_in_view)
+        self.assertGreater(vertical.get_value(), 0)
+        self.assertEqual(ui.entry.get_text(), "Unsent temperature question")
+        self.assertEqual(ui.analysis.last, artifact.id)
+        ui.win.set_default_size(1000, 800)
+        self.until(lambda: export.get_parent().get_orientation() == Gtk.Orientation.HORIZONTAL)
+        self.assertIs(ui.win.get_focus(), export)
+
     def test_hard_stop_removes_local_results(self):
         result = self.analyze()
         self.click(self.ui.quick_stop)

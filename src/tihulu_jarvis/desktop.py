@@ -257,7 +257,9 @@ def create_window(app, loop, bridge=None):
             self.stack.set_hexpand(True)
             workspace.append(self.stack)
             chat = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=10)
-            self.stack.add_titled(chat,"conversation",tr("Chat & Voice","Sohbet ve ses","Chat & Sprache"))
+            chat_page = Gtk.ScrolledWindow()
+            chat_page.set_child(chat)
+            self.stack.add_titled(chat_page,"conversation",tr("Chat & Voice","Sohbet ve ses","Chat & Sprache"))
             self.setup = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             chat.append(self.setup)
             self.setup_note = Gtk.Label(xalign=0, wrap=True)
@@ -267,7 +269,7 @@ def create_window(app, loop, bridge=None):
                 lambda: self.stack.set_visible_child_name("models"))
             self.setup_connect.set_halign(Gtk.Align.START)
             self.log = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-            self.scroll = Gtk.ScrolledWindow(vexpand=True)
+            self.scroll = Gtk.ScrolledWindow(vexpand=True, min_content_height=120)
             self.scroll.set_child(self.log)
             chat.append(self.scroll)
             self.result_actions_slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -313,14 +315,16 @@ def create_window(app, loop, bridge=None):
             entryrow = Gtk.Box(spacing=8)
             self.entry = Gtk.Entry(hexpand=True,placeholder_text=tr("Write a message…","Bir mesaj yaz…","Nachricht schreiben…"))
             entryrow.append(self.entry)
+            send_actions = Gtk.Box(spacing=8)
+            entryrow.append(send_actions)
             self.disclosure_note = Gtk.Label(xalign=0, wrap=True)
             chat.append(self.disclosure_note)
-            self.send = self.button(entryrow,tr("Send","Gönder","Senden"),self.send_text)
-            self.attach = self.button(entryrow,tr("Attach a file","Dosya ekle","Datei anhängen"),self.attach_file)
+            self.send = self.button(send_actions,tr("Send","Gönder","Senden"),self.send_text)
+            self.attach = self.button(send_actions,tr("Attach a file","Dosya ekle","Datei anhängen"),self.attach_file)
             self.entry.connect("activate",lambda *_:self.send_text())
             self.entry.connect("changed", lambda *_: self.refresh_send())
             self.attachment_note = Gtk.Label(xalign=0, wrap=True)
-            self.talk = self.button(entryrow, tr("Talk", "Konuş", "Sprechen"), self.voice)
+            self.talk = self.button(send_actions, tr("Talk", "Konuş", "Sprechen"), self.voice)
             chat.append(entryrow)
             chat.append(self.attachment_note)
             self.attachment = None
@@ -485,11 +489,12 @@ def create_window(app, loop, bridge=None):
             self.analysis = AnalysisView(self, toolbox, Gtk, GLib, tr, lang,
                                          result_parent=self.result_actions_slot)
             self.chat_files = ChatFiles(self, toolbox, self.result_actions_slot, Gtk, tr)
-            self.bind_responsive_layout(nav_scroll, top, connection, queue_controls)
+            self.bind_responsive_layout(nav_scroll, top, connection, queue_controls, chat,
+                                        (send_actions, entryrow, *self.analysis.action_rows))
             self.refresh()
             self.win.present()
 
-        def bind_responsive_layout(self, nav_scroll, header, connection, queue_controls):
+        def bind_responsive_layout(self, nav_scroll, header, connection, queue_controls, chat, chat_rows):
             from gi.repository import Gio
 
             stack, menu = self.stack, self.page_menu
@@ -528,7 +533,17 @@ def create_window(app, loop, bridge=None):
                     header.set_orientation(orientation)
                     header.reorder_child_after(queue_controls, None if narrow_header else connection)
                 available = content_width - stack.get_parent().get_spacing()
-                compact = available < stack.measure(horizontal, -1).minimum + 2 * sidebar_width
+                page_width = max(stack.measure(horizontal, -1).minimum, chat.measure(horizontal, -1).minimum)
+                compact = available < page_width + 2 * sidebar_width
+                chat_width = content_width if compact else available - sidebar_width
+                # Stack controls before the entry loses its usable typing
+                # space. Keep the same widgets in their original tab order.
+                for row in chat_rows:
+                    children = [child for child in row if child.get_visible()]
+                    desired = sum(child.measure(horizontal, -1).natural for child in children)
+                    desired += row.get_spacing() * max(0, len(children) - 1)
+                    orientation = Gtk.Orientation.VERTICAL if chat_width < desired else horizontal
+                    row.set_orientation(orientation)
                 if compact == menu.get_visible():
                     return
                 focus = self.win.get_focus()
