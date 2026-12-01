@@ -99,24 +99,28 @@ def _validate_codings(fields, *, transfer):
     # a comma, so consume parameters before looking for the next separator.
     value = b",".join(fields)
     pos = 0
-    while True:
+    seen = False
+    chunked = False
+    while pos < len(value):
         coding = _CODING.match(value, pos)
-        if not coding:
-            raise Hold("jan_invalid_http")
-        pos = coding.end()
-        if transfer and coding[0].lower() == b"chunked":
-            if pos != len(value):  # Must be final, once, without parameters.
+        if coding:
+            if chunked:  # The last nonempty item must be the chunked coding.
                 raise Hold("jan_invalid_http")
-            return
-        if transfer:
-            while param := _PARAMETER.match(value, pos):
-                pos = param.end()
-        if pos == len(value):
-            return
+            seen = True
+            pos = coding.end()
+            chunked = transfer and coding[0].lower() == b"chunked"
+            if transfer and not chunked:
+                while param := _PARAMETER.match(value, pos):
+                    pos = param.end()
+            if pos == len(value):
+                break
+        # Ignore empty list members in this already size-limited head.
         comma = _COMMA.match(value, pos)
         if not comma:
             raise Hold("jan_invalid_http")
         pos = comma.end()
+    if not seen:
+        raise Hold("jan_invalid_http")
 
 
 async def _accepted_head(r, minor_version):

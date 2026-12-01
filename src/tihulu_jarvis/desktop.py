@@ -4331,14 +4331,20 @@ def create_window(app, loop, bridge=None):
                 self.bubble("You",message.content)
                 self.set_state("thinking")
                 answer=self.bubble("JARVIS","")
+                receiving_deltas = True
                 def grow(piece):
-                    if epoch == self.session.epoch:
+                    if receiving_deltas and epoch == self.session.epoch:
                         self.extend(answer,"JARVIS",piece)
                 try:
-                    result,_=await self.session.reply(text,backend,
-                                                      epoch,on_delta=grow,route=route,
-                                                      attachment=item,model=self.cfg["llm"],
-                                                      authorize=permitted)
+                    try:
+                        result,_=await self.session.reply(text,backend,
+                                                          epoch,on_delta=grow,route=route,
+                                                          attachment=item,model=self.cfg["llm"],
+                                                          authorize=permitted)
+                    finally:
+                        # A synchronous label notification can flush a buffered
+                        # delta while a rejected turn is clearing its reply.
+                        receiving_deltas = False
                     self.session.check(epoch)
                 except (Hold, asyncio.CancelledError) as exc:
                     # Earlier authorized deltas cannot be unseen, but a

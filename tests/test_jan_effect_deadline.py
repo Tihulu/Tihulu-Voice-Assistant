@@ -158,6 +158,10 @@ class JanEffectDeadlineTests(unittest.IsolatedAsyncioTestCase):
                  b'Transfer-Encoding: fixture; note="x,\\"y"\r\nTransfer-Encoding: CHUNKED\r\n\r\n', True),
                 ("joined coding lists", status + b"Content-Encoding: gzip, br\r\n"
                  b'Transfer-Encoding: fixture; note="x,\\"y", CHUNKED\r\n\r\n', True),
+                ("empty list members", status + b"Content-Encoding: , gzip, , br,\r\n"
+                 b"Transfer-Encoding: , gzip, , chunked, ,\r\n\r\n", True),
+                ("no real coding", status + b"Content-Encoding: , ,\r\n\r\n", False),
+                ("coding after chunked and empty members", status + b"Transfer-Encoding: chunked, , gzip\r\n\r\n", False),
                 ("HTTP/1.0 transfer coding", b"HTTP/1.0 202 Accepted\r\nTransfer-Encoding: chunked\r\n\r\n", False),
                 ("large unread body", status + b"Content-Length: 98765432109\r\n\r\n", True),
                 ("partial status", b"HTTP/1.1 202 Accept", False),

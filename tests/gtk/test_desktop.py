@@ -3111,6 +3111,39 @@ class AuditFilterUITests(AuditTrailUITests):
 
 
 class ReconnectTests(DesktopFixture):
+    def test_completed_or_rejected_turn_retires_its_delta_callback(self):
+        self.connect_model()
+        flushes, later = [], []
+
+        async def incomplete(_messages, on_delta):
+            label = self.ui.log.get_last_child()
+            on_delta("Visible partial")
+            def flush_on_clear(widget, _property):
+                if widget.get_text() == "JARVIS\n":
+                    widget.disconnect_by_func(flush_on_clear)
+                    flushes.append(True)
+                    on_delta("Buffered partial")
+            label.connect("notify::label", flush_on_clear)
+            raise UnconfirmedReply("jan_invalid_response")
+
+        self.backend.chat = incomplete
+        self.text("Hello")
+        self.assertEqual(flushes, [True])
+        label = self.ui.log.get_last_child()
+        self.assertTrue(label.get_text().startswith("No complete reply was received."))
+        self.assertNotIn(label, self.ui.growing)
+        self.assertEqual(self.ui.session.history, ())
+
+        async def complete(_messages, on_delta):
+            later.append(on_delta)
+            on_delta("Finished")
+            return "Finished"
+
+        self.backend.chat = complete
+        self.text("Hello again")
+        later[0](" obsolete delta")
+        self.assertEqual(self.ui.log.get_last_child().get_text(), "JARVIS\nFinished")
+
     def test_notice_rechecks_turn_and_label_after_css_notification(self):
         self.connect_model()
         for error in (AcceptedWithoutReply("jan_http_202"), UnconfirmedReply("jan_invalid_http")):
