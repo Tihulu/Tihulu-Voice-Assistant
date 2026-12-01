@@ -92,6 +92,15 @@ from its CSV. Each pair must match the measured values, including the sign of
 zero. The proposed source stays in memory. This path does not issue Rust
 receipts or give permission to change the manuscript.
 
+For a selected CSV or a recolor, the desktop now assigns the producer's job
+ID before placing the work on a thread. The reservation binds the reviewed
+file identity or digest, or the exact parent publication, along with the
+requested language and color. The worker must claim that same reservation
+and recheck the grant before opening the input or rendering. Cancelling a
+queued job makes it unusable; a worker that already started must finish
+cleanup before a new one can take its slot. The result carries the original
+job ID. This is a desktop job identity, not a Rust acceptance record.
+
 ## Citation Assistant — individual review and style control
 Scan the selected manuscript revision for potentially unsupported claims,
 methods/software/data acknowledgements, numerical assertions, unresolved

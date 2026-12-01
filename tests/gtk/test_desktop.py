@@ -5291,7 +5291,7 @@ class LocalAnalysisTests(DesktopFixture):
     def test_csv_review_needs_explicit_confirmation(self):
         view = self.ui.analysis
         path = self.fixture()
-        with patch.object(view.controller, "analyze_selected", wraps=view.controller.analyze_selected) as analyze:
+        with patch.object(view.controller, "run_job", wraps=view.controller.run_job) as analyze:
             review = self.review_csv(path)
             analyze.assert_not_called()
             table = review.get_content_area().get_last_child().get_child()
@@ -5312,13 +5312,126 @@ class LocalAnalysisTests(DesktopFixture):
             self.assertEqual(len(view.rows), 1)
             self.assertEqual(view.controller.get(view.last).series.mean_c, 24)
 
+    def test_csv_and_recolor_queue_the_jobs_that_publish_the_selected_artifacts(self):
+        from tihulu_jarvis.selected_csv import selection_identity
+
+        view = self.ui.analysis
+        path = str(self.fixture())
+        digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        identity = selection_identity(path, authorized=lambda: True)
+        scheduled = []
+        run_in_executor = self.loop.run_in_executor
+
+        def enqueue(executor, callback, *args):
+            job = view.controller._active
+            self.assertTrue(view.authorized(view.context, job.action, job.target))
+            scheduled.append(job)
+            return run_in_executor(executor, callback, *args)
+
+        with patch.object(self.loop, "run_in_executor", new=enqueue), \
+                patch.object(view.controller, "run_job", wraps=view.controller.run_job) as run_job:
+            view.start_selected(path, language="de", identity=identity, expected_sha256=digest)
+            self.until(lambda: not self.ui.busy)
+            self.assert_no_failed_turn()
+            root = view.controller.get(view.last)
+            view.color.set_active_id("green")
+            self.click(view.recolor_button)
+            self.until(lambda: not self.ui.busy)
+            self.assert_no_failed_turn()
+            child = view.controller.get(view.last)
+        first, second = scheduled
+        self.assertEqual([call.args for call in run_job.call_args_list], [(first,), (second,)])
+        self.assertEqual((first.action, first.target, first.expected_identity, first.expected_sha256),
+                         ("selected_csv_analysis", path, identity, digest))
+        self.assertEqual((root.task_id, root.language, root.color), (first.id, "de", first.color))
+        self.assertEqual((second.action, second.target), ("artifact_recolor", root.id))
+        self.assertIs(second.parent(), root)
+        self.assertEqual((child.task_id, child.parent_id, child.color, child.language),
+                         (second.id, root.id, "green", second.language))
+
+    def test_executor_cancellation_and_submission_failure_release_exact_job_and_grant(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from tihulu_jarvis import analysis_controller as ac
+
+        view = self.ui.analysis
+        path = str(self.fixture())
+        gate = Event()
+        submitted = []
+        run_in_executor = self.loop.run_in_executor
+        with ThreadPoolExecutor(max_workers=1) as pool, patch.object(ac, "read_selected_csv") as read:
+            pool.submit(gate.wait, 10)
+
+            def enqueue(_executor, func, *args):
+                submitted.append(view.controller._active)
+                return run_in_executor(pool, func, *args)
+
+            try:
+                with patch.object(self.loop, "run_in_executor", new=enqueue):
+                    view.start_selected(path)
+                    self.until(lambda: submitted)
+                    self.assertTrue(view.controller.busy)
+                    self.ui.session.active.cancel()
+                    self.until(lambda: not self.ui.busy)
+                    self.assertTrue(self.ui.session.active.cancelled())
+                    self.assertFalse(view.controller.busy)
+                    self.assertFalse(view.grants)
+            finally:
+                gate.set()
+            with self.assertRaisesRegex(Hold, "analysis_cancelled"):
+                view.controller.run_job(submitted[0])
+
+            with patch.object(self.loop, "run_in_executor", side_effect=RuntimeError("submission failed")):
+                view.start_selected(path)
+                self.until(lambda: not self.ui.busy)
+                self.assertEqual(str(self.ui.session.active.exception()), "submission failed")
+            self.assertFalse(view.controller.busy)
+            self.assertFalse(view.grants)
+            self.assertFalse(view.controller._artifacts)
+            read.assert_not_called()
+
+    def test_pool_that_queues_work_then_raises_cannot_read_or_publish(self):
+        from concurrent.futures import ThreadPoolExecutor, wait
+        from threading import Event
+        from tihulu_jarvis import analysis_controller as ac
+
+        view = self.ui.analysis
+        path = str(self.fixture())
+        entered = Event()
+        queued = []
+        with ThreadPoolExecutor(max_workers=1) as pool, \
+                patch.object(ac, "read_selected_csv", wraps=ac.read_selected_csv) as read:
+            def submit_then_raise(_executor, callback, *args):
+                def orphan():
+                    entered.set()
+                    return callback(*args)
+
+                queued.append(pool.submit(orphan))
+                self.assertTrue(entered.wait(3))
+                # Let the existing pool thread run while submit is still
+                # on the stack, as when starting an additional thread fails.
+                wait(queued, timeout=.15)
+                raise RuntimeError("thread start failed after enqueue")
+
+            with patch.object(self.loop, "run_in_executor", new=submit_then_raise):
+                view.start_selected(path)
+                self.until(lambda: not self.ui.busy)
+            self.assertEqual(str(self.ui.session.active.exception()), "thread start failed after enqueue")
+            self.assertEqual(len(queued), 1)
+            queued[0].result(timeout=3)
+            read.assert_not_called()
+        self.assertFalse(view.controller.busy)
+        self.assertFalse(view.controller._artifacts)
+        self.assertFalse(view.rows)
+        self.assertFalse(view.grants)
+
     def test_csv_review_cannot_confirm_a_replaced_selection(self):
         view = self.ui.analysis
         path = self.fixture()
         review = self.review_csv(path)
         path.rename(path.with_suffix(".old"))
         path.write_text("time_s,temperature_c\n0,99\n")
-        with patch.object(view.controller, "analyze_selected") as analyze:
+        with patch.object(view.controller, "run_job") as analyze:
             review.response(Gtk.ResponseType.ACCEPT)
             self.assertFalse(self.ui.busy)
             analyze.assert_not_called()
@@ -5336,7 +5449,7 @@ class LocalAnalysisTests(DesktopFixture):
         self.ui.activate_profile(profile.id)
         self.ui.entry.set_text("Draft with a temperature question")
         with patch.object(profiles.time, "time", side_effect=lambda: clock[0]), \
-                patch.object(view.controller, "analyze_selected") as analyze:
+                patch.object(view.controller, "run_job") as analyze:
             review = self.review_csv(self.fixture())
             review.response(Gtk.ResponseType.ACCEPT)
             clock[0] += 120
@@ -5355,7 +5468,7 @@ class LocalAnalysisTests(DesktopFixture):
         self.ui.store.save(profile)
         self.ui.activate_profile(profile.id)
         with patch.object(profiles.time, "time", side_effect=lambda: clock[0]), \
-                patch.object(view.controller, "analyze_selected") as analyze:
+                patch.object(view.controller, "run_job") as analyze:
             review = self.review_csv(self.fixture())
             clock[0] += 120
             self.until(lambda: view.dialog is None)
@@ -5577,7 +5690,7 @@ class LocalAnalysisTests(DesktopFixture):
         other = self.analyze(other_file)
         ui.entry.set_text("Draft about the earlier chart")
 
-        with patch.object(view.controller, "analyze_selected") as analyze, \
+        with patch.object(view.controller, "run_job") as analyze, \
                 patch.object(view, "save_selected") as save:
             self.click(view.paper_button)
             dialog = view.dialog
@@ -5821,7 +5934,7 @@ class LocalAnalysisTests(DesktopFixture):
         self.assertEqual(view.manuscript_lineage, (a.id, purple.id))
         self.assertEqual(contents(paper.diff), "")
         self.assertEqual(contents(paper.source), base)
-        with patch.object(view.controller, "analyze_selected") as compute, \
+        with patch.object(view.controller, "run_job") as compute, \
                 patch.object(view, "save_selected") as save:
             self.click(paper.preview_button)
             proposal = contents(paper.diff)
@@ -5933,8 +6046,7 @@ class LocalAnalysisTests(DesktopFixture):
 
         path_b = path_a.with_name("second.csv")
         path_b.write_bytes(b"time_s,temperature_c\n0,50\n5,40\n")
-        with patch.object(view.controller, "analyze_selected",
-                          wraps=view.controller.analyze_selected) as compute:
+        with patch.object(view.controller, "run_job", wraps=view.controller.run_job) as compute:
             b = self.analyze(path_b)
             self.assertEqual(b.series.mean_c, 45)
             self.assertEqual(ui.entry.get_text(), "Unsent draft about A")

@@ -7,6 +7,8 @@ all grants; a model cannot call these entry points.
 import asyncio
 import hashlib
 import time
+from concurrent.futures import Future
+from contextvars import copy_context
 from itertools import islice
 from pathlib import Path
 from threading import Event, Lock
@@ -14,6 +16,7 @@ from uuid import uuid4
 from weakref import ref
 
 from . import analysis_controller as ac, analysis_export, analysis_intent, profiles
+from .owned_wait import finish_owned
 from .selected_csv import read_selected_csv, selection_identity
 from .temperature_engine import temperature_points
 from .voice import audio
@@ -397,9 +400,9 @@ class AnalysisView:
             if identity is None:
                 identity = selection_identity(path, authorized=lambda: self._selection_allowed(context))
             self._start(context, "selected_csv_analysis", path,
-                        lambda color: self.controller.analyze_selected(
+                        lambda color: self.controller.selected_job(
                             path, color=color, language=language or self.language,
-                             expected_identity=identity, expected_sha256=expected_sha256),
+                            expected_identity=identity, expected_sha256=expected_sha256),
                         speak=speak)
         except Hold as exc:
             self.ui.set_state("ready", str(exc))
@@ -411,18 +414,18 @@ class AnalysisView:
             context = self._activate()
             parent = self.target
             self._start(context, "artifact_recolor", parent,
-                        lambda color: self.controller.recolor(
+                        lambda color: self.controller.recolor_job(
                             parent, color=color, language=self.language))
         except Hold as exc:
             self.ui.set_state("ready", str(exc))
 
-    def _start(self, context, action, target, work, *, speak=False):
+    def _start(self, context, action, target, prepare, *, speak=False):
         color = self.color.get_active_id()
         if color not in ac.COLORS:
             raise Hold("chart_invalid_color")
 
         async def run(epoch):
-            await self._execute(epoch, context, action, target, work, color, speak)
+            await self._execute(epoch, context, action, target, prepare, color, speak)
 
         self.ui.turn_note = self.tr("Local CSV analysis", "Yerel CSV analizi",
                                     "Lokale CSV-Analyse")
@@ -441,7 +444,31 @@ class AnalysisView:
                     entry.grab_focus_without_selecting()
             self.ui.session.active.add_done_callback(restore_focus)
 
-    async def _execute(self, epoch, context, action, target, work, color, speak):
+    async def _dispatch_job(self, job):
+        # A pool can queue the callable, then fail to start another thread.
+        # An existing thread must not open the CSV until submission succeeds.
+        submitted = Future()
+
+        def run_if_submitted():
+            if submitted.result():
+                return self.controller.run_job(job)
+
+        loop = asyncio.get_running_loop()
+        try:
+            worker = loop.run_in_executor(None, copy_context().run, run_if_submitted)
+        except BaseException:
+            submitted.set_result(False)
+            raise
+        submitted.set_result(True)
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            if not self.controller.discard_job(job):
+                worker.cancel()  # Never claimed; it cannot start or affect a successor.
+            await finish_owned(asyncio.gather(worker, return_exceptions=True))
+            raise
+
+    async def _execute(self, epoch, context, action, target, prepare, color, speak):
         grant = (action, target)
         self.ui.session.check(epoch)
         self._matches(context)
@@ -449,16 +476,8 @@ class AnalysisView:
             self.grants.add(grant)
         try:
             self.ui.set_state("thinking")
-            worker = asyncio.create_task(asyncio.to_thread(work, color))
-            try:
-                ident = await asyncio.shield(worker)
-            except asyncio.CancelledError:
-                self.cancel()
-                try:
-                    await worker
-                except Exception:
-                    pass
-                raise
+            with prepare(color) as job:
+                ident = await self._dispatch_job(job)
             self.ui.session.check(epoch)
             self._matches(context)
             with self.lock:
@@ -586,7 +605,7 @@ class AnalysisView:
             return
         parent = self.target
         await self._execute(epoch, context, "artifact_recolor", parent,
-            lambda color: self.controller.recolor(
+            lambda color: self.controller.recolor_job(
                 parent, color=color, language=intent.language), intent.color, True)
 
     def open_pending(self, epoch):

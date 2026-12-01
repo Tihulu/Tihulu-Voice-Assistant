@@ -5,9 +5,11 @@ A trusted UI owns context and the live authorization callback. Workers may
 compute on a selected snapshot, but only the active task may publish. The UI
 must obtain results through get() again when displaying a queued event.
 """
+from contextlib import contextmanager
 from dataclasses import dataclass
-from threading import Event, RLock
+from threading import RLock
 from uuid import uuid4
+from weakref import ReferenceType, ref
 import hashlib
 
 from .selected_csv import read_selected_csv
@@ -85,12 +87,18 @@ class PaperEvidence:
         return self.selected.measurement_output
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True, eq=False, repr=False)
 class _Job:
     id: str
     context: Context
     generation: int
-    stop: Event
+    action: str
+    target: str
+    color: str
+    language: str
+    expected_identity: tuple | None
+    expected_sha256: str | None
+    parent: ReferenceType | None
 
 
 def _summary(series, language):
@@ -121,7 +129,10 @@ class AnalysisController:
         self._lock = RLock()
         self._context = None
         self._generation = 0
+        # Revoking publication drops _active immediately. A worker that has
+        # already started keeps its slot until it leaves run_job.
         self._active = None
+        self._running_job = None
         self._artifacts = {}
 
     def activate(self, context):
@@ -135,8 +146,7 @@ class AnalysisController:
 
     def _invalidate(self):
         self._generation += 1
-        if self._active is not None:
-            self._active.stop.set()
+        self._active = None
         self._artifacts.clear()
         self._context = None
 
@@ -147,15 +157,21 @@ class AnalysisController:
     def cancel(self):
         """Cancel only this controller's current job, preserving prior results."""
         with self._lock:
-            if self._active is not None:
-                self._active.stop.set()
-                return True
-            return False
+            was_busy = self.busy
+            self._active = None
+            return was_busy
+
+    def discard_job(self, job):
+        """Stop just this job. Return True if its worker still needs to drain."""
+        with self._lock:
+            if self._active is job:
+                self._active = None
+            return job is not None and self._running_job is job
 
     @property
     def busy(self):
         with self._lock:
-            return self._active is not None
+            return self._active is not None or self._running_job is not None
 
     def _require_mode(self):
         if self._context is None or self._context.mode != "LOCAL_ONLY":
@@ -170,42 +186,54 @@ class AnalysisController:
         if allowed is not True:
             raise Hold("analysis_not_authorized")
 
-    def _begin(self, action, target, color, language):
+    @contextmanager
+    def _job_scope(self, action, target, color, language, identity=None, digest=None):
+        if not isinstance(target, str):
+            reason = "csv_invalid_selection" if action == "selected_csv_analysis" else "analysis_artifact_not_found"
+            raise Hold(reason)
         if not isinstance(color, str) or color not in COLORS:
             raise Hold("chart_invalid_color")
         if not isinstance(language, str) or language not in LANGUAGES:
             raise Hold("analysis_invalid_language")
         with self._lock:
             self._allow(action, target)
-            if self._active is not None:
+            if self.busy:
                 raise Hold("analysis_busy")
             if len(self._artifacts) >= MAX_ARTIFACTS:
                 raise Hold("analysis_artifact_limit")
-            job = _Job(uuid4().hex, self._context, self._generation, Event())
+            if identity is not None and (
+                    type(identity) is not tuple or len(identity) != 6
+                    or any(type(value) is not int for value in identity)):
+                raise Hold("csv_selection_changed")
+            if digest is not None and (
+                    type(digest) is not str or len(digest) != 64
+                    or any(c not in "0123456789abcdef" for c in digest)):
+                raise Hold("csv_selection_changed")
+            parent = ref(self.get(target)) if action == "artifact_recolor" else None
+            job = _Job(uuid4().hex, self._context, self._generation,
+                       action, target, color, language, identity, digest, parent)
             self._active = job
-            return job
+        try:
+            yield job
+        finally:
+            self.discard_job(job)
 
-    def _check(self, job, action, target):
+    def _check(self, job):
         with self._lock:
-            if (self._active is not job or job.stop.is_set()
+            if (self._active is not job
                     or self._generation != job.generation
                     or self._context != job.context):
                 raise Hold("analysis_cancelled")
-            self._allow(action, target)
-            if action == "artifact_recolor":
-                self._allow("artifact_read", target)
+            self._allow(job.action, job.target)
+            if job.action == "artifact_recolor":
+                self._allow("artifact_read", job.target)
         return False
 
-    def _finish(self, job):
-        with self._lock:
-            if self._active is job:
-                self._active = None
-
-    def _publish(self, job, action, target, series, color, language, parent):
+    def _publish(self, job, series, parent):
         from .analysis_export import normalized_csv
 
-        check = lambda: self._check(job, action, target)
-        svg = render_svg(series, color=color, cancelled=check)
+        check = lambda: self._check(job)
+        svg = render_svg(series, color=job.color, cancelled=check)
         ident = uuid4().hex
         if parent is None:
             data = normalized_csv(series)
@@ -215,34 +243,60 @@ class AnalysisController:
             if not isinstance(output, MeasurementOutput) or not output.matches(parent):
                 raise Hold("analysis_invalid_lineage")
         result = Artifact(ident, job.id, parent.id if parent else None, ENGINE_VERSION,
-                          series, color, svg, hashlib.sha256(svg).hexdigest(),
-                          language, _summary(series, language), output)
+                          series, job.color, svg, hashlib.sha256(svg).hexdigest(),
+                          job.language, _summary(series, job.language), output)
         with self._lock:
-            self._check(job, action, target)
+            self._check(job)
             # The commit and invalidation are ordered by the same lock.
             self._artifacts[result.id] = result
             return result.id
 
-    def analyze_selected(self, path, *, color="blue", language="en", expected_identity=None,
-                         expected_sha256=None):
-        """Only the trusted picker supplies path. Return an opaque artifact ID."""
-        if not isinstance(path, str):
+    def selected_job(self, path, *, color="blue", language="en", expected_identity=None,
+                     expected_sha256=None):
+        """Reserve a reviewed input before dispatch; a path alone cannot pin queued work."""
+        if expected_identity is None and expected_sha256 is None:
             raise Hold("csv_invalid_selection")
-        action = "selected_csv_analysis"
-        job = self._begin(action, path, color, language)
+        return self._job_scope("selected_csv_analysis", path, color, language,
+                               expected_identity, expected_sha256)
+
+    def recolor_job(self, artifact_id, *, color, language="en"):
+        return self._job_scope("artifact_recolor", artifact_id, color, language)
+
+    def run_job(self, job):
+        """Claim this owner's exact reservation once, then recheck its live grants."""
+        with self._lock:
+            if self._active is None or self._active is not job or self._running_job is not None:
+                raise Hold("analysis_cancelled")
+            self._running_job = job
         try:
-            check = lambda: self._check(job, action, path)
+            check = lambda: self._check(job)
+            check()
+            if job.parent is not None:
+                parent = self.get(job.target)
+                if parent is not job.parent():
+                    raise Hold("analysis_invalid_lineage")
+                return self._publish(job, parent.series, parent)
+
             def authorized():
                 check()
                 return True
-            data = read_selected_csv(path, authorized=authorized,
-                                     cancelled=check, expected_identity=expected_identity).data
-            if expected_sha256 is not None and hashlib.sha256(data).hexdigest() != expected_sha256:
+            data = read_selected_csv(job.target, authorized=authorized, cancelled=check,
+                                     expected_identity=job.expected_identity).data
+            if job.expected_sha256 is not None and hashlib.sha256(data).hexdigest() != job.expected_sha256:
                 raise Hold("csv_selection_changed")
             series = analyze_temperature(data, cancelled=check)
-            return self._publish(job, action, path, series, color, language, None)
+            return self._publish(job, series, None)
         finally:
-            self._finish(job)
+            with self._lock:
+                self._active = None
+                self._running_job = None
+
+    def analyze_selected(self, path, *, color="blue", language="en", expected_identity=None,
+                         expected_sha256=None):
+        """Synchronous callers may still select at the actual open, without a queue gap."""
+        with self._job_scope("selected_csv_analysis", path, color, language, expected_identity,
+                             expected_sha256) as job:
+            return self.run_job(job)
 
     def get(self, artifact_id):
         """Trusted local UI only. Never pass the returned object to a model."""
@@ -298,15 +352,5 @@ class AnalysisController:
 
     def recolor(self, artifact_id, *, color, language="en"):
         """Derive a new artifact from an explicitly authorized local parent."""
-        if not isinstance(artifact_id, str):
-            raise Hold("analysis_artifact_not_found")
-        action = "artifact_recolor"
-        job = self._begin(action, artifact_id, color, language)
-        try:
-            with self._lock:
-                self._check(job, action, artifact_id)
-                parent = self.get(artifact_id)
-            return self._publish(job, action, artifact_id, parent.series,
-                                 color, language, parent)
-        finally:
-            self._finish(job)
+        with self.recolor_job(artifact_id, color=color, language=language) as job:
+            return self.run_job(job)
