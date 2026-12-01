@@ -7,11 +7,22 @@ import subprocess
 import sys
 
 
+def trajectory_rows(output):
+    reader = csv.reader(output.decode("ascii").splitlines(), strict=True)
+    fields = ["step", "time", "x", "y"]
+    if next(reader, None) != fields:
+        raise ValueError("unexpected trajectory header")
+    rows = []
+    for row in reader:
+        if len(row) != len(fields):
+            raise ValueError("expected four fields per trajectory row")
+        rows.append(dict(zip(fields, row)))
+    return rows
+
+
 def main(binary, destination=None):
     output = subprocess.check_output([binary, "--trajectory"])
-    reader = csv.DictReader(output.decode("ascii").splitlines())
-    assert reader.fieldnames == ["step", "time", "x", "y"]
-    rows = list(reader)
+    rows = trajectory_rows(output)
     steps = [*range(0, 6284, 100), 6283]
     assert [int(row["step"]) for row in rows] == steps
     for step, row in zip(steps, rows):
