@@ -207,14 +207,15 @@ def create_window(app, loop, bridge=None):
             top = Gtk.Box(spacing=14)
             root.append(top)
             connection = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE,
-                                     min_children_per_line=1, max_children_per_line=3,
+                                     min_children_per_line=1, max_children_per_line=4,
                                      column_spacing=14, row_spacing=4, hexpand=True)
             connection.set_can_focus(False)
             top.append(connection)
-            title = Gtk.Label(label="TIHULU JARVIS",xalign=0)
+            title = Gtk.Label(label="TIHULU JARVIS", xalign=0, wrap=True)
             title.add_css_class("hero")
             connection.append(title)
-            local = Gtk.Label(label=tr("LOCAL CONNECTION","YEREL BAĞLANTI","LOKALE VERBINDUNG"))
+            local = Gtk.Label(label=tr("LOCAL CONNECTION","YEREL BAĞLANTI","LOKALE VERBINDUNG"),
+                              wrap=True)
             local.add_css_class("badge")
             connection.append(local)
             # The topbar states the active mode, profile, model and privacy
@@ -235,7 +236,7 @@ def create_window(app, loop, bridge=None):
             # The queue summary counts the tasks this client is actually
             # running; an idle window says idle rather than zero busy.
             self.queue_note = Gtk.Label(xalign=0, wrap=True)
-            top.append(self.queue_note)
+            connection.append(self.queue_note)
             self.status = Gtk.Label(xalign=0, wrap=True)
             root.append(self.status)
             # The state is stated in words, never in colour alone: a person who

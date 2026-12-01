@@ -4378,6 +4378,36 @@ class QueueSummaryTests(ActivityBoardTests):
     def test_an_idle_window_says_idle(self):
         self.assertIn("Queue: idle", self.ui.queue_note.get_text())
 
+    def test_running_queue_wraps_without_displacing_the_header_stop(self):
+        ui = self.ui
+        header = ui.win.get_child().get_first_child()
+        queue = ui.queue_note
+        ui.win.set_default_size(1200, 900)
+        self.until(lambda: ui.win.get_width() == 1200)
+        def queue_on_first_line():
+            return queue.translate_coordinates(header, 0, 0)[1] < ui.quick_stop.get_height()
+
+        self.assertTrue(queue_on_first_line())
+        self.connect_model()
+        self.begin_voice()
+        self.until(lambda: "microphone" in queue.get_text())
+        self.assertLessEqual(header.measure(Gtk.Orientation.HORIZONTAL, -1).minimum, 280)
+        ui.win.set_default_size(360, 1000)
+        self.until(lambda: ui.win.get_width() == 360)
+        self.assertFalse(queue_on_first_line())
+        text_width, text_height = queue.get_layout().get_pixel_size()
+        self.assertLessEqual(text_width, queue.get_width())
+        self.assertLessEqual(text_height, queue.get_height())
+        self.assertTrue(header.child_focus(Gtk.DirectionType.TAB_FORWARD))
+        self.assertIs(ui.win.get_focus(), ui.quick_stop)
+        self.assertTrue(ui.quick_stop.activate())
+        self.until(lambda: self.backend.capture_cleaning)
+        self.backend.capture_release.set()
+        self.until(lambda: "Queue: idle" in queue.get_text())
+        ui.win.set_default_size(1200, 900)
+        self.until(lambda: ui.win.get_width() == 1200)
+        self.assertTrue(queue_on_first_line())
+
     def test_a_running_turn_is_counted_with_its_lease(self):
         self.connect_model()
         self.backend.hold_chat = True
