@@ -3111,6 +3111,73 @@ class AuditFilterUITests(AuditTrailUITests):
 
 
 class ReconnectTests(DesktopFixture):
+    def test_delivery_notice_is_announced_once_without_replaying_on_discovery(self):
+        self.connect_model()
+        cases = (
+            (AcceptedWithoutReply("jan_http_202"),
+             "The provider accepted your message, but no complete reply is available. "
+             "Reconnecting will not send it again."),
+            (UnconfirmedReply("jan_invalid_http"),
+             "No complete reply was received. The provider may have received your message. "
+             "Reconnecting will not send it again."),
+        )
+        for error, notice in cases:
+            with self.subTest(error=str(error)), patch.object(Gtk.Label, "announce", create=True) as announce:
+                async def chat(_messages, on_delta):
+                    if isinstance(error, UnconfirmedReply):
+                        on_delta("private unfinished answer")
+                    raise error
+
+                self.backend.chat = chat
+                self.text("Hello!")
+                self.assertEqual(self.bubbles()[-1], notice)
+                self.connect_model()
+                if hasattr(Gtk.Accessible, "announce"):
+                    announce.assert_called_once_with(notice, Gtk.AccessibleAnnouncementPriority.MEDIUM)
+                else:
+                    announce.assert_not_called()
+                self.click(self.ui.end)
+
+    def test_reentrant_notice_changes_suppress_delivery_speech(self):
+        self.connect_model()
+        ui = self.ui
+        for action in ("end conversation", "replace text", "detach", "change page", "change route"):
+            with self.subTest(action=action):
+                announce = Mock()
+                observed = []
+                model = ui.cfg["llm"]
+
+                def changed(label, _property):
+                    label.disconnect_by_func(changed)
+                    observed.append(label.get_text())
+                    if action == "end conversation":
+                        ui.interrupt(True)
+                    elif action == "replace text":
+                        label.set_text("A different notice")
+                    elif action == "detach":
+                        ui.log.remove(label)
+                    elif action == "change page":
+                        ui.stack.set_visible_child_name("models")
+                    else:
+                        ui.cfg["llm"] = "changed-route"
+
+                async def chat(_messages, on_delta):
+                    label = ui.log.get_last_child()
+                    label.announce = announce
+                    label.connect("notify::label", changed)
+                    raise AcceptedWithoutReply("jan_http_202")
+
+                self.backend.chat = chat
+                try:
+                    self.text("Hello!")
+                    self.assertEqual(len(observed), 1)
+                    self.assertTrue(observed[0].startswith("The provider accepted your message"))
+                    announce.assert_not_called()
+                finally:
+                    ui.cfg["llm"] = model
+                    ui.stack.set_visible_child_name("conversation")
+                    ui.interrupt(True)
+
     def test_completed_or_rejected_turn_retires_its_delta_callback(self):
         self.connect_model()
         flushes, later = [], []
