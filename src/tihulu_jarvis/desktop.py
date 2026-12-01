@@ -4343,8 +4343,22 @@ def create_window(app, loop, bridge=None):
                 except (Hold, asyncio.CancelledError) as exc:
                     # Earlier authorized deltas cannot be unseen, but a
                     # rejected turn must not retain a partial assistant reply.
-                    self.growing.pop(answer, None)
-                    if answer.get_parent() == self.log:
+                    placeholder = "JARVIS\n"
+                    def discard_partial():
+                        partial = self.growing.pop(answer, None)
+                        visible = answer.get_text()
+                        if (partial is None or answer.get_parent() != self.log or not visible.startswith(placeholder)
+                                or not partial.startswith(visible[len(placeholder):])):
+                            return False
+                        if visible != placeholder:
+                            answer.set_text(placeholder)
+                        return True
+
+                    if discard_partial():
+                        def can_publish():
+                            return (epoch == self.session.epoch and answer.get_parent() == self.log
+                                    and answer.get_text() == placeholder and answer not in self.growing)
+
                         notice = None
                         if isinstance(exc, AcceptedWithoutReply):
                             notice = tr(
@@ -4362,11 +4376,11 @@ def create_window(app, loop, bridge=None):
                                 "Yeniden bağlanmak mesajınızı tekrar göndermez.",
                                 "Keine vollständige Antwort erhalten. Der Anbieter hat Ihre Nachricht "
                                 "möglicherweise erhalten. Beim erneuten Verbinden wird sie nicht noch einmal gesendet.")
-                        if notice is not None and epoch == self.session.epoch:
+                        if notice is not None and can_publish():
                             answer.remove_css_class("assistant")
-                            answer.set_text(notice)
-                        else:
-                            answer.set_text("JARVIS\n")
+                            # notify::css-classes can stop this turn or replace its label.
+                            if can_publish():
+                                answer.set_text(notice)
                     raise
                 if item is not None and self.history_attachment_live is None:
                     self.history_attachment_live = selected_live

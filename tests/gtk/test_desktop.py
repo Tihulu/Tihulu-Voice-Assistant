@@ -27,7 +27,7 @@ from unittest.mock import Mock, patch
 from tihulu_jarvis import (a11y, agents, catalog_fetch, desktop, keys, market,
                            profiles, receipts, resources, settings, usage)
 from tihulu_jarvis.profiles import Profile, Rule
-from tihulu_jarvis.voice.jan import Jan, UnconfirmedReply
+from tihulu_jarvis.voice.jan import AcceptedWithoutReply, Jan, UnconfirmedReply
 from tihulu_jarvis.voice.m1 import Hold
 
 Gio, GLib, Gtk = desktop._gtk()
@@ -3111,6 +3111,41 @@ class AuditFilterUITests(AuditTrailUITests):
 
 
 class ReconnectTests(DesktopFixture):
+    def test_notice_rechecks_turn_and_label_after_css_notification(self):
+        self.connect_model()
+        for error in (AcceptedWithoutReply("jan_http_202"), UnconfirmedReply("jan_invalid_http")):
+            for action in ("stop", "replace text", "replace label"):
+                with self.subTest(error=str(error), action=action):
+                    observed = []
+                    labels = []
+                    def changed(label, _property):
+                        label.disconnect_by_func(changed)
+                        observed.append(label.get_text())
+                        if action == "stop":
+                            self.click(self.ui.hard)
+                        elif action == "replace text":
+                            label.set_text("Newer notice")
+                        else:
+                            self.ui.log.remove(label)
+                            self.ui.log.append(Gtk.Label(label="Newer notice"))
+
+                    async def chat(_messages, on_delta):
+                        label = self.ui.log.get_last_child()
+                        labels.append(label)
+                        if isinstance(error, UnconfirmedReply):
+                            on_delta("private partial")
+                        label.connect("notify::css-classes", changed)
+                        raise error
+
+                    self.backend.chat = chat
+                    self.text("Merhaba!")
+                    self.assertEqual(observed, ["JARVIS\n"])
+                    expected = "JARVIS\n" if action == "stop" else "Newer notice"
+                    self.assertEqual(self.bubbles(), ["You\nMerhaba!", expected])
+                    self.assertEqual(labels[0].get_text(), "Newer notice" if action == "replace text" else "JARVIS\n")
+                    self.assertNotIn("private partial", self.ui.growing.values())
+                    self.click(self.ui.end)
+
     def test_accepted_stream_shows_notice_across_rediscovery_until_end_conversation(self):
         requests = []
         models = b'{"data":[{"id":"fixture-chat"}]}'
