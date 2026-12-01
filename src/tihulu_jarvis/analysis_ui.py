@@ -219,10 +219,10 @@ class AnalysisView:
         self.controller.cancel()
         self.refresh()
 
-    def reset(self):
+    def reset(self, *, read_access_lost=False):
         self.pending = None
         self._drop_dialog()
-        self._clear_manuscript_evidence()
+        self._clear_manuscript_evidence(read_access_lost=read_access_lost)
         with self.lock:
             self.context = None
             self.live_policy = None
@@ -236,21 +236,21 @@ class AnalysisView:
         self._clear_choices()
         self.refresh()
 
-    def _clear_manuscript_evidence(self):
+    def _clear_manuscript_evidence(self, *, read_access_lost=False):
         if self.manuscript_lineage:
             self.manuscript_lineage = ()
-            self.ui.manuscript.clear_evidence()
+            self.ui.manuscript.clear_evidence(read_access_lost=read_access_lost)
 
     def _lineage_readable(self, lineage):
         return all(self.authorized(self.context, "artifact_read", ident) for ident in lineage)
 
     def refresh_result_scope(self):
         if self.last is not None and not self._read_allowed(self.live_policy):
-            self.reset()
+            self.reset(read_access_lost=True)
             self.ui.refresh()
             return
         if self.manuscript_lineage and not self._lineage_readable(self.manuscript_lineage):
-            self._clear_manuscript_evidence()
+            self._clear_manuscript_evidence(read_access_lost=True)
         if self.paper_lineage and not self._lineage_readable(self.paper_lineage):
             self._drop_dialog()
             self.ui.set_state("ready", "analysis_not_authorized")
@@ -691,7 +691,8 @@ class AnalysisView:
                 self.ui.set_state("ready", str(exc))
                 return
             self.manuscript_lineage = lineage
-            self.ui.manuscript.select_evidence(read_selected, check_scope, number)
+            self.ui.manuscript.select_evidence(read_selected, check_scope, number,
+                                               read_allowed=lambda: self._lineage_readable(lineage))
             self.ui.stack.set_visible_child_name("paper")
             self.ui.manuscript.source.grab_focus()
 
