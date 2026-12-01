@@ -114,10 +114,14 @@ impl HarnessWave {
         Ok(wave)
     }
 
+    pub(crate) fn matches_scope(&self, project: [u8; 32], session: [u8; 32]) -> bool {
+        self.owner_scope == Some((project, session))
+    }
+
     /// Restricted first-wave fixture bridge. The regular runtime still owns
     /// all reservations, dispatch checks, event handling and cleanup.
     pub(crate) fn fresh_scoped(&self, project: [u8; 32], session: [u8; 32]) -> bool {
-        self.owner_scope == Some((project, session))
+        self.matches_scope(project, session)
             && self.session.pristine()
             && self.rows.is_empty()
             && self.seen_attempt_labels.is_empty()
