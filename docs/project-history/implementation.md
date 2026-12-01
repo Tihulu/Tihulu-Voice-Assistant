@@ -93,6 +93,8 @@ Coordinator [draft #723](https://github.com/Tihulu/Tihulu-Voice-Assistant/pull/7
 
 The native worker retains the runtime admission and accepted writer receipt work. Physical acceptance remains open. [Coordination handoff](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/79#issuecomment-7302902028).
 
+A [disposable Rust check](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/683#issuecomment-7301140669) identified exactly where the handoff stops. The planner validated two local `Work::Compute` tasks: a measurement producer with separate normalized-data and chart ports, and a document specialist consuming the normalized measurements and current TeX. The existing `LocalSequence` refused the plan at construction (`AdmissionError::Preflight`), before any reservation, dispatch or receipt. This exercised the unchanged production crate with a synthetic test on Rust 1.96.0; it did not send a manuscript to another process.
+
 ## Same-window delivery notice on a silent stream timeout
 
 [Draft #725](https://github.com/Tihulu/Tihulu-Voice-Assistant/pull/725), `d3fb211ff4c6d9ddf2986ad294a34953250f749d`, tracks whether each typed streaming request reached its write boundary. The packaged comparison used the 60-second deadline, one accepted POST, zero reply bytes and two model-list requests per revision. The notice appeared only on the corrected package and survived same-window model rediscovery. A separate GTK case removed an unfinished reply. A late observer preserved an on-time HTTP 403 or complete reply, while cancellation and revoked access still took priority. All 52 focused local checks and [all five exact-revision CI jobs](https://github.com/Tihulu/Tihulu-Voice-Assistant/actions/runs/46590981283) passed.
