@@ -18,6 +18,7 @@ import wave
 import unittest
 from collections import deque
 from contextlib import ExitStack
+from functools import partial
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
@@ -26,7 +27,7 @@ from unittest.mock import patch
 from tihulu_jarvis import (a11y, agents, catalog_fetch, desktop, keys, market,
                            profiles, receipts, resources, settings, usage)
 from tihulu_jarvis.profiles import Profile, Rule
-from tihulu_jarvis.voice.jan import Jan
+from tihulu_jarvis.voice.jan import Jan, UnconfirmedReply
 from tihulu_jarvis.voice.m1 import Hold
 
 Gio, GLib, Gtk = desktop._gtk()
@@ -3111,6 +3112,12 @@ class AuditFilterUITests(AuditTrailUITests):
 
 class ReconnectTests(DesktopFixture):
     def test_reconnecting_after_a_lost_reply_does_not_repeat_the_post(self):
+        for reply, reason in (("close", "jan_invalid_http"), ("silent", "jan_timeout"),
+                              ("partial", "jan_timeout")):
+            with self.subTest(reply=reply):
+                self.check_reconnect(reply, reason)
+
+    def check_reconnect(self, reply, reason):
         requests = []
         accepted = []
 
@@ -3124,11 +3131,20 @@ class ReconnectTests(DesktopFixture):
                 self.wfile.write(body)
 
             def do_POST(self):
-                body = self.rfile.read(int(self.headers["Content-Length"]))
-                accepted.append(json.loads(body)["messages"][-1])
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                accepted.append((body["stream"], body["messages"][-1]))
                 requests.append(("POST", self.path))
-                # The provider accepted the complete request but sends no reply.
-                self.close_connection = True
+                if reply == "close":
+                    self.close_connection = True
+                    return
+                if reply == "partial":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.end_headers()
+                    self.wfile.write(b'data: {"choices":[{"delta":{"content":"Unfinished"}}]}\n\n')
+                # Leave the accepted POST open until Jan closes its socket.
+                self.connection.settimeout(5)
+                self.rfile.read(1)
 
             def log_message(self, format, *args):
                 pass
@@ -3137,18 +3153,26 @@ class ReconnectTests(DesktopFixture):
             worker = Thread(target=server.serve_forever)
             worker.start()
             try:
-                self.jan.side_effect = Jan
+                self.jan.side_effect = partial(Jan, timeout=1)
                 self.ui.url.set_text(f"http://127.0.0.1:{server.server_port}")
                 self.connect_model()
-                self.text("Merhaba!")
-                self.assertEqual(accepted, [{"role": "user", "content": "Merhaba!"}])
-                self.assertIsInstance(self.ui.session.active.exception(), Hold)
+                previous = self.bubbles()
+                self.ui.entry.set_text("Merhaba!")
+                self.click(self.ui.send)
+                if reply == "partial":
+                    self.until(lambda: "JARVIS\nUnfinished" in self.bubbles())
+                self.until(lambda: not self.ui.busy)
+                self.assertEqual(accepted, [(True, {"role": "user", "content": "Merhaba!"})])
+                failure = self.ui.session.active.exception()
+                self.assertIsInstance(failure, UnconfirmedReply)
+                self.assertEqual(str(failure), reason)
                 self.assertEqual(self.ui.session.history, ())
                 notice = self.ui.log.get_last_child()
                 self.assertEqual(notice.get_text(),
                                  "No complete reply was received. The provider may have received "
                                  "your message. Reconnecting will not send it again.")
                 self.assertFalse(notice.has_css_class("assistant"))
+                self.assertEqual(self.bubbles(), previous + ["You\nMerhaba!", notice.get_text()])
                 self.connect_model()
                 self.assertIs(notice.get_parent(), self.ui.log)
                 self.assertEqual(self.ui.session.history, ())
