@@ -3667,6 +3667,54 @@ class ActivityBoardTests(DesktopTests):
                          ("cancelled", "stopped_by_owner", ()))
         self.assertEqual(self.ui.board.busy(), ())
 
+    def test_hard_stop_announces_once_after_the_local_task_drains(self):
+        ui = self.ui
+        with patch.object(ui.status, "announce", create=True) as announce:
+            self.connect_model()
+            self.backend.hold_chat = True
+            ui.entry.set_text("naber nasilsin")
+            self.click(ui.send)
+            self.until(lambda: self.backend.chat_entered)
+            self.click(ui.hard)
+            self.until(lambda: self.backend.chat_cancelled)
+            ui.hard_stop()
+            self.assertTrue(ui.board.busy())
+            announce.assert_not_called()
+            self.backend.chat_release.set()
+            self.until(lambda: not ui.busy)
+            self.assertEqual(ui.board.busy(), ())
+            self.assertEqual(ui.status.get_text(), "Task stopped in this window.")
+            ui.hard_stop()  # An idle stop has no task outcome to announce.
+            if hasattr(Gtk.Accessible, "announce"):
+                announce.assert_called_once_with("Task stopped in this window.",
+                                                 Gtk.AccessibleAnnouncementPriority.MEDIUM)
+            else:
+                announce.assert_not_called()
+
+    def test_stop_after_completion_does_not_change_the_verdict(self):
+        ui = self.ui
+        for expected in ("done", "failed"):
+            with self.subTest(expected=expected), patch.object(ui.status, "announce", create=True) as announce:
+                async def complete(_epoch):
+                    if expected == "failed":
+                        raise Hold("fixture_failure")
+
+                ui.submit(complete)
+                task, task_id = ui.session.active, ui.active_task
+                before_stop = []
+
+                def stop_before_done_callback():
+                    before_stop.append((task.done(), ui.busy))
+                    ui.hard_stop()
+                    before_stop.append(ui.stage)
+
+                self.loop.call_soon(stop_before_done_callback)
+                self.until(lambda: not ui.busy)
+                self.assertEqual(before_stop, [(True, True), "ready"])
+                self.assertEqual(ui.board.get(task_id).state, expected)
+                self.assertEqual(ui.status.get_text(), "Ready")
+                announce.assert_not_called()
+
     def test_model_discovery_does_not_reuse_previous_chat_label(self):
         self.connect_model()
         self.text("naber nasilsin")

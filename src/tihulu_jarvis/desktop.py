@@ -172,6 +172,9 @@ def create_window(app, loop, bridge=None):
     def tr(en, tur, de):
         return {"tr":tur, "de":de}.get(lang,en)
 
+    stopped_text = tr("Task stopped in this window.", "Bu penceredeki görev durduruldu.",
+                      "Aufgabe in diesem Fenster gestoppt.")
+
     class Desktop:
         def __init__(self, app, loop=None, bridge=None):
             self.loop = loop
@@ -193,6 +196,7 @@ def create_window(app, loop, bridge=None):
             self.session, self.inventory = Session(), ()
             self.stage, self.busy = "ready", False
             self.finish, self.playback, self.closing = None, None, False
+            self.stopping_task = None
             self.playback_stopping = False
             self.cfg = settings.empty()
             read_error = ""
@@ -2338,12 +2342,12 @@ def create_window(app, loop, bridge=None):
             return getattr(self, "turn_note", "") or tr("a local turn", "yerel tur",
                                                         "eine lokale Runde")
 
-        def finish_task(self, board_id, t, message, *, invalidated=False):
+        def finish_task(self, board_id, t, message, *, stop_requested=False):
             """Publish a terminal state only after the owned task has drained."""
             try:
                 row = self.board.get(board_id)
                 state = "failed" if message else "done"
-                if t.cancelled() or invalidated:
+                if t.cancelled() or stop_requested:
                     state = "cancelled"
                     message = row.reason or message or "Stopped"
                 self.board.finish(board_id, state, message or "")
@@ -3937,17 +3941,23 @@ def create_window(app, loop, bridge=None):
                     message="Local operation failed"
                 self.busy=False
                 self.finish=self.playback=None
-                self.finish_task(board_id, t, message, invalidated=epoch != self.session.epoch)
+                stopped = self.stopping_task is t
+                self.stopping_task = None
+                self.finish_task(board_id, t, message, stop_requested=stopped)
                 self.active_task = None
                 self.refresh_activity()
                 # A turn that stated its own outcome keeps it: a generic
                 # "ready" must not overwrite "reply muted; shown as text".
                 if not message and self.turn_outcome:
                     message = self.turn_outcome
-                if epoch==self.session.epoch:
-                    self.set_state("ready",message)
+                if stopped:
+                    self.set_state("ready", stopped_text)
+                    if not self.closing and self.win.get_mapped() and hasattr(Gtk.Accessible, "announce"):
+                        self.status.announce(stopped_text, Gtk.AccessibleAnnouncementPriority.MEDIUM)
                 else:
-                    self.set_state("ready","Stopped")
+                    # Ending a context after completion must not redisplay its
+                    # details or relabel the finished work as cancelled.
+                    self.set_state("ready", message if epoch == self.session.epoch else "")
                 if hasattr(self, "analysis"):
                     self.analysis.open_pending(epoch)
             task.add_done_callback(finished)
@@ -4103,7 +4113,9 @@ def create_window(app, loop, bridge=None):
                     self.analysis.reset()
                 else:
                     self.analysis.cancel()
-            self.session.invalidate(clear=clear)
+            requested = self.session.invalidate(clear=clear)
+            if requested is not None:
+                self.stopping_task = requested
             if clear:
                 self.history_attachment_live = None
                 child=self.log.get_first_child()
@@ -4111,7 +4123,7 @@ def create_window(app, loop, bridge=None):
                     nxt=child.get_next_sibling()
                     self.log.remove(child)
                     child=nxt
-            self.set_state("stopping" if self.busy else "ready")
+            self.set_state("stopping" if self.stopping_task is not None else "ready")
 
         def attachment_policy(self):
             """Only the verified local route is available in this preview."""
