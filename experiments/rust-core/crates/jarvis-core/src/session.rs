@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Pure wave lifecycle. Terminal observations are trusted fixture inputs.
-use crate::budget::{self, Amount, Demand, Ledger, Snapshot};
+use crate::budget::{self, Amount, Demand, FixedPaperWork, Ledger, Reservation, Snapshot};
 use crate::deadline::{self, Deadlines, Ticket};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -93,11 +93,33 @@ impl Session {
         demands: &[Demand],
         now: u64,
     ) -> Result<Vec<Handle>, Error> {
+        self.reserve(attempt, Reservation::Inference(demands), now)
+    }
+
+    /// Account for one fixed operation's RAM on this session. The handle
+    /// carries no authority to read a CSV, run an engine or edit a manuscript.
+    pub fn reserve_fixed_paper_work(
+        &mut self,
+        attempt: &str,
+        work: FixedPaperWork,
+        ram: u64,
+        now: u64,
+    ) -> Result<Handle, Error> {
+        let mut handles = self.reserve(attempt, Reservation::FixedPaper(work, ram), now)?;
+        Ok(handles.pop().expect("one fixed paper reservation"))
+    }
+
+    fn reserve(
+        &mut self,
+        attempt: &str,
+        reservation: Reservation<'_>,
+        now: u64,
+    ) -> Result<Vec<Handle>, Error> {
         self.checkpoint(now)?;
         if !self.entries.is_empty() {
             return Err(Error::Busy);
         }
-        let leases = match self.ledger.reserve_wave(attempt, demands) {
+        let leases = match self.ledger.reserve(attempt, reservation) {
             Ok(leases) => leases,
             Err(error) => {
                 self.stop();
