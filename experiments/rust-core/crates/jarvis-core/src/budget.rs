@@ -266,6 +266,9 @@ impl Ledger {
         self.entry(lease)?.cancelled = true;
         Ok(())
     }
+    pub(crate) fn is_cancelled(&mut self, lease: &Lease) -> Result<bool, Error> {
+        Ok(self.entry(lease)?.cancelled)
+    }
     pub fn close(&mut self) {
         self.closed = true;
         for e in self.entries.values_mut() {

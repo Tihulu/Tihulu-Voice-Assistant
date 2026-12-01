@@ -365,3 +365,202 @@ fn unknown_or_nonzero_usage_for_fixed_work_stops_without_spending_tokens() {
         assert_eq!(s.snapshot(), before);
     }
 }
+
+#[test]
+fn cancel_fixed_prepared_keeps_ram_until_void_and_burns_the_attempt() {
+    let mut s = session();
+    let before = s.snapshot();
+    let queued = s
+        .reserve_fixed_paper_work("queued", MeasureSelectedTemperatureCsv, 32, 100)
+        .unwrap();
+    s.cancel_fixed_paper_work(&queued).unwrap();
+    s.cancel_fixed_paper_work(&queued).unwrap();
+    assert_eq!(s.snapshot().reserved, amount(32, 0, 0, 0));
+    assert_eq!(
+        s.reserve_fixed_paper_work("next", MeasureSelectedTemperatureCsv, 32, 101)
+            .unwrap_err(),
+        Error::Busy
+    );
+    assert_eq!(s.settle_reaped(&queued, 101, None), Err(Error::WrongPhase));
+    s.void_unstarted(&queued).unwrap();
+    assert_eq!(s.snapshot(), before);
+    let next = s
+        .reserve_fixed_paper_work("next", MeasureSelectedTemperatureCsv, 32, 102)
+        .unwrap();
+    assert_eq!(s.cancel_fixed_paper_work(&queued), Err(Error::Foreign));
+    s.dispatch(&next, 102).unwrap();
+    assert_eq!(
+        s.settle_reaped(&next, 103, Some((0, 0))),
+        Ok(Terminal::Measured)
+    );
+    assert_eq!(
+        s.reserve_wave("queued", &[demand("other")], 104)
+            .unwrap_err(),
+        Error::Budget(budget::Error::Duplicate)
+    );
+}
+
+#[test]
+fn cancel_fixed_prepared_rejects_late_dispatch_without_stopping_the_owner() {
+    let mut s = session();
+    let queued = s
+        .reserve_fixed_paper_work("queued", PreviewTexTemperatureTable, 8, 100)
+        .unwrap();
+    s.cancel_fixed_paper_work(&queued).unwrap();
+    assert_eq!(s.dispatch(&queued, 101), Err(Error::WrongPhase));
+    assert!(!s.stopped());
+    assert_eq!(s.snapshot().reserved, amount(8, 0, 0, 0));
+    s.void_unstarted(&queued).unwrap();
+    // The failed dispatch did not leave a worker deadline behind.
+    s.checkpoint(150).unwrap();
+}
+
+#[test]
+fn cancel_fixed_dispatched_drains_without_refunding_spent_or_permitting_replay() {
+    let mut s = session();
+    let model = s.reserve_wave("prior", &[demand("a")], 100).unwrap();
+    s.dispatch(&model[0], 100).unwrap();
+    s.settle_reaped(&model[0], 101, Some((7, 19))).unwrap();
+    let before = s.snapshot();
+    assert_eq!(before.spent, amount(0, 0, 7, 19));
+
+    let running = s
+        .reserve_fixed_paper_work("running", MeasureSelectedTemperatureCsv, 32, 102)
+        .unwrap();
+    s.dispatch(&running, 103).unwrap();
+    assert_eq!(s.remaining(&running, 104), Ok(19));
+    s.cancel_fixed_paper_work(&running).unwrap();
+    s.cancel_fixed_paper_work(&running).unwrap();
+    assert_eq!(s.void_unstarted(&running), Err(Error::WrongPhase));
+    assert_eq!(
+        s.reserve_fixed_paper_work("next", PreviewTexTemperatureTable, 32, 105)
+            .unwrap_err(),
+        Error::Busy
+    );
+    assert_eq!(s.snapshot().reserved, amount(32, 0, 0, 0));
+    assert_eq!(s.remaining(&running, 105), Err(Error::WrongPhase));
+    assert_eq!(
+        s.settle_reaped(&running, 106, Some((0, 0))),
+        Ok(Terminal::Drained)
+    );
+    assert_eq!(s.snapshot(), before);
+    assert!(!s.drained()); // The owner itself has not stopped.
+    let next = s
+        .reserve_fixed_paper_work("next", PreviewTexTemperatureTable, 32, 107)
+        .unwrap();
+    assert_eq!(s.cancel_fixed_paper_work(&running), Err(Error::Foreign));
+    assert_eq!(s.settle_reaped(&running, 999, None), Err(Error::Foreign));
+    s.dispatch(&next, 107).unwrap();
+    assert_eq!(
+        s.settle_reaped(&next, 108, Some((0, 0))),
+        Ok(Terminal::Measured)
+    );
+    assert_eq!(
+        s.reserve_fixed_paper_work("running", PreviewTexTemperatureTable, 8, 109)
+            .unwrap_err(),
+        Error::Budget(budget::Error::Duplicate)
+    );
+    assert_eq!(s.snapshot(), before);
+}
+
+#[test]
+fn cancel_fixed_dispatched_refuses_progress_but_keeps_global_deadlines_and_stop() {
+    for explicit_stop in [false, true] {
+        let mut s = session();
+        let row = s
+            .reserve_fixed_paper_work("one", PreviewTexTemperatureTable, 8, 100)
+            .unwrap();
+        s.dispatch(&row, 101).unwrap();
+        s.cancel_fixed_paper_work(&row).unwrap();
+        assert_eq!(s.remaining(&row, 102), Err(Error::WrongPhase));
+        assert_eq!(s.dispatch(&row, 103), Err(Error::WrongPhase));
+        assert!(!s.stopped());
+        if explicit_stop {
+            s.stop();
+        } else {
+            assert_eq!(
+                s.checkpoint(121),
+                Err(Error::Deadline(deadline::Error::Expired))
+            );
+        }
+        assert_eq!(s.remaining(&row, 122), Err(Error::Closed));
+        assert_eq!(s.snapshot().reserved, amount(8, 0, 0, 0));
+        assert_eq!(
+            s.settle_reaped(&row, 122, Some((0, 0))),
+            Ok(Terminal::Drained)
+        );
+        assert!(s.drained());
+        assert_eq!(
+            s.reserve_fixed_paper_work("next", MeasureSelectedTemperatureCsv, 8, 123)
+                .unwrap_err(),
+            Error::Closed
+        );
+    }
+}
+
+#[test]
+fn cancel_fixed_rejects_foreign_and_inference_handles_even_with_fixed_worker_names() {
+    let mut a = session();
+    let mut b = session();
+    let local = a
+        .reserve_fixed_paper_work("same", MeasureSelectedTemperatureCsv, 8, 100)
+        .unwrap();
+    let foreign = b
+        .reserve_fixed_paper_work("same", MeasureSelectedTemperatureCsv, 8, 100)
+        .unwrap();
+    assert_eq!(a.cancel_fixed_paper_work(&foreign), Err(Error::Foreign));
+    a.dispatch(&local, 101).unwrap();
+    assert_eq!(
+        a.settle_reaped(&local, 102, Some((0, 0))),
+        Ok(Terminal::Measured)
+    );
+    b.dispatch(&foreign, 101).unwrap();
+    assert_eq!(
+        b.settle_reaped(&foreign, 102, Some((0, 0))),
+        Ok(Terminal::Measured)
+    );
+
+    let wave = a
+        .reserve_wave(
+            "model",
+            &[
+                demand("selected_csv_analysis"),
+                demand("make_table_preview"),
+            ],
+            103,
+        )
+        .unwrap();
+    for row in &wave {
+        assert_eq!(a.cancel_fixed_paper_work(row), Err(Error::WrongPhase));
+        a.dispatch(row, 103).unwrap();
+        assert_eq!(a.cancel_fixed_paper_work(row), Err(Error::WrongPhase));
+    }
+    for row in &wave {
+        assert_eq!(
+            a.settle_reaped(row, 104, Some((1, 2))),
+            Ok(Terminal::Measured)
+        );
+    }
+    assert_eq!(a.snapshot().spent, amount(0, 0, 2, 4));
+    assert_eq!(a.void_unstarted(&wave[0]), Err(Error::WrongPhase));
+    assert!(!a.stopped());
+}
+
+#[test]
+fn cancel_fixed_does_not_turn_unknown_or_invalid_usage_into_a_clean_drain() {
+    for usage in [None, Some((0, 1)), Some((1, 0))] {
+        let mut s = session();
+        let before = s.snapshot();
+        let row = s
+            .reserve_fixed_paper_work("one", MeasureSelectedTemperatureCsv, 8, 100)
+            .unwrap();
+        s.dispatch(&row, 100).unwrap();
+        s.cancel_fixed_paper_work(&row).unwrap();
+        assert_eq!(
+            s.settle_reaped(&row, 101, usage),
+            Ok(Terminal::UnknownUsage)
+        );
+        assert!(s.drained());
+        assert_eq!(s.snapshot(), before);
+    }
+}
