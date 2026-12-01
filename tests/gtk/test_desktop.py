@@ -5006,6 +5006,19 @@ class LocalAnalysisTests(DesktopFixture):
         self.assertEqual(len(self.ui.analysis.rows), 4)
         self.assertFalse(self.ui.session.history)
 
+    def test_sample_table_shows_five_pairs_with_units(self):
+        self.analyze()
+        card = self.ui.analysis.rows[-1]
+        scroll = card.get_last_child()
+        self.assertIsInstance(scroll, Gtk.ScrolledWindow)
+        table = scroll.get_child()
+        self.assertIsInstance(table, Gtk.ColumnView)
+        self.assertEqual([column.get_title() for column in table.get_columns()],
+                         ["Time (s)", "Temperature (°C)"])
+        self.assertEqual([item.point for item in table.get_model()],
+                         [(0, 20), (10, 22), (20, 24), (30, 26), (40, 28)])
+        self.jan.assert_not_called()
+
     def test_hard_stop_removes_local_results(self):
         result = self.analyze()
         self.click(self.ui.quick_stop)
@@ -5234,8 +5247,7 @@ class LocalAnalysisTests(DesktopFixture):
     def test_statistics_table_has_real_values(self):
         self.analyze()
         row = self.ui.analysis.rows[-1]
-        table = row.get_last_child()
-        self.assertIsInstance(table, Gtk.Grid)
+        table, = [child for child in row if isinstance(child, Gtk.Grid)]
         self.assertEqual(table.get_child_at(1, 0).get_text(), "5")
         self.assertEqual(table.get_child_at(1, 1).get_text(), "24 °C")
         self.assertEqual(table.get_child_at(1, 5).get_text(), "40 s")

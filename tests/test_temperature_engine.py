@@ -28,7 +28,12 @@ class TemperatureEngineTests(unittest.TestCase):
         result = analyze_temperature(b"\xef\xbb\xbftime_s,temperature_c\r\n"
                                      b"0,-1.5\r\n0.5,-2.5\r\n")
         self.assertEqual((result.mean_c, result.delta_c, result.duration_s),
-                         (-2, -1, .5))
+                          (-2, -1, .5))
+
+    def test_non_monotone_temperatures_distinguish_range_from_endpoint_change(self):
+        result = analyze_temperature(HEADER + b"0,20\n10,28\n20,18\n30,22\n40,19\n")
+        self.assertEqual((result.minimum_c, result.maximum_c), (18, 28))
+        self.assertEqual(result.delta_c, -1)
 
     def test_size_encoding_header_and_empty(self):
         cases = [
@@ -87,6 +92,12 @@ class TemperatureEngineTests(unittest.TestCase):
                          "469.000,96.500 604.000,44.000")
         self.assertEqual(a.attrib["points"], b.attrib["points"])
         self.assertNotEqual(a.attrib["stroke"], b.attrib["stroke"])
+        for chart, line in ((original, a), (recolored, b)):
+            markers = chart.findall("s:circle", NS)
+            self.assertEqual([f"{m.get('cx')},{m.get('cy')}" for m in markers],
+                             line.get("points").split())
+            self.assertTrue(all(m.get("fill") == line.get("stroke") for m in markers))
+            self.assertIn("time order", chart.find("s:desc", NS).text)
         for element in original.iter():
             self.assertNotIn(element.tag.split("}")[-1], ("script", "image", "a"))
             self.assertFalse(any("href" in k or k.startswith("on")

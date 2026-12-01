@@ -112,21 +112,21 @@ def render_svg(series: TemperatureSeries, *, color="blue",
     def project(t, c):
         x = 64 + 540 * ((t - x0) / (x1 - x0) if x1 != x0 else .5)
         y = 254 - 210 * ((c - y0) / (y1 - y0) if y1 != y0 else .5)
-        return f"{x:.3f},{y:.3f}"
+        return f"{x:.3f}", f"{y:.3f}"
 
     coords = []
+    markers = []
+    stroke = COLORS[color]
     for t, c in series.points:
         _checkpoint(cancelled)
-        coords.append(project(t, c))
-    stroke = COLORS[color]
+        x, y = project(t, c)
+        coords.append(f"{x},{y}")
+        markers.append(f'<circle cx="{x}" cy="{y}" r="4" fill="{stroke}"/>')
     line = " ".join(coords)
-    marker = ""
-    if len(coords) == 1:
-        x, y = coords[0].split(",")
-        marker = f'<circle cx="{x}" cy="{y}" r="4" fill="{stroke}"/>'
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320" '
         'viewBox="0 0 640 320" role="img" aria-label="Temperature versus time">'
+        '<desc>Markers show supplied samples. The line connects successive samples in time order.</desc>'
         '<rect width="640" height="320" fill="white"/>'
         '<g fill="#111827" font-family="sans-serif" font-size="12">'
         '<text x="320" y="22" text-anchor="middle">Temperature versus time</text>'
@@ -139,7 +139,7 @@ def render_svg(series: TemperatureSeries, *, color="blue",
         f'<text x="58" y="44" text-anchor="end">{y1:.6g}</text>'
         '</g><path d="M64 44 V254 H604" stroke="#374151" fill="none"/>'
         f'<polyline points="{line}" stroke="{stroke}" stroke-width="2" fill="none"/>'
-        f'{marker}</svg>'
+        f'{"".join(markers)}</svg>'
     )
     _checkpoint(cancelled)
     return svg.encode("utf-8")
