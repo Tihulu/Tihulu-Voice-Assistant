@@ -5104,6 +5104,35 @@ class LocalAnalysisTests(DesktopFixture):
         self.assertEqual(len(self.ui.analysis.rows), 2)
         self.jan.assert_not_called()
 
+    def test_make_the_plot_purple_changes_only_the_view(self):
+        from tihulu_jarvis import analysis_export
+        path = self.fixture()
+        original = self.analyze(path)
+        path.unlink()
+        self.ui.mute.set_active(True)
+        self.text("Make the plot purple.")
+        self.assert_no_failed_turn()
+        updated = self.ui.analysis.controller.get(self.ui.analysis.last)
+        self.assertEqual(self.ui.analysis.color.get_active_id(), "purple")
+        self.assertEqual(updated.parent_id, original.id)
+        self.assertIs(updated.series, original.series)
+        self.assertNotEqual(updated.svg_sha256, original.svg_sha256)
+        self.assertEqual(updated.svg.replace(b"#7e22ce", b"#2563eb"), original.svg)
+        for kind in ("data", "summary"):
+            self.assertEqual(analysis_export.encode(updated, kind),
+                             analysis_export.encode(original, kind))
+        self.jan.assert_not_called()
+
+    def test_unqualified_recolor_leaves_two_independent_charts_unchanged(self):
+        self.analyze()
+        latest = self.analyze()
+        self.ui.mute.set_active(True)
+        self.text("Make the plot purple.")
+        self.assertEqual(self.ui.analysis.last, latest.id)
+        self.assertEqual(len(self.ui.analysis.rows), 2)
+        self.assertIn("Which chart", self.ui.status.get_text())
+        self.jan.assert_not_called()
+
     def test_voice_recolor_uses_same_artifact_and_speech_path(self):
         first = self.analyze()
         self.connect_model()

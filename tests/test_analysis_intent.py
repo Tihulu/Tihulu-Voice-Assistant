@@ -13,6 +13,10 @@ class IntentTests(unittest.TestCase):
             "Grafiği yeşil yap": Intent("recolor", "tr", "green"),
             "Change the chart to orange": Intent("recolor", "en", "orange"),
             "Färbe das Diagramm blau": Intent("recolor", "de", "blue"),
+            "Make the plot purple.": Intent("recolor", "en", "purple"),
+            "Make the chart purple": Intent("recolor", "en", "purple"),
+            "Grafiği mor yap": Intent("recolor", "tr", "purple"),
+            "Färbe das Diagramm lila": Intent("recolor", "de", "purple"),
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
