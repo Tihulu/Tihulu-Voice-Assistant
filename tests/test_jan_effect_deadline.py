@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Reject new Jan effects after an observable monotonic operation deadline."""
 import asyncio
+import builtins
 import json
 import unittest
 from unittest.mock import Mock, patch
-from tihulu_jarvis.voice.jan import AcceptedWithoutReply, Jan, UnconfirmedReply
+from tihulu_jarvis.voice.jan import AcceptedWithoutReply, Jan, StreamNotWritten, UnconfirmedReply
 from tihulu_jarvis.voice.m1 import Hold, Message
 
 
@@ -72,8 +73,10 @@ class JanEffectDeadlineTests(unittest.IsolatedAsyncioTestCase):
             if late:
                 with self.assertRaisesRegex(Hold, "fixture_revoked" if revoke else "jan_timeout") as failure:
                     await request()
-                uncertain = mode == "stream" and late != "connect" and not revoke
-                self.assertIs(type(failure.exception), UnconfirmedReply if uncertain else Hold)
+                expected = Hold
+                if mode == "stream" and not revoke:
+                    expected = StreamNotWritten if late == "connect" else UnconfirmedReply
+                self.assertIs(type(failure.exception), expected)
             else:
                 result = await request()
                 self.assertEqual(result, ("fixture",) if mode == "models" else "First second")
@@ -119,7 +122,8 @@ class JanEffectDeadlineTests(unittest.IsolatedAsyncioTestCase):
             after, before = await asyncio.gather(written, client.chat(messages, on_delta=self.fail),
                                                  return_exceptions=True)
         self.assertIs(type(after), UnconfirmedReply)
-        self.assertIs(type(before), Hold)
+        self.assertIs(type(before), StreamNotWritten)
+        self.assertFalse(before.disconnected)
         self.assertEqual((str(after), str(before)), ("jan_timeout", "jan_timeout"))
         self.assertEqual(opens.await_count, 2)
         writer.write.assert_called_once()
@@ -141,6 +145,96 @@ class JanEffectDeadlineTests(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaisesRegex(Hold, reason) as failure:
                         await client.chat((Message("user", "synthetic"),), on_delta=self.fail)
                 self.assertIs(type(failure.exception), kind)
+                writer.write.assert_called_once()
+                writer.close.assert_called_once()
+
+    async def test_refusal_at_connect_and_at_write_have_different_delivery_evidence(self):
+        client = Jan("http://127.0.0.1:1", "fixture")
+        for at_write, kind in ((False, StreamNotWritten), (True, UnconfirmedReply)):
+            with self.subTest(at_write=at_write):
+                writer = Mock(spec=asyncio.StreamWriter)
+                refusal = ConnectionRefusedError("private connection details")
+                writer.write.side_effect = refusal
+                async def connect():
+                    if not at_write:
+                        raise refusal
+                    return asyncio.StreamReader(), writer
+                with patch.object(client, "_connect", side_effect=connect) as opens:
+                    with self.assertRaises(kind) as failure:
+                        await client.chat((Message("user", "synthetic"),), on_delta=self.fail)
+                self.assertEqual(failure.exception.args, ("jan_unavailable",))
+                self.assertIsNone(failure.exception.__context__)
+                self.assertIsNone(failure.exception.__cause__)
+                if not at_write:
+                    self.assertTrue(failure.exception.disconnected)
+                self.assertEqual(writer.write.call_count, int(at_write))
+                self.assertEqual(writer.close.call_count, int(at_write))
+                writer.drain.assert_not_awaited()
+                opens.assert_awaited_once()
+
+    async def test_plain_drain_oserror_is_uncertain(self):
+        client = Jan("http://127.0.0.1:1", "fixture")
+        writer = Mock(spec=asyncio.StreamWriter)
+        writer.drain.side_effect = OSError("private drain details")
+        with patch.object(client, "_connect", return_value=(asyncio.StreamReader(), writer)):
+            with self.assertRaisesRegex(UnconfirmedReply, "^jan_unavailable$") as caught:
+                await client.chat((Message("user", "fixture"),), on_delta=self.fail)
+        self.assertIsNone(caught.exception.__context__)
+        writer.write.assert_called_once()
+
+    async def test_close_oserror_never_replaces_observed_head_or_cancellation(self):
+        client = Jan("http://127.0.0.1:1", "fixture")
+        for head, kind, reason in ((b"HTTP/1.1 202 Accepted\r\n\r\n", AcceptedWithoutReply, "jan_http_202"),
+                                   (b"HTTP/1.1 202 Accepted\r\nLocation: /private", UnconfirmedReply, "jan_invalid_http"),
+                                   (None, asyncio.CancelledError, None)):
+            with self.subTest(kind=kind):
+                reader, writer = asyncio.StreamReader(), Mock(spec=asyncio.StreamWriter)
+                writing = asyncio.Event()
+                writer.write.side_effect = lambda _: writing.set()
+                writer.close.side_effect = OSError("private cleanup details")
+                if head is not None:
+                    reader.feed_data(head)
+                    reader.feed_eof()
+                with patch.object(client, "_connect", return_value=(reader, writer)):
+                    task = asyncio.create_task(client.chat((Message("user", "fixture"),), on_delta=self.fail))
+                    await writing.wait()
+                    if head is None:
+                        task.cancel()
+                    with self.assertRaises(kind) as caught:
+                        await task
+                if reason:
+                    self.assertEqual(caught.exception.args, (reason,))
+                    self.assertIsNone(caught.exception.__context__)
+                writer.close.assert_called_once()
+
+    async def test_only_the_observing_post_owns_a_complete_or_interrupted_202(self):
+        client = Jan("http://127.0.0.1:1", "fixture")
+        for end, kind in ((b"\r\n", AcceptedWithoutReply), (b"Location: /fixture", UnconfirmedReply)):
+            with self.subTest(kind=kind):
+                reader, writer = asyncio.StreamReader(), Mock(spec=asyncio.StreamWriter)
+                reader.feed_data(b"HTTP/1.1 202 Accepted\r\n" + end)
+                reader.feed_eof()
+                key = object()
+                with patch.object(client, "_connect", return_value=(reader, writer)):
+                    with self.assertRaises(kind) as observed:
+                        await client.chat((Message("user", "fixture"),), on_delta=self.fail, _attempt_key=key)
+                self.assertTrue(observed.exception.belongs_to(key))
+                self.assertFalse(observed.exception.belongs_to(object()))
+                writer.write.assert_called_once()
+
+    async def test_observer_errors_leave_a_200_stream_with_their_original_identity(self):
+        client = Jan("http://127.0.0.1:1", "fixture")
+        errors = [OSError("observer failed")]
+        if hasattr(builtins, "ExceptionGroup"):
+            errors.append(builtins.ExceptionGroup("observer failed", [RuntimeError("child")]))
+        for error in errors:
+            with self.subTest(kind=type(error)):
+                reader, writer = asyncio.StreamReader(), Mock(spec=asyncio.StreamWriter)
+                reader.feed_data(b'HTTP/1.1 200 OK\r\n\r\ndata: {"choices":[{"delta":{"content":"Hello"}}]}\n\n')
+                with patch.object(client, "_connect", return_value=(reader, writer)):
+                    with self.assertRaises(type(error)) as observed:
+                        await client.chat((Message("user", "fixture"),), on_delta=Mock(side_effect=error))
+                self.assertIs(observed.exception, error)
                 writer.write.assert_called_once()
                 writer.close.assert_called_once()
 

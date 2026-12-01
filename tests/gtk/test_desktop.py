@@ -5,6 +5,7 @@ Run separately under dbus-run-session and Xvfb. Missing GTK/display is a
 failure, not a skip. No microphone, installed models or Jan service is used.
 """
 import asyncio
+import builtins
 import gc
 import hashlib
 import json
@@ -15,9 +16,10 @@ import sys
 import tempfile
 import time
 import wave
+import weakref
 import unittest
 from collections import deque
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from functools import partial
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -27,8 +29,9 @@ from unittest.mock import Mock, patch
 from tihulu_jarvis import (a11y, agents, catalog_fetch, desktop, keys, market,
                            profiles, receipts, resources, settings, usage)
 from tihulu_jarvis.profiles import Profile, Rule
-from tihulu_jarvis.voice.jan import AcceptedWithoutReply, Jan, UnconfirmedReply
+from tihulu_jarvis.voice.jan import AcceptedWithoutReply, Jan, StreamNotWritten, UnconfirmedReply
 from tihulu_jarvis.voice.m1 import Hold
+from tihulu_jarvis.voice.session import UnsentTurn
 
 Gio, GLib, Gtk = desktop._gtk()
 
@@ -3111,25 +3114,651 @@ class AuditFilterUITests(AuditTrailUITests):
 
 
 class ReconnectTests(DesktopFixture):
+    def connection(self, payload, writes, status=b"200 OK"):
+        reader, writer = asyncio.StreamReader(), Mock(spec=asyncio.StreamWriter)
+        reader.feed_data(b"HTTP/1.1 %s\r\nContent-Length: %d\r\n\r\n" % (status, len(payload)) + payload)
+        reader.feed_eof()
+        writer.write.side_effect = writes.append
+        return reader, writer
+
+    @contextmanager
+    def notice_stream(self, kind, before_notice=lambda _on_delta: None):
+        def connect():
+            if kind is AcceptedWithoutReply:
+                return self.connection(b"", [], b"202 Accepted")
+            return self.connection(b'data: {"choices":[{"delta":{"content":"Visible partial"}}]}\n\n', [])
+        stream_body = Jan._stream_body
+        async def read_response(client, reader, on_delta):
+            try:
+                return await stream_body(client, reader, on_delta)
+            finally:
+                # Observe receipt publication, after any ordinary delta styling.
+                before_notice(on_delta)
+        with patch.object(desktop, "Jan", Jan), patch.object(Jan, "_connect", side_effect=connect), \
+                patch.object(Jan, "_stream_body", read_response):
+            yield
+
+    def test_refused_first_post_keeps_exact_plain_draft_until_explicit_resend(self):
+        writes = []
+        models = b'{"data":[{"id":"fixture-chat"}]}'
+        reply = b'data: {"choices":[{"delta":{"content":"Merhaba!"}}]}\n\ndata: [DONE]\n\n'
+        connections = [self.connection(models, writes), self.connection(reply, writes),
+                       ConnectionRefusedError(), self.connection(models, writes), self.connection(reply, writes)]
+        self.jan.side_effect = Jan
+        with patch.object(Jan, "_connect", side_effect=connections) as opens:
+            self.connect_model()
+            self.text("Merhaba!")
+            history = self.ui.session.history
+            previous = self.bubbles()
+            growing = dict(self.ui.growing)
+            self.assertEqual(len(history), 2)
+            draft = "  Naber nasılsın?  "
+            self.text(draft)
+            self.assertEqual(self.ui.status.get_text(), "jan_unavailable")
+            failure = self.ui.session.active.exception()
+            self.assertIsInstance(failure, UnsentTurn)
+            self.assertIsNone(failure.__context__)
+            self.assertEqual(self.ui.entry.get_text(), draft)
+            self.assertIs(self.ui.session.history, history)
+            self.assertEqual(self.bubbles(), previous)
+            self.assertEqual(self.ui.growing, growing)
+            self.assertEqual(self.ui.inventory, ())
+            self.assertFalse(self.ui.send.get_sensitive())
+            self.assertEqual(settings.load()["llm"], "fixture-chat")
+            self.assertEqual((opens.await_count, len(writes)), (3, 2))
+            self.connect_model()
+            self.assertEqual(self.ui.entry.get_text(), draft)
+            self.assertIs(self.ui.session.history, history)
+            self.assertEqual(self.bubbles(), previous)
+            self.assertEqual((opens.await_count, len(writes)), (4, 3))
+            self.click(self.ui.send)
+            self.until(lambda: not self.ui.busy)
+            self.assertEqual(self.ui.session.history[:-2], history)
+            self.assertEqual(self.ui.session.history[-2].content, draft.strip())
+            self.assertEqual(self.ui.entry.get_text(), "")
+        self.assertEqual([wire.splitlines()[0] for wire in writes],
+                         [b"GET /v1/models HTTP/1.1", b"POST /v1/chat/completions HTTP/1.1"] * 2)
+
+    def test_connect_timeout_restores_without_forgetting_but_write_failure_keeps_delivery_notice(self):
+        self.connect_model()
+        self.jan.side_effect = Jan
+        draft = "  Merhaba! "
+        with patch.object(Jan, "_connect", side_effect=asyncio.TimeoutError) as opens:
+            self.text(draft)
+        opens.assert_awaited_once()
+        self.assertEqual(self.ui.status.get_text(), "jan_timeout")
+        self.assertEqual(self.ui.entry.get_text(), draft)
+        self.assertEqual(self.bubbles(), [])
+        self.assertTrue(self.ui.send.get_sensitive())
+        reader, writer = self.connection(b"", [])
+        writer.write.side_effect = ConnectionRefusedError
+        with patch.object(Jan, "_connect", return_value=(reader, writer)):
+            self.click(self.ui.send)
+            self.until(lambda: not self.ui.busy)
+        writer.write.assert_called_once()
+        self.assertIsInstance(self.ui.session.active.exception(), UnconfirmedReply)
+        self.assertEqual(self.ui.entry.get_text(), "")
+        self.assertEqual(self.ui.inventory, ("fixture-chat",))
+        self.assertEqual(self.ui.session.history, ())
+        self.assertEqual(self.bubbles(), ["You\nMerhaba!", "No complete reply was received. The provider may "
+                                         "have received your message. Reconnecting will not send it again."])
+
+    def test_failed_corrective_connection_does_not_restore_delivered_turn(self):
+        self.connect_model()
+        writes = []
+        wrong_language = b'data: {"choices":[{"delta":{"content":"Hello how are you?"}}]}\n\ndata: [DONE]\n\n'
+        self.jan.side_effect = Jan
+        with patch.object(Jan, "_connect", side_effect=[self.connection(wrong_language, writes),
+                                                        ConnectionRefusedError()]) as opens:
+            self.text("  naber nasilsin  ")
+        self.assertEqual(opens.await_count, 2)
+        self.assertEqual([wire.splitlines()[0] for wire in writes], [b"POST /v1/chat/completions HTTP/1.1"])
+        self.assertEqual(self.ui.status.get_text(), "jan_unavailable")
+        self.assertIs(type(self.ui.session.active.exception()), StreamNotWritten)
+        self.assertEqual(self.ui.entry.get_text(), "")
+        self.assertEqual(self.bubbles(), ["You\nnaber nasilsin", "JARVIS\n"])
+        self.assertEqual(self.ui.session.history, ())
+        self.assertEqual(self.ui.inventory, ())
+
+    def test_unwritten_attached_message_does_not_recreate_attachment_or_draft(self):
+        self.connect_model()
+        path = Path(self.profile_home) / "fixture.txt"
+        path.write_text("synthetic attachment", encoding="utf-8")
+        self.assertIsNotNone(self.ui.read_attachment(str(path)))
+        self.jan.side_effect = Jan
+        with patch.object(Jan, "_connect", side_effect=ConnectionRefusedError):
+            self.text("  Merhaba! ")
+        self.assertEqual(self.ui.inventory, ())
+        self.assertEqual(self.ui.entry.get_text(), "")
+        self.assertIsNone(self.ui.attachment)
+        self.assertIsNone(self.ui.history_attachment_live)
+        self.assertEqual(self.ui.session.history, ())
+
+    def test_unwritten_recovery_rechecks_synchronous_widget_changes(self):
+        ui = self.ui
+        draft = "  Merhaba! "
+        for action in ("newer draft", "newer label", "adopted reply", "stop", "end",
+                       "different selection", "changed route", "close"):
+            with self.subTest(action=action):
+                self.connect_model()
+                seen = []
+                def refuse_connection():
+                    answer = ui.log.get_last_child()
+                    user = answer.get_prev_sibling()
+                    def changed(widget, *_):
+                        widget.disconnect_by_func(changed)
+                        seen.append(action)
+                        if action == "newer draft":
+                            ui.entry.set_text("New draft")
+                            ui.entry.set_text("")  # The newer edit may itself be deleted.
+                        elif action == "newer label":
+                            user.set_text("Different label")
+                        elif action == "adopted reply":
+                            ui.extend(answer, "JARVIS", "A different reply", replace=True)
+                        elif action == "different selection":
+                            ui.inventory = ("other",)
+                            ui.models.append_text("other")
+                            ui.models.set_active(0)
+                        elif action == "changed route":
+                            ui.cfg["llm"] = "other"
+                        elif action == "close":
+                            ui.win.close()
+                        else:
+                            ui.interrupt(action == "end")
+                    if action == "newer label":
+                        answer.connect("notify::parent", changed)
+                    elif action in ("stop", "end", "close"):
+                        ui.entry.connect("changed", changed)
+                    elif action == "changed route":
+                        ui.test_note.set_text("Model probe")
+                        ui.test_note.connect("notify::label", changed)
+                    elif action == "different selection":
+                        ui.models.connect("changed", changed)
+                    else:
+                        ui.model_discovery_note.connect("notify::label", changed)
+                    raise ConnectionRefusedError()
+
+                with patch.object(desktop, "Jan", Jan), patch.object(Jan, "_connect", side_effect=refuse_connection):
+                    self.text(draft)
+                self.assertEqual(seen, [action])
+                self.assertEqual(ui.entry.get_text(), "")
+                self.assertEqual(ui.session.history, ())
+                if action == "newer label":
+                    self.assertIn("Different label", self.bubbles())
+                if action == "adopted reply":
+                    self.assertIn("JARVIS\nA different reply", self.bubbles())
+                    self.assertIn("A different reply", ui.growing.values())
+                if action == "different selection":
+                    self.assertEqual(ui.inventory, ("other",))
+                    self.assertEqual(ui.models.get_active_text(), "other")
+                if action == "changed route":
+                    self.assertEqual(ui.inventory, ("fixture-chat",))
+                if action in ("different selection", "changed route"):
+                    ui.cfg["llm"] = "fixture-chat"
+                if action == "close":
+                    self.until(lambda: not self.app.get_windows())
+                else:
+                    ui.interrupt(True)
+
+    def test_end_or_stop_during_initial_clear_or_publication_stops_old_send(self):
+        ui = self.ui
+        self.connect_model()
+        path = Path(self.profile_home) / "fixture.txt"
+        path.write_text("synthetic private attachment", encoding="utf-8")
+        for stage in ("entry clear", "attachment clear", "user row", "thinking", "reply row"):
+            for end in (False, True):
+                with self.subTest(stage=stage, end=end):
+                    self.assertIsNotNone(ui.read_attachment(str(path)))
+                    ui.entry.set_text("Merhaba!")
+                    rows_at_stop = []
+                    children = ui.log.observe_children()
+                    def stop(*_):
+                        if stage == "thinking" and ui.stage != "thinking":
+                            return
+                        if stage == "reply row" and children.get_n_items() != 2:
+                            return
+                        target.disconnect(handler)
+                        ui.interrupt(end)
+                        rows_at_stop.append(self.bubbles())
+                    target, signal = {
+                        "entry clear": (ui.entry, "changed"),
+                        "attachment clear": (ui.attachment_note, "notify::label"),
+                        "user row": (children, "items-changed"),
+                        "thinking": (ui.status, "notify::label"),
+                        "reply row": (children, "items-changed"),
+                    }[stage]
+                    handler = target.connect(signal, stop)
+                    with patch.object(desktop, "Jan", Jan), patch.object(Jan, "_connect") as opens:
+                        self.click(ui.send)
+                        self.until(lambda: not ui.busy)
+                    opens.assert_not_awaited()
+                    self.assertEqual(len(rows_at_stop), 1)
+                    if end:
+                        self.assertEqual(self.bubbles(), [])
+                        self.assertFalse(ui.growing)
+                    else:
+                        self.assertEqual(self.bubbles(), rows_at_stop[0])
+                    self.assertEqual(ui.session.history, ())
+                    ui.interrupt(True)
+
+    def test_unwritten_recovery_requires_original_editor_view_and_inventory_store(self):
+        ui = self.ui
+        self.connect_model()
+        for change in ("models page", "read only", "new entry", "new buffer", "same model in new store"):
+            with self.subTest(change=change):
+                entry, buffer, store = ui.entry, ui.entry.get_buffer(), ui.models.get_model()
+                original_inventory = ui.inventory
+                def refuse_connection():
+                    if change == "models page":
+                        ui.stack.set_visible_child_name("models")
+                    elif change == "read only":
+                        entry.set_editable(False)
+                    elif change == "new entry":
+                        ui.entry = Gtk.Entry()
+                        ui.entry.set_text("New draft")
+                    elif change == "new buffer":
+                        entry.set_buffer(Gtk.EntryBuffer.new("New draft", -1))
+                    else:
+                        replacement = Gtk.ListStore(str, str)
+                        replacement.append(["fixture-chat", None])
+                        ui.models.set_model(replacement)
+                        ui.models.set_active(0)
+                    raise ConnectionRefusedError()
+                try:
+                    with patch.object(desktop, "Jan", Jan), patch.object(Jan, "_connect", side_effect=refuse_connection):
+                        self.text("  Merhaba! ")
+                    self.assertEqual(ui.entry.get_text(), "New draft" if change in ("new entry", "new buffer") else "")
+                    self.assertEqual(self.bubbles(), ["You\nMerhaba!", "JARVIS\n"])
+                    if change == "same model in new store":
+                        self.assertIs(ui.inventory, original_inventory)
+                        self.assertEqual(ui.models.get_active_text(), "fixture-chat")
+                finally:
+                    ui.entry = entry
+                    entry.set_buffer(buffer)
+                    entry.set_editable(True)
+                    ui.stack.set_visible_child_name("conversation")
+                    ui.models.set_model(store)
+                    ui.interrupt(True)
+                    self.connect_model()
+
+    def test_finished_task_does_not_hold_attachment_or_request_frames_after_end(self):
+        ui = self.ui
+        self.connect_model()
+        path = Path(self.profile_home) / "fixture.txt"
+        path.write_text("synthetic private attachment", encoding="utf-8")
+        attachment = weakref.ref(ui.read_attachment(str(path)))
+        with patch.object(desktop, "Jan", Jan), patch.object(Jan, "_connect", side_effect=ConnectionRefusedError):
+            self.text("Merhaba!")
+        task = ui.session.active
+        self.click(ui.end)
+        gc.collect()
+        self.assertIsNone(attachment())
+        failure = task.exception()
+        self.assertIsNone(failure.__context__)
+        self.assertIsNone(failure.__cause__)
+        frames = []
+        trace = failure.__traceback__
+        while trace:
+            frames.append(trace.tb_frame)
+            trace = trace.tb_next
+        for frame in frames:
+            self.assertFalse({"request", "payload", "draft", "item", "work"} & frame.f_locals.keys())
+
+    def test_restoration_setter_cannot_erase_identical_text_in_replacement_entry(self):
+        ui = self.ui
+        self.connect_model()
+        draft = "  Merhaba! "
+        original, replacement = ui.entry, Gtk.Entry()
+        original.set_text(draft)
+        replacement.set_text(draft)
+        def changed(entry):
+            if entry.get_text() == draft:
+                entry.disconnect_by_func(changed)
+                ui.entry = replacement
+        original.connect("changed", changed)
+        try:
+            with patch.object(desktop, "Jan", Jan), patch.object(Jan, "_connect", side_effect=ConnectionRefusedError):
+                self.click(ui.send)
+                self.until(lambda: not ui.busy)
+            self.assertIs(ui.entry, replacement)
+            self.assertEqual(replacement.get_text(), draft)
+            self.assertEqual(original.get_text(), "")
+        finally:
+            ui.entry = original
+
+    def test_end_and_new_text_win_during_native_clear_and_restore(self):
+        ui, draft = self.ui, "  Merhaba nasılsın?  "
+        for clear in (True, False):
+            for new in ("Yeni metin", draft):
+                with self.subTest(clear=clear, identical=new == draft), ExitStack() as stack:
+                    self.connect_model()
+                    entry = ui.entry
+                    entry.set_text(draft)
+                    fired = []
+                    def replace(*_):
+                        if fired:
+                            return
+                        fired.append(True)
+                        stack.close()
+                        self.click(ui.end)
+                        entry.set_text(new)
+                        entry.select_region(1, 4)
+                    # The reviewer's pre-default GtkEditable hook and the
+                    # corresponding lower-level EntryBuffer event. Whichever
+                    # path the application uses must survive the same edit.
+                    events = ((entry.get_delegate(), "delete-text" if clear else "insert-text"),
+                              (entry.get_buffer(), "deleted-text" if clear else "inserted-text"))
+                    for target, signal in events:
+                        stack.callback(target.disconnect, target.connect(signal, replace))
+                    with patch.object(desktop, "Jan", Jan), patch.object(
+                            Jan, "_connect", side_effect=ConnectionRefusedError) as opens:
+                        self.click(ui.send)
+                        self.until(lambda: not ui.busy)
+                    self.assertEqual(fired, [True])
+                    self.assertEqual(opens.await_count, 0 if clear else 1)
+                    self.assertEqual(entry.get_text(), new)
+                    self.assertEqual(entry.get_selection_bounds(), (1, 4))
+                    self.assertEqual(self.bubbles(), [])
+                    self.assertEqual(ui.session.history, ())
+
+    def test_end_and_buffer_swap_during_restore_leave_no_draft_to_remount(self):
+        ui, draft = self.ui, "  Merhaba nasılsın?  "
+        for new in ("Yeni metin", draft):
+            with self.subTest(identical=new == draft):
+                self.connect_model()
+                entry, original = ui.entry, ui.entry.get_buffer()
+                replacement = Gtk.EntryBuffer.new(new, -1)
+                entry.set_text(draft)
+                def changed(*_):
+                    if original.get_text() == draft:
+                        entry.disconnect_by_func(changed)
+                        self.click(ui.end)
+                        entry.set_buffer(replacement)
+                entry.connect("changed", changed)
+                with patch.object(desktop, "Jan", Jan), patch.object(
+                        Jan, "_connect", side_effect=ConnectionRefusedError) as opens:
+                    self.click(ui.send)
+                    self.until(lambda: not ui.busy)
+                opens.assert_awaited_once()
+                self.assertEqual(entry.get_buffer(), replacement)
+                self.assertEqual(entry.get_text(), new)
+                entry.set_buffer(original)
+                self.assertEqual(entry.get_text(), "")
+                self.assertEqual(replacement.get_text(), new)
+                self.assertFalse(ui.growing)
+
+    def test_ordinary_editing_and_ime_commit_after_draft_recovery(self):
+        self.connect_model()
+        entry = self.ui.entry
+        with patch.object(desktop, "Jan", Jan), patch.object(
+                Jan, "_connect", side_effect=ConnectionRefusedError) as opens:
+            self.text("  Merhaba! ")
+            original = entry.get_buffer()
+            entry.delete_text(0, 2)
+            entry.set_position(-1)
+            entry.get_delegate().emit("insert-at-cursor", "ö")
+            context = next(key.get_im_context() for key in entry.get_delegate().observe_controllers()
+                           if isinstance(key, Gtk.EventControllerKey) and key.get_im_context() is not None)
+            context.emit("commit", "e\u0301漢")
+            self.assertEqual(entry.get_text(), "Merhaba! öe\u0301漢")
+            self.assertEqual(entry.get_buffer(), original)
+        opens.assert_awaited_once()
+
+    @unittest.skipUnless(hasattr(builtins, "ExceptionGroup"), "exception groups require Python 3.11")
+    def test_grouped_delta_failure_does_not_retain_attachment_after_end(self):
+        ui = self.ui
+        self.connect_model()
+        path = Path(self.profile_home) / "fixture.txt"
+        path.write_text("synthetic private attachment", encoding="utf-8")
+        attachment = weakref.ref(ui.read_attachment(str(path)))
+        def observer(_label, _speaker, _piece):
+            try:
+                raise RuntimeError("observer failed")
+            except RuntimeError as child:
+                raise builtins.ExceptionGroup("grouped observer failure", [child]) from None
+        writes = []
+        reply = self.connection(b'data: {"choices":[{"delta":{"content":"Hello"}}]}\n\ndata: [DONE]\n\n', writes)
+        with patch.object(desktop, "Jan", Jan), patch.object(Jan, "_connect", return_value=reply), \
+                patch.object(ui, "extend", observer):
+            self.text("Merhaba!")
+        self.assertEqual([wire.splitlines()[0] for wire in writes], [b"POST /v1/chat/completions HTTP/1.1"])
+        task = ui.session.active
+        self.click(ui.end)
+        gc.collect()
+        self.assertIsNone(attachment())
+        self.assertEqual(self.bubbles(), [])
+        self.assertFalse(ui.growing)
+        failure = task.exception()
+        self.assertIs(type(failure), RuntimeError)
+        self.assertEqual(failure.args, ("Local operation failed",))
+        self.assertIsNone(failure.__context__)
+        self.assertIsNone(failure.__cause__)
+        self.assertEqual(failure.__traceback__.tb_frame.f_code.co_name, "_run_typed")
+        self.assertIsNone(failure.__traceback__.tb_next)
+
+    def fail_on_second_delta(self, fail):
+        ui, extend = self.ui, self.ui.extend
+        history = ui.session.history
+        seen, writes, cues = [], [], []
+        def observer(label, speaker, piece):
+            seen.append((label, piece, label.get_text(), ui.growing.get(label)))
+            if len(seen) == 1:
+                return extend(label, speaker, piece)
+            fail(label)
+
+        payload = (b'data: {"choices":[{"delta":{"content":"Mer"}}]}\n\n'
+                   b'data: {"choices":[{"delta":{"content":"haba!"}}]}\n\ndata: [DONE]\n\n')
+        with patch.object(desktop, "Jan", Jan), patch.object(
+                Jan, "_connect", return_value=self.connection(payload, writes)) as opens, \
+                patch.object(ui, "extend", observer), patch.object(
+                    Gtk.Label, "announce", lambda label, *_: cues.append(label), create=True):
+            self.text("Merhaba!")
+        opens.assert_awaited_once()
+        self.assertEqual([wire.splitlines()[0] for wire in writes], [b"POST /v1/chat/completions HTTP/1.1"])
+        self.assertEqual([event[1:] for event in seen], [("Mer", "JARVIS\n", ""), ("haba!", "JARVIS\nMer", "Mer")])
+        answer = seen[0][0]
+        self.assertIs(seen[1][0], answer)
+        self.assertNotIn(answer, cues)
+        self.assertIs(ui.session.history, history)
+        self.assertEqual(ui.entry.get_text(), "")
+        self.assertEqual(ui.inventory, ("fixture-chat",))
+        return answer
+
+    def test_second_delta_observer_failure_discards_attached_partial_before_end(self):
+        ui = self.ui
+        self.connect_model()
+        path = Path(self.profile_home) / "fixture.txt"
+        path.write_text("synthetic private attachment", encoding="utf-8")
+        extend = ui.extend
+        kinds = ["plain", "after publication"]
+        if hasattr(builtins, "ExceptionGroup"):
+            kinds.append("group")
+        for kind in kinds:
+            with self.subTest(kind=kind):
+                self.text("Merhaba!")
+                previous = ui.log.get_last_child()
+                self.assertEqual(len(ui.session.history), 2)
+                attachment = weakref.ref(ui.read_attachment(str(path)))
+                def fail(label):
+                    if kind == "after publication":
+                        extend(label, "JARVIS", "haba!")
+                    try:
+                        raise RuntimeError("observer failed")
+                    except RuntimeError as child:
+                        if kind == "group":
+                            raise builtins.ExceptionGroup("grouped observer failure", [child]) from None
+                        raise
+                answer = self.fail_on_second_delta(fail)
+                task = ui.session.active
+                self.assertEqual(answer.get_text(), "JARVIS\n")
+                self.assertIs(answer.get_parent(), ui.log)
+                self.assertNotIn(answer, ui.growing)
+                self.assertEqual(len(self.bubbles()), 4)
+                self.assertIs(previous.get_parent(), ui.log)
+                self.assertEqual(previous.get_text(), "JARVIS\nMerhaba!")
+                self.assertEqual(ui.growing[previous], "Merhaba!")
+                self.assertEqual(ui.status.get_text(), "Local operation failed")
+                self.assertIsNone(ui.attachment)
+                self.click(ui.end)
+                gc.collect()
+                self.assertEqual(self.bubbles(), [])
+                self.assertFalse(ui.growing)
+                self.assertIsNone(attachment())
+                failure = task.exception()
+                self.assertIs(type(failure), RuntimeError)
+                self.assertIsNone(failure.__context__)
+                self.assertIsNone(failure.__cause__)
+
+    def test_second_delta_cleanup_respects_changed_labels_and_end(self):
+        ui = self.ui
+        self.connect_model()
+        extend = ui.extend
+        for change in ("shorter label", "adopted label", "ended turn"):
+            with self.subTest(change=change):
+                def fail(label):
+                    if change == "shorter label":
+                        label.set_text("JARVIS\nMe")  # a prefix, but not a published delta
+                    elif change == "adopted label":
+                        extend(label, "JARVIS", "Another reply", replace=True)
+                    else:
+                        self.click(ui.end)
+                        ui.bubble("JARVIS", "Another reply")
+                    raise RuntimeError("observer failed")
+                answer = self.fail_on_second_delta(fail)
+                if change == "shorter label":
+                    self.assertEqual(answer.get_text(), "JARVIS\nMe")
+                    self.assertNotIn(answer, ui.growing)
+                else:
+                    replacement = ui.log.get_last_child()
+                    self.assertIs(replacement is answer, change == "adopted label")
+                    self.assertEqual(replacement.get_text(), "JARVIS\nAnother reply")
+                    self.assertEqual(ui.growing[replacement], "Another reply")
+                    if change == "ended turn":
+                        self.assertEqual(self.bubbles(), ["JARVIS\nAnother reply"])
+                        self.assertNotIn(answer, ui.growing)
+                self.click(ui.end)
+
+    def test_second_delta_cleanup_preserves_same_row_rollback_during_native_write(self):
+        self.connect_model()
+        ui, extend = self.ui, self.ui.extend
+        notified = []
+        def fail(label):
+            def rollback(widget, _property):
+                widget.disconnect(handler)
+                notified.append((widget.get_text(), ui.growing[widget]))
+                extend(widget, "JARVIS", "Mer", replace=True)
+            handler = label.connect("notify::label", rollback)
+            extend(label, "JARVIS", "haba!")
+            raise RuntimeError("observer failed")
+
+        answer = self.fail_on_second_delta(fail)
+        self.assertEqual(notified, [("JARVIS\nMerhaba!", "Merhaba!")])
+        self.assertIs(answer, ui.log.get_last_child())
+        self.assertEqual(answer.get_text(), "JARVIS\nMer")
+        self.assertEqual(ui.growing[answer], "Mer")
+        self.assertEqual(ui.status.get_text(), "Local operation failed")
+        self.click(ui.end)
+        self.assertEqual(self.bubbles(), [])
+        self.assertFalse(ui.growing)
+
+    def test_written_post_does_not_recover_a_foreign_unsent_turn_from_its_observer(self):
+        ui = self.ui
+        self.connect_model()
+        with patch.object(desktop, "Jan", Jan), patch.object(Jan, "_connect", side_effect=ConnectionRefusedError):
+            self.text("Merhaba!")
+        previous = ui.session.active.exception()
+        self.assertIsInstance(previous, UnsentTurn)
+        self.connect_model()
+        writes = []
+        reply = self.connection(b'data: {"choices":[{"delta":{"content":"Hello"}}]}\n\ndata: [DONE]\n\n', writes)
+        with patch.object(desktop, "Jan", Jan), patch.object(Jan, "_connect", return_value=reply), \
+                patch.object(ui, "extend", side_effect=previous):
+            self.text("  Hello!  ")
+        self.assertIs(type(ui.session.active.exception()), RuntimeError)
+        self.assertEqual(ui.status.get_text(), "Local operation failed")
+        self.assertEqual([wire.splitlines()[0] for wire in writes], [b"POST /v1/chat/completions HTTP/1.1"])
+        self.assertEqual(ui.entry.get_text(), "")
+        self.assertEqual(ui.inventory, ("fixture-chat",))
+        self.assertEqual(self.bubbles(), ["You\nHello!", "JARVIS\n"])
+
+    def test_foreign_accepted_or_uncertain_outcome_on_200_cannot_publish_or_announce(self):
+        ui = self.ui
+        self.connect_model()
+        for kind in (AcceptedWithoutReply, UnconfirmedReply):
+            with self.subTest(kind=kind):
+                with self.notice_stream(kind):
+                    self.text("Merhaba!")
+                previous = ui.session.active.exception()
+                self.assertIs(type(previous), kind)
+                self.click(ui.end)
+                writes = []
+                body = b'data: {"choices":[{"delta":{"content":"Hello"}}]}\n\ndata: [DONE]\n\n'
+                with patch.object(desktop, "Jan", Jan), patch.object(
+                        Jan, "_connect", return_value=self.connection(body, writes)) as opens, \
+                        patch.object(ui, "extend", side_effect=previous) as observer, \
+                        patch.object(Gtk.Label, "announce", create=True) as announce:
+                    self.text("Hello!")
+                opens.assert_awaited_once()
+                observer.assert_called_once()
+                announce.assert_not_called()
+                self.assertEqual([wire.splitlines()[0] for wire in writes], [b"POST /v1/chat/completions HTTP/1.1"])
+                self.assertEqual(self.bubbles(), ["You\nHello!", "JARVIS\n"])
+                self.assertNotEqual(ui.status.get_text(), str(previous))
+                self.assertEqual(ui.entry.get_text(), "")
+                self.assertEqual(ui.inventory, ("fixture-chat",))
+                self.assertEqual(ui.session.history, ())
+                self.click(ui.end)
+
+    def test_models_page_change_during_refusal_invalidates_only_current_discovery(self):
+        ui = self.ui
+        for change in ("page only", "newer discovery", "timeout", "stop"):
+            with self.subTest(change=change):
+                self.connect_model()
+                previous = ui.inventory
+                def refuse():
+                    ui.stack.set_visible_child_name("models")
+                    if change == "newer discovery":
+                        ui.inventory = tuple(list(previous))  # equal IDs, newer discovery
+                    elif change == "timeout":
+                        raise asyncio.TimeoutError
+                    elif change == "stop":
+                        self.click(ui.hard)
+                    raise ConnectionRefusedError
+                with patch.object(desktop, "Jan", Jan), patch.object(Jan, "_connect", side_effect=refuse) as opens:
+                    self.text("  Merhaba! ")
+                opens.assert_awaited_once()
+                self.assertEqual(ui.stack.get_visible_child_name(), "models")
+                self.assertEqual(ui.entry.get_text(), "")
+                self.assertEqual(self.bubbles(), ["You\nMerhaba!", "JARVIS\n"])
+                still_connected = change != "page only"
+                self.assertEqual(ui.inventory, previous if still_connected else ())
+                self.assertEqual(ui.models.get_active_text(), "fixture-chat" if still_connected else None)
+                self.assertEqual(ui.send.get_sensitive(), still_connected)
+                self.assertEqual(ui.cfg["llm"], "fixture-chat")
+                if not still_connected:
+                    writes = []
+                    models = self.connection(b'{"data":[{"id":"fixture-chat"}]}', writes)
+                    with patch.object(desktop, "Jan", Jan), patch.object(Jan, "_connect", return_value=models):
+                        self.connect_model()
+                    self.assertEqual([wire.splitlines()[0] for wire in writes], [b"GET /v1/models HTTP/1.1"])
+                    self.assertEqual(ui.entry.get_text(), "")
+                ui.stack.set_visible_child_name("conversation")
+                self.click(ui.end)
+
     def test_delivery_notice_is_announced_once_without_replaying_on_discovery(self):
         self.connect_model()
         cases = (
-            (AcceptedWithoutReply("jan_http_202"),
+            (AcceptedWithoutReply,
              "The provider accepted your message, but no complete reply is available. "
              "Reconnecting will not send it again."),
-            (UnconfirmedReply("jan_invalid_http"),
+            (UnconfirmedReply,
              "No complete reply was received. The provider may have received your message. "
              "Reconnecting will not send it again."),
         )
-        for error, notice in cases:
-            with self.subTest(error=str(error)), patch.object(Gtk.Label, "announce", create=True) as announce:
-                async def chat(_messages, on_delta):
-                    if isinstance(error, UnconfirmedReply):
-                        on_delta("private unfinished answer")
-                    raise error
-
-                self.backend.chat = chat
-                self.text("Hello!")
+        for kind, notice in cases:
+            with self.subTest(kind=kind), patch.object(Gtk.Label, "announce", create=True) as announce:
+                with self.notice_stream(kind):
+                    self.text("Hello!")
                 self.assertEqual(self.bubbles()[-1], notice)
                 self.connect_model()
                 if hasattr(Gtk.Accessible, "announce"):
@@ -3161,15 +3790,14 @@ class ReconnectTests(DesktopFixture):
                     else:
                         ui.cfg["llm"] = "changed-route"
 
-                async def chat(_messages, on_delta):
+                def monitor_notice(_on_delta):
                     label = ui.log.get_last_child()
                     label.announce = announce
                     label.connect("notify::label", changed)
-                    raise AcceptedWithoutReply("jan_http_202")
 
-                self.backend.chat = chat
                 try:
-                    self.text("Hello!")
+                    with self.notice_stream(AcceptedWithoutReply, monitor_notice):
+                        self.text("Hello!")
                     self.assertEqual(len(observed), 1)
                     self.assertTrue(observed[0].startswith("The provider accepted your message"))
                     announce.assert_not_called()
@@ -3182,19 +3810,17 @@ class ReconnectTests(DesktopFixture):
         self.connect_model()
         flushes, later = [], []
 
-        async def incomplete(_messages, on_delta):
+        def watch_clear(on_delta):
             label = self.ui.log.get_last_child()
-            on_delta("Visible partial")
             def flush_on_clear(widget, _property):
                 if widget.get_text() == "JARVIS\n":
                     widget.disconnect_by_func(flush_on_clear)
                     flushes.append(True)
                     on_delta("Buffered partial")
             label.connect("notify::label", flush_on_clear)
-            raise UnconfirmedReply("jan_invalid_response")
 
-        self.backend.chat = incomplete
-        self.text("Hello")
+        with self.notice_stream(UnconfirmedReply, watch_clear):
+            self.text("Hello")
         self.assertEqual(flushes, [True])
         label = self.ui.log.get_last_child()
         self.assertTrue(label.get_text().startswith("No complete reply was received."))
@@ -3213,9 +3839,9 @@ class ReconnectTests(DesktopFixture):
 
     def test_notice_rechecks_turn_and_label_after_css_notification(self):
         self.connect_model()
-        for error in (AcceptedWithoutReply("jan_http_202"), UnconfirmedReply("jan_invalid_http")):
+        for kind in (AcceptedWithoutReply, UnconfirmedReply):
             for action in ("stop", "replace text", "replace label"):
-                with self.subTest(error=str(error), action=action):
+                with self.subTest(kind=kind, action=action):
                     observed = []
                     labels = []
                     def changed(label, _property):
@@ -3229,21 +3855,18 @@ class ReconnectTests(DesktopFixture):
                             self.ui.log.remove(label)
                             self.ui.log.append(Gtk.Label(label="Newer notice"))
 
-                    async def chat(_messages, on_delta):
+                    def monitor_notice(_on_delta):
                         label = self.ui.log.get_last_child()
                         labels.append(label)
-                        if isinstance(error, UnconfirmedReply):
-                            on_delta("private partial")
                         label.connect("notify::css-classes", changed)
-                        raise error
 
-                    self.backend.chat = chat
-                    self.text("Merhaba!")
+                    with self.notice_stream(kind, monitor_notice):
+                        self.text("Merhaba!")
                     self.assertEqual(observed, ["JARVIS\n"])
                     expected = "JARVIS\n" if action == "stop" else "Newer notice"
                     self.assertEqual(self.bubbles(), ["You\nMerhaba!", expected])
                     self.assertEqual(labels[0].get_text(), "Newer notice" if action == "replace text" else "JARVIS\n")
-                    self.assertNotIn("private partial", self.ui.growing.values())
+                    self.assertNotIn("Visible partial", self.ui.growing.values())
                     self.click(self.ui.end)
 
     def test_accepted_stream_shows_notice_across_rediscovery_until_end_conversation(self):

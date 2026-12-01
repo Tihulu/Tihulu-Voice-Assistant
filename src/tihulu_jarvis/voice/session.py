@@ -6,9 +6,13 @@ import re
 import json
 
 from .. import attachments
-from .jan import LIMIT
+from .jan import LIMIT, Jan, StreamDelivery, StreamNotWritten
 
 from .m1 import Hold, LANGUAGES, LanguageContext, Message, complete_turn, lexical_identifier, route_language, valid_response
+
+
+class UnsentTurn(StreamNotWritten):
+    """The first streaming request for this typed turn never entered write()."""
 
 
 class Session:
@@ -93,7 +97,7 @@ class Session:
         return system
 
     async def reply(self, user, jan, epoch, voices=None, on_delta=None, *, route=None,
-                    attachment=None, model=None, authorize=lambda: True):
+                    attachment=None, model=None, authorize=lambda: True, _turn_key=None):
         self.check(epoch)
         self.require_route(route)
         history = self.history
@@ -107,6 +111,7 @@ class Session:
             if refused or authorize() is not True:
                 refused = True
                 raise Hold("attachment_context_changed")
+            self.check(epoch)
 
         def guarded_delta(piece):
             checkpoint()
@@ -128,12 +133,32 @@ class Session:
         decision, message = self.prepare_text(user, attachment=attachment, model=model)
         # A client that can stream is asked to stream: the same reply, shown as
         # the server sends it. A client without that capability still answers.
-        streaming = on_delta is not None and callable(getattr(jan, "chat", None))
+        chat = getattr(jan, "chat", None) if on_delta is not None else None
+        streaming = callable(chat)
+        # Backends with the ordinary chat(messages, on_delta) API retain that
+        # contract. Only the native method can attest its physical write boundary.
+        native_stream = streaming and getattr(chat, "__func__", None) is Jan.chat
         for attempt in range(2):
             checkpoint()
             system = self._text_instruction(decision, attempt)
-            result = await (jan.chat((Message("system",system),*history,message), on_delta=guarded_delta)
-                            if streaming else jan((Message("system",system),*history,message)))
+            request = (Message("system", system), *history, message)
+            key = object() if native_stream else None
+            try:
+                if native_stream:
+                    result = await chat(request, on_delta=guarded_delta, _attempt_key=key)
+                elif streaming:
+                    result = await chat(request, on_delta=guarded_delta)
+                else:
+                    result = await jan(request)
+            except StreamDelivery as exc:
+                if not exc.belongs_to(key):
+                    raise  # A callback may propagate another operation's exact exception.
+                if isinstance(exc, StreamNotWritten):
+                    kind = StreamNotWritten if attempt else UnsentTurn
+                    failure = kind(str(exc), disconnected=exc.disconnected, _origin=_turn_key)
+                else:
+                    failure = type(exc)(str(exc), _origin=_turn_key)
+                break
             checkpoint()
             if (isinstance(result,str) and result.strip() and len(result)<=32000
                     and not re.search(r"</?(?:think|analysis)\b",result,re.I)
@@ -142,4 +167,8 @@ class Session:
                 self._history_route = route
                 self.has_attachment_history = self.has_attachment_history or attachment is not None
                 return result, None
-        raise Hold("response_rejected_after_one_retry")
+            del result  # A corrective connection failure need not retain the rejected reply.
+        else:
+            raise Hold("response_rejected_after_one_retry")
+        checkpoint()
+        raise failure
