@@ -23,9 +23,9 @@ ANALYZE = {
            "analysiere diese csv datei", "analysiere diese datei und erstelle ein diagramm"),
 }
 COLOR_NAMES = {
-    "en": {"blue": "blue", "green": "green", "orange": "orange"},
-    "tr": {"mavi": "blue", "yesil": "green", "turuncu": "orange"},
-    "de": {"blau": "blue", "grun": "green", "orange": "orange"},
+    "en": {"blue": "blue", "green": "green", "orange": "orange", "purple": "purple"},
+    "tr": {"mavi": "blue", "yesil": "green", "turuncu": "orange", "mor": "purple"},
+    "de": {"blau": "blue", "grun": "green", "orange": "orange", "lila": "purple"},
 }
 PREFIX = {"task": "en", "gorev": "tr", "aufgabe": "de"}
 
@@ -40,7 +40,7 @@ def direct(text):
     for language, names in COLOR_NAMES.items():
         for name, color in names.items():
             phrases = {
-                "en": (f"make the chart {name}", f"change the chart to {name}"),
+                "en": (f"make the chart {name}", f"make the plot {name}", f"change the chart to {name}"),
                 "tr": (f"grafigi {name} yap", f"grafigin rengini {name} yap"),
                 "de": (f"mach das diagramm {name}", f"farbe das diagramm {name}"),
             }[language]
@@ -97,7 +97,7 @@ async def propose(text, jan):
     # selected file, path discovered by Jarvis, artifact, or private summary.
     system = ('Classify the user request, never answer or execute it. Return only '
               'one JSON object: {"action":"analyze"} for temperature CSV analysis, '
-              '{"action":"recolor","color":"blue"} (or green or orange) for changing '
+              '{"action":"recolor","color":"blue"} (or green, orange or purple) for changing '
               'the last chart color, or {"action":"unsupported"}. No other keys. '
               'Requests for other operations or multiple operations are unsupported.')
     raw = await jan((Message("system", system), Message("user", request)))

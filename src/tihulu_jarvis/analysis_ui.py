@@ -43,7 +43,8 @@ class AnalysisView:
         self.color = Gtk.ComboBoxText()
         for token, caption in (("blue", tr("Blue", "Mavi", "Blau")),
                                ("green", tr("Green", "Yeşil", "Grün")),
-                               ("orange", tr("Orange", "Turuncu", "Orange"))):
+                               ("orange", tr("Orange", "Turuncu", "Orange")),
+                               ("purple", tr("Purple", "Mor", "Lila"))):
             self.color.append(token, caption)
         self.color.set_active_id("blue")
         result_row.append(self.color)
@@ -384,6 +385,12 @@ class AnalysisView:
             return
         if intent.action != "recolor" or self.last is None:
             raise Hold("analysis_artifact_not_found")
+        if sum(row.is_original_chart for row in self.rows) > 1:
+            self.ui.turn_outcome = self.tr(
+                "Which chart do you mean? To change the latest one, choose a color and use Recolor last chart.",
+                "Hangi grafiği kastediyorsun? Son grafik için bir renk seç ve Son grafiği renklendir düğmesini kullan.",
+                "Welches Diagramm ist gemeint? Für das letzte eine Farbe wählen und Letztes Diagramm umfärben verwenden.")
+            return
         parent = self.last
         self.color.set_active_id(intent.color)
         await self._execute(epoch, context, "artifact_recolor", parent,
@@ -507,6 +514,7 @@ class AnalysisView:
         box.add_css_class("message")
         box.add_css_class("assistant")
         box.artifact_id = artifact.id
+        box.is_original_chart = artifact.parent_id is None
         label = Gtk.Label(label="JARVIS · " + artifact.summary, xalign=0,
                           selectable=True, wrap=True)
         box.append(label)

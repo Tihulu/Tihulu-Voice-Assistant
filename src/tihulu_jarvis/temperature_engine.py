@@ -17,7 +17,7 @@ MAX_BYTES = 262144
 MAX_ROWS = 10000
 MAX_MAGNITUDE = 1e12
 NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
-COLORS = {"blue": "#2563eb", "green": "#15803d", "orange": "#c2410c"}
+COLORS = {"blue": "#2563eb", "green": "#15803d", "orange": "#c2410c", "purple": "#7e22ce"}
 
 
 @dataclass(frozen=True)
