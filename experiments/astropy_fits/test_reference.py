@@ -22,6 +22,21 @@ class FitsReferenceTests(unittest.TestCase):
         self.assertEqual(inspect(exposure(), ("SCI", 1))["median"], 2600)
         self.assertEqual(image["source_sha256"], hashlib.sha256(exposure()).hexdigest())
 
+    def test_ambiguous_extension_identity_cards(self):
+        for key, value in (("EXTNAME", "'OTHER'"), ("EXTVER", "99")):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "ambiguous"):
+                inspect(exposure(extra_cards=((key, value),)))
+
+    def test_receipt_records_pixel_transform_and_mask(self):
+        integer = inspect(exposure(blank=0, pixels=(0, -40, 4, 8, 10, 2)))
+        self.assertEqual(integer["pixel_transform"], {
+            "bitpix": 16, "bscale": 2.5, "bzero": 100, "blank": 0,
+        })
+        floating = inspect(exposure(bitpix=-32, blank=None))
+        self.assertEqual(floating["pixel_transform"], {
+            "bitpix": -32, "bscale": 2.5, "bzero": 100, "blank": None,
+        })
+
     def test_changed_bytes_and_wrong_extension(self):
         with self.assertRaisesRegex(ValueError, "digest changed"):
             inspect_exposure(exposure(pixels=(0,) * 6), hashlib.sha256(exposure()).hexdigest(),
