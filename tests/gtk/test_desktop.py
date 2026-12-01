@@ -3105,7 +3105,14 @@ class ReconnectTests(DesktopFixture):
                 self.assertEqual(accepted, [{"role": "user", "content": "Merhaba!"}])
                 self.assertIsInstance(self.ui.session.active.exception(), Hold)
                 self.assertEqual(self.ui.session.history, ())
+                notice = self.ui.log.get_last_child()
+                self.assertEqual(notice.get_text(),
+                                 "No complete reply was received. The provider may have received "
+                                 "your message. Reconnecting will not send it again.")
+                self.assertFalse(notice.has_css_class("assistant"))
                 self.connect_model()
+                self.assertIs(notice.get_parent(), self.ui.log)
+                self.assertEqual(self.ui.session.history, ())
             finally:
                 server.shutdown()
                 worker.join()

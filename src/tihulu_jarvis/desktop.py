@@ -23,7 +23,7 @@ from . import analysis_intent, local_actions
 from . import locks, search, states
 from . import market, profiles, settings
 from .voice import audio
-from .voice.jan import Jan
+from .voice.jan import Jan, UnconfirmedReply
 from .voice.m1 import Hold, SpeechRequest
 from .voice.session import Session
 
@@ -4154,13 +4154,22 @@ def create_window(app, loop, bridge=None):
                                                       attachment=item,model=self.cfg["llm"],
                                                       authorize=permitted)
                     self.session.check(epoch)
-                except (Hold, asyncio.CancelledError):
+                except (Hold, asyncio.CancelledError) as exc:
                     # Earlier authorized deltas cannot be unseen, but a
                     # rejected turn must not retain a partial assistant reply.
                     self.growing.pop(answer, None)
                     if answer.get_parent() == self.log:
-                        # Preserve the existing empty cancelled-turn label.
-                        answer.set_text("JARVIS\n")
+                        if isinstance(exc, UnconfirmedReply) and epoch == self.session.epoch:
+                            answer.remove_css_class("assistant")
+                            answer.set_text(tr(
+                                "No complete reply was received. The provider may have received "
+                                "your message. Reconnecting will not send it again.",
+                                "Tam yanıt alınamadı. Sağlayıcı mesajınızı almış olabilir. "
+                                "Yeniden bağlanmak mesajınızı tekrar göndermez.",
+                                "Keine vollständige Antwort erhalten. Der Anbieter hat Ihre Nachricht "
+                                "möglicherweise erhalten. Beim erneuten Verbinden wird sie nicht noch einmal gesendet."))
+                        else:
+                            answer.set_text("JARVIS\n")
                     raise
                 if item is not None and self.history_attachment_live is None:
                     self.history_attachment_live = selected_live

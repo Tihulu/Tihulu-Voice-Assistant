@@ -5,7 +5,7 @@ import json
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from tihulu_jarvis.voice.jan import Jan, LIMIT, body, endpoint
+from tihulu_jarvis.voice.jan import Jan, LIMIT, UnconfirmedReply, body, endpoint
 from tihulu_jarvis.voice.m1 import Hold, Message
 
 
@@ -78,6 +78,13 @@ class JanTests(unittest.IsolatedAsyncioTestCase):
 
 
 class JanStreamTests(unittest.IsolatedAsyncioTestCase):
+    async def test_refused_connection_does_not_imply_possible_delivery(self):
+        jan = Jan("http://127.0.0.1:9876", "fixture")
+        with patch.object(jan, "_connect", AsyncMock(side_effect=ConnectionRefusedError)):
+            with self.assertRaisesRegex(Hold, "jan_unavailable") as refused:
+                await jan.chat((Message("user", "hello"),), on_delta=lambda _: None)
+        self.assertNotIsInstance(refused.exception, UnconfirmedReply)
+
     def events(self, *pieces, done=True):
         out = b""
         for piece in pieces:
