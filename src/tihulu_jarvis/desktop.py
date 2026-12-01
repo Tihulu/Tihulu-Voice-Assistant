@@ -9,6 +9,7 @@ import time
 from threading import Event
 from contextlib import contextmanager
 from dataclasses import replace
+from io import StringIO
 from pathlib import Path
 
 from . import (a11y, agents, attachments, catalog_sources, files, keys, queries,
@@ -4554,9 +4555,16 @@ def create_window(app, loop, bridge=None):
                 answer=self.bubble("JARVIS","")
                 check_input(None)
                 receiving_deltas = True
+                delta_text = StringIO()
+                shown_chars = 0
                 def grow(piece):
-                    if receiving_deltas and epoch == self.session.epoch:
+                    nonlocal shown_chars
+                    if receiving_deltas and epoch == self.session.epoch and isinstance(piece, str) and piece:
+                        room = STREAM_CAP - delta_text.tell()
+                        delta_text.write(piece[:room])
                         self.extend(answer,"JARVIS",piece)
+                        if len(piece) <= room:
+                            shown_chars = delta_text.tell()
                 try:
                     try:
                         result,_=await self.session.reply(text,backend,
@@ -4568,15 +4576,22 @@ def create_window(app, loop, bridge=None):
                         # delta while a rejected turn is clearing its reply.
                         receiving_deltas = False
                     self.session.check(epoch)
-                except (Hold, asyncio.CancelledError) as exc:
+                except (Exception, asyncio.CancelledError) as exc:
                     # Earlier authorized deltas cannot be unseen, but a
                     # rejected turn must not retain a partial assistant reply.
                     placeholder = "JARVIS\n"
                     def discard_partial():
-                        partial = self.growing.pop(answer, None)
+                        # The observer can fail on either side of the GTK write.
+                        # A shortened label or growth adopted by another update
+                        # is not this turn's partial, even on the same widget.
+                        streamed = delta_text.getvalue()
+                        owned = (streamed[:shown_chars], streamed)
+                        if self.growing.get(answer) not in owned:
+                            return False
+                        del self.growing[answer]
                         visible = answer.get_text()
-                        if (partial is None or answer.get_parent() != self.log or not visible.startswith(placeholder)
-                                or not partial.startswith(visible[len(placeholder):])):
+                        if (answer.get_parent() != self.log or not visible.startswith(placeholder)
+                                or visible[len(placeholder):] not in owned):
                             return False
                         if visible != placeholder:
                             answer.set_text(placeholder)
@@ -4631,6 +4646,8 @@ def create_window(app, loop, bridge=None):
                                         and permitted() and owns_answer(notice)):
                                     answer.announce(notice, Gtk.AccessibleAnnouncementPriority.MEDIUM)
                     raise
+                finally:
+                    delta_text.close()
                 if item is not None and self.history_attachment_live is None:
                     self.history_attachment_live = selected_live
                 self.extend(answer,"JARVIS",result,replace=True)

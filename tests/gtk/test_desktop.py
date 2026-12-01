@@ -3536,6 +3536,108 @@ class ReconnectTests(DesktopFixture):
         self.assertEqual(failure.__traceback__.tb_frame.f_code.co_name, "_run_typed")
         self.assertIsNone(failure.__traceback__.tb_next)
 
+    def fail_on_second_delta(self, fail):
+        ui, extend = self.ui, self.ui.extend
+        history = ui.session.history
+        seen, writes, cues = [], [], []
+        def observer(label, speaker, piece):
+            seen.append((label, piece, label.get_text(), ui.growing.get(label)))
+            if len(seen) == 1:
+                return extend(label, speaker, piece)
+            fail(label)
+
+        payload = (b'data: {"choices":[{"delta":{"content":"Mer"}}]}\n\n'
+                   b'data: {"choices":[{"delta":{"content":"haba!"}}]}\n\ndata: [DONE]\n\n')
+        with patch.object(desktop, "Jan", Jan), patch.object(
+                Jan, "_connect", return_value=self.connection(payload, writes)) as opens, \
+                patch.object(ui, "extend", observer), patch.object(
+                    Gtk.Label, "announce", lambda label, *_: cues.append(label), create=True):
+            self.text("Merhaba!")
+        opens.assert_awaited_once()
+        self.assertEqual([wire.splitlines()[0] for wire in writes], [b"POST /v1/chat/completions HTTP/1.1"])
+        self.assertEqual([event[1:] for event in seen], [("Mer", "JARVIS\n", ""), ("haba!", "JARVIS\nMer", "Mer")])
+        answer = seen[0][0]
+        self.assertIs(seen[1][0], answer)
+        self.assertNotIn(answer, cues)
+        self.assertIs(ui.session.history, history)
+        self.assertEqual(ui.entry.get_text(), "")
+        self.assertEqual(ui.inventory, ("fixture-chat",))
+        return answer
+
+    def test_second_delta_observer_failure_discards_attached_partial_before_end(self):
+        ui = self.ui
+        self.connect_model()
+        path = Path(self.profile_home) / "fixture.txt"
+        path.write_text("synthetic private attachment", encoding="utf-8")
+        extend = ui.extend
+        kinds = ["plain", "after publication"]
+        if hasattr(builtins, "ExceptionGroup"):
+            kinds.append("group")
+        for kind in kinds:
+            with self.subTest(kind=kind):
+                self.text("Merhaba!")
+                previous = ui.log.get_last_child()
+                self.assertEqual(len(ui.session.history), 2)
+                attachment = weakref.ref(ui.read_attachment(str(path)))
+                def fail(label):
+                    if kind == "after publication":
+                        extend(label, "JARVIS", "haba!")
+                    try:
+                        raise RuntimeError("observer failed")
+                    except RuntimeError as child:
+                        if kind == "group":
+                            raise builtins.ExceptionGroup("grouped observer failure", [child]) from None
+                        raise
+                answer = self.fail_on_second_delta(fail)
+                task = ui.session.active
+                self.assertEqual(answer.get_text(), "JARVIS\n")
+                self.assertIs(answer.get_parent(), ui.log)
+                self.assertNotIn(answer, ui.growing)
+                self.assertEqual(len(self.bubbles()), 4)
+                self.assertIs(previous.get_parent(), ui.log)
+                self.assertEqual(previous.get_text(), "JARVIS\nMerhaba!")
+                self.assertEqual(ui.growing[previous], "Merhaba!")
+                self.assertEqual(ui.status.get_text(), "Local operation failed")
+                self.assertIsNone(ui.attachment)
+                self.click(ui.end)
+                gc.collect()
+                self.assertEqual(self.bubbles(), [])
+                self.assertFalse(ui.growing)
+                self.assertIsNone(attachment())
+                failure = task.exception()
+                self.assertIs(type(failure), RuntimeError)
+                self.assertIsNone(failure.__context__)
+                self.assertIsNone(failure.__cause__)
+
+    def test_second_delta_cleanup_respects_changed_labels_and_end(self):
+        ui = self.ui
+        self.connect_model()
+        extend = ui.extend
+        for change in ("shorter label", "adopted label", "ended turn"):
+            with self.subTest(change=change):
+                def fail(label):
+                    if change == "shorter label":
+                        label.set_text("JARVIS\nMe")  # a prefix, but not a published delta
+                    elif change == "adopted label":
+                        extend(label, "JARVIS", "Another reply", replace=True)
+                    else:
+                        self.click(ui.end)
+                        ui.bubble("JARVIS", "Another reply")
+                    raise RuntimeError("observer failed")
+                answer = self.fail_on_second_delta(fail)
+                if change == "shorter label":
+                    self.assertEqual(answer.get_text(), "JARVIS\nMe")
+                    self.assertNotIn(answer, ui.growing)
+                else:
+                    replacement = ui.log.get_last_child()
+                    self.assertIs(replacement is answer, change == "adopted label")
+                    self.assertEqual(replacement.get_text(), "JARVIS\nAnother reply")
+                    self.assertEqual(ui.growing[replacement], "Another reply")
+                    if change == "ended turn":
+                        self.assertEqual(self.bubbles(), ["JARVIS\nAnother reply"])
+                        self.assertNotIn(answer, ui.growing)
+                self.click(ui.end)
+
     def test_written_post_does_not_recover_a_foreign_unsent_turn_from_its_observer(self):
         ui = self.ui
         self.connect_model()
