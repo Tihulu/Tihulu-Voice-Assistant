@@ -37,6 +37,24 @@ class Context:
         return self
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class MeasurementOutput:
+    """Normalized bytes of one original analysis, shared only by its views."""
+    original_id: str
+    original_task_id: str
+    data_csv: bytes
+    data_sha256: str
+    series: TemperatureSeries
+
+    def matches(self, artifact):
+        if self is not artifact.measurement_output or self.series is not artifact.series:
+            return False
+        # A recolor keeps the producer's exact series object. The root must
+        # additionally be the artifact and job that published these bytes.
+        return artifact.parent_id is not None or (
+            self.original_id == artifact.id and self.original_task_id == artifact.task_id)
+
+
 @dataclass(frozen=True)
 class Artifact:
     id: str
@@ -49,6 +67,7 @@ class Artifact:
     svg_sha256: str
     language: str
     summary: str
+    measurement_output: MeasurementOutput | None = None
 
 
 @dataclass(frozen=True, repr=False)
@@ -59,6 +78,11 @@ class PaperEvidence:
     data_csv: bytes
     data_sha256: str
     lineage: tuple[str, ...]
+    direct_parent: Artifact | None = None
+
+    @property
+    def measurement_output(self):
+        return self.selected.measurement_output
 
 
 @dataclass(frozen=True)
@@ -178,11 +202,21 @@ class AnalysisController:
                 self._active = None
 
     def _publish(self, job, action, target, series, color, language, parent):
+        from .analysis_export import normalized_csv
+
         check = lambda: self._check(job, action, target)
         svg = render_svg(series, color=color, cancelled=check)
-        result = Artifact(uuid4().hex, job.id, parent, ENGINE_VERSION,
+        ident = uuid4().hex
+        if parent is None:
+            data = normalized_csv(series)
+            output = MeasurementOutput(ident, job.id, data, hashlib.sha256(data).hexdigest(), series)
+        else:
+            output = parent.measurement_output
+            if not isinstance(output, MeasurementOutput) or not output.matches(parent):
+                raise Hold("analysis_invalid_lineage")
+        result = Artifact(ident, job.id, parent.id if parent else None, ENGINE_VERSION,
                           series, color, svg, hashlib.sha256(svg).hexdigest(),
-                          language, _summary(series, language))
+                          language, _summary(series, language), output)
         with self._lock:
             self._check(job, action, target)
             # The commit and invalidation are ordered by the same lock.
@@ -238,7 +272,8 @@ class AnalysisController:
                     raise Hold("analysis_invalid_lineage")
                 # Recolors share the original in-memory series. Independent
                 # analyses can have identical points, source digests and SVGs.
-                if chain and artifact.series is not chain[selected_id].series:
+                if chain and (artifact.series is not chain[selected_id].series
+                              or artifact.measurement_output is not chain[selected_id].measurement_output):
                     raise Hold("analysis_invalid_lineage")
                 chain[artifact_id] = artifact
                 task_ids.add(artifact.task_id)
@@ -248,16 +283,18 @@ class AnalysisController:
 
             original = artifact
             selected = chain[selected_id]
-            data_csv = encode(original, "data")
-            # The SVG encoder verifies selected.svg_sha256 against the bytes.
-            if encode(selected, "svg") != selected.svg:
-                raise Hold("export_digest_mismatch")
-            data_sha256 = hashlib.sha256(data_csv).hexdigest()
+            output = selected.measurement_output
+            if not isinstance(output, MeasurementOutput) or not output.matches(original):
+                raise Hold("analysis_invalid_lineage")
+            data_csv = encode(selected, "data")
+            if original is not selected:
+                encode(original, "svg")
             lineage = tuple(reversed(chain))
             # A live grant can expire while the in-memory exports are encoded.
             for artifact_id in lineage:
                 self._allow("artifact_read", artifact_id)
-            return PaperEvidence(original, selected, data_csv, data_sha256, lineage)
+            return PaperEvidence(original, selected, data_csv, output.data_sha256, lineage,
+                                 chain.get(selected.parent_id))
 
     def recolor(self, artifact_id, *, color, language="en"):
         """Derive a new artifact from an explicitly authorized local parent."""
@@ -270,6 +307,6 @@ class AnalysisController:
                 self._check(job, action, artifact_id)
                 parent = self.get(artifact_id)
             return self._publish(job, action, artifact_id, parent.series,
-                                 color, language, parent.id)
+                                 color, language, parent)
         finally:
             self._finish(job)

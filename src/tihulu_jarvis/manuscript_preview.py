@@ -5,12 +5,15 @@ import io
 import re
 from dataclasses import dataclass
 
-from .analysis_controller import PaperEvidence
+from .analysis_controller import MeasurementOutput, PaperEvidence
 from .analysis_export import encode
+from .temperature_engine import MAX_ROWS, NUMBER
 from .voice.m1 import Hold
 
 MAX_SOURCE_BYTES = 256 * 1024
 _NEWLINE = re.compile(r"\r\n?|\n")
+# The normalized CSV writer emits two unquoted ASCII numbers and LF per row.
+_MEASUREMENT_ROW = re.compile(rf"({NUMBER.pattern}),({NUMBER.pattern})\n".encode("ascii"))
 # str.splitlines() boundaries other than the manuscript's physical CR/LF.
 _DISPLAY_BREAKS = {
     ord(ch): f"<U+{ord(ch):04X}>" for ch in "\v\f\x1c\x1d\x1e\x85\u2028\u2029"
@@ -30,6 +33,8 @@ class TablePreview:
     original_task_id: str
     selected_id: str
     selected_task_id: str
+    direct_parent_id: str | None
+    direct_parent_task_id: str | None
     lineage: tuple[str, ...]
     input_sha256: str
     data_sha256: str
@@ -37,22 +42,52 @@ class TablePreview:
     row_count: int
 
 
-def _table_lines(evidence):
+def _measurement_table(evidence):
     if not isinstance(evidence, PaperEvidence):
         raise Hold("manuscript_select_verified_temperature_result")
-    series = evidence.original.series
-    data = evidence.data_csv
-    # Compare canonical export bytes: float equality would miss a changed
-    # sign on zero. Only verified numeric fields enter the table.
-    if (hashlib.sha256(data).hexdigest() != evidence.data_sha256
-            or evidence.selected.series is not series or data != encode(evidence.original, "data")):
+    original, selected, parent = evidence.original, evidence.selected, evidence.direct_parent
+    output = evidence.measurement_output
+    if (not isinstance(output, MeasurementOutput) or not output.matches(original)
+            or original.parent_id is not None or selected.series is not original.series
+            or evidence.data_sha256 != output.data_sha256
+            or evidence.lineage[:1] != (original.id,) or evidence.lineage[-1:] != (selected.id,)):
+        raise Hold("manuscript_review_evidence_again")
+    if parent is None:
+        if selected is not original or len(evidence.lineage) != 1:
+            raise Hold("manuscript_review_evidence_again")
+    elif (parent.id != selected.parent_id or evidence.lineage[-2:-1] != (parent.id,)
+          or parent.measurement_output is not output):
         raise Hold("manuscript_review_evidence_again")
 
+    # encode checks the stored digests and export bound. The cells below come
+    # from that very output, without formatting the series a second time.
+    if original is not selected:
+        encode(original, "svg")
+    data = encode(selected, "data")
+    if data is not evidence.data_csv:
+        raise Hold("manuscript_review_evidence_again")
+    rows = io.BytesIO(data)
+    if rows.readline() != b"time_s,temperature_c\n":
+        raise Hold("manuscript_review_evidence_again")
     lines = [r"\begin{tabular}{rr}", r"Time (s) & Temperature ($^\circ$C) \\"]
-    # Float repr round-trips the verified values, including signed zero.
-    lines.extend(fr"{time!r} & {temperature!r} \\" for time, temperature in series.points)
+    row_count = 0
+    expected_points = original.series.points
+    for row_count, row in enumerate(rows, start=1):
+        cells = _MEASUREMENT_ROW.fullmatch(row)
+        if row_count > MAX_ROWS or row_count > len(expected_points) or cells is None:
+            raise Hold("manuscript_review_evidence_again")
+        time, temperature = (cell.decode("ascii") for cell in cells.groups())
+        # A matching digest alone cannot verify the measured values.
+        # Compare binary64 values including signed zero; print the CSV spelling.
+        expected_time, expected_temperature = expected_points[row_count - 1]
+        if (float(time).hex() != expected_time.hex()
+                or float(temperature).hex() != expected_temperature.hex()):
+            raise Hold("manuscript_review_evidence_again")
+        lines.append(fr"{time} & {temperature} \\")
+    if not row_count or row_count != len(expected_points):
+        raise Hold("manuscript_review_evidence_again")
     lines.append(r"\end{tabular}")
-    return lines
+    return lines, row_count
 
 
 def _source_diff(number, old_line, new_text):
@@ -140,13 +175,15 @@ def make_table_preview(evidence: PaperEvidence, source: str, offset: int,
     if len(base) > MAX_SOURCE_BYTES:
         raise Hold(size_reason)
 
-    staged, diff = _stage(source, offset, _table_lines(evidence))
-    original, selected = evidence.original, evidence.selected
+    lines, row_count = _measurement_table(evidence)
+    staged, diff = _stage(source, offset, lines)
+    original, selected, parent = evidence.original, evidence.selected, evidence.direct_parent
     return TablePreview(
         revision=revision, offset=offset, base_sha256=hashlib.sha256(base).hexdigest(),
         after_sha256=hashlib.sha256(staged).hexdigest(), replacement_bytes=staged, diff=diff,
         original_id=original.id, original_task_id=original.task_id, selected_id=selected.id,
-        selected_task_id=selected.task_id, lineage=evidence.lineage,
+        selected_task_id=selected.task_id, direct_parent_id=parent.id if parent else None,
+        direct_parent_task_id=parent.task_id if parent else None, lineage=evidence.lineage,
         input_sha256=original.series.input_sha256, data_sha256=evidence.data_sha256,
-        selected_svg_sha256=selected.svg_sha256, row_count=original.series.count,
+        selected_svg_sha256=selected.svg_sha256, row_count=row_count,
     )

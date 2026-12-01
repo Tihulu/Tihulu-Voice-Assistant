@@ -11,6 +11,7 @@ from itertools import islice
 from pathlib import Path
 from threading import Event, Lock
 from uuid import uuid4
+from weakref import ref
 
 from . import analysis_controller as ac, analysis_export, analysis_intent, profiles
 from .selected_csv import read_selected_csv, selection_identity
@@ -618,14 +619,25 @@ class AnalysisView:
 
         def read_selected():
             self._matches(context)
-            return self.controller.paper_evidence(ident)
+            evidence = self.controller.paper_evidence(ident)
+            if evidence.selected is not pinned():
+                raise Hold("analysis_invalid_lineage")
+            return evidence
 
         try:
+            self._matches(context)
+            # Remember the publication itself without keeping its data alive
+            # when the controller drops the result.
+            pinned = ref(self.controller.get(ident))
             evidence = read_selected()
             numbers = {row.artifact_id: i for i, row in enumerate(self.rows, 1)}
+            if any(view_id not in numbers for view_id in evidence.lineage):
+                raise Hold("analysis_invalid_lineage")
             number = numbers[ident]
+            parent = evidence.direct_parent
             dialog = evidence_dialog(self.ui.win, self.tr, evidence, number,
-                                     numbers[evidence.original.id], self._texture(evidence.selected.svg))
+                                     numbers[evidence.original.id], self._texture(evidence.selected.svg),
+                                     parent_number=numbers[parent.id] if parent is not None else None)
         except Hold as exc:
             self.ui.set_state("ready", str(exc))
             return
@@ -637,6 +649,8 @@ class AnalysisView:
             self._matches(context)
             if not self._lineage_readable(lineage):
                 raise Hold("analysis_not_authorized")
+            if self.controller.get(ident) is not pinned():
+                raise Hold("analysis_invalid_lineage")
 
         def closed(d, result):
             if d is not self.dialog:

@@ -83,6 +83,15 @@ an SVG digest alone cannot establish that handoff. Keep the root input
 CSV digest separate from the direct parent of a recolor. Native result
 IDs do not establish which runtime attempt was admitted.
 
+The desktop analysis controller now captures the normalized CSV bytes at
+publication. A recolor shares that immutable measurement output with its
+parent; its view and producing task remain distinct. The review dialog shows
+the root measurement view and the immediate recolor parent. Paper Studio pins
+the selected publication, checks its live read access, and takes the TeX cells
+from its CSV. Each pair must match the measured values, including the sign of
+zero. The proposed source stays in memory. This path does not issue Rust
+receipts or give permission to change the manuscript.
+
 ## Citation Assistant — individual review and style control
 Scan the selected manuscript revision for potentially unsupported claims,
 methods/software/data acknowledgements, numerical assertions, unresolved
