@@ -48,6 +48,13 @@ def sample_table(points, name, headers):
         factory.connect("bind", bind, column)
         view.append_column(Gtk.ColumnViewColumn.new(header, factory))
 
-    scroll = Gtk.ScrolledWindow(max_content_height=220, propagate_natural_height=True)
+    scroll = Gtk.ScrolledWindow(propagate_natural_height=True)
+    if len(points) <= 5:
+        # A short table scrolls with the conversation. Let GTK measure its
+        # full height, including the header and the user's font size.
+        scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+    else:
+        scroll.set_min_content_height(220)
+        scroll.set_max_content_height(220)
     scroll.set_child(view)
     return scroll
