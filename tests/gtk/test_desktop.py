@@ -5064,6 +5064,92 @@ class LocalAnalysisTests(DesktopFixture):
         self.assertFalse(self.ui.busy)
         self.assertFalse(view.rows)
 
+    def review_csv(self, path):
+        view = self.ui.analysis
+        self.click(view.choose_button)
+        chooser = view.dialog
+        with patch.object(chooser, "get_file", return_value=Gio.File.new_for_path(str(path))):
+            chooser.emit("response", Gtk.ResponseType.ACCEPT)
+        self.until(lambda: not self.ui.busy)
+        self.assert_no_failed_turn()
+        self.assertIsInstance(view.dialog, Gtk.Dialog)
+        return view.dialog
+
+    def test_csv_review_needs_explicit_confirmation(self):
+        view = self.ui.analysis
+        path = self.fixture()
+        with patch.object(view.controller, "analyze_selected", wraps=view.controller.analyze_selected) as analyze:
+            review = self.review_csv(path)
+            analyze.assert_not_called()
+            table = review.get_content_area().get_last_child().get_child()
+            self.assertEqual([col.get_title() for col in table.get_columns()],
+                             ["time_s (s)", "temperature_c (°C)"])
+            self.assertEqual([row.point for row in table.get_model()],
+                             [(0, 20), (10, 22), (20, 24), (30, 26), (40, 28)])
+            self.assertFalse(view.rows)
+            self.assertFalse(self.backend.speeches)
+            review.response(Gtk.ResponseType.CANCEL)
+            analyze.assert_not_called()
+            review = self.review_csv(path)
+            review.response(Gtk.ResponseType.ACCEPT)
+            review.response(Gtk.ResponseType.ACCEPT)
+            self.until(lambda: not self.ui.busy)
+            self.assert_no_failed_turn()
+            analyze.assert_called_once()
+            self.assertEqual(len(view.rows), 1)
+            self.assertEqual(view.controller.get(view.last).series.mean_c, 24)
+
+    def test_csv_review_cannot_confirm_a_replaced_selection(self):
+        view = self.ui.analysis
+        path = self.fixture()
+        review = self.review_csv(path)
+        path.rename(path.with_suffix(".old"))
+        path.write_text("time_s,temperature_c\n0,99\n")
+        with patch.object(view.controller, "analyze_selected") as analyze:
+            review.response(Gtk.ResponseType.ACCEPT)
+            self.assertFalse(self.ui.busy)
+            analyze.assert_not_called()
+            self.assertIsNone(view.dialog)
+            self.assertEqual(self.ui.status.get_text(), "csv_selection_changed")
+        self.assertFalse(view.rows)
+
+    def test_expiry_after_csv_confirmation_prevents_analysis_dispatch(self):
+        view = self.ui.analysis
+        clock = [time.time()]
+        profile = Profile(id="csv-confirm", name="CSV confirmation",
+            filesystem_rules=(Rule("filesystem_read", ("csv_analysis",), "allow",
+                                   "fixture", clock[0] + 60),))
+        self.ui.store.save(profile)
+        self.ui.activate_profile(profile.id)
+        self.ui.entry.set_text("Draft with a temperature question")
+        with patch.object(profiles.time, "time", side_effect=lambda: clock[0]), \
+                patch.object(view.controller, "analyze_selected") as analyze:
+            review = self.review_csv(self.fixture())
+            review.response(Gtk.ResponseType.ACCEPT)
+            clock[0] += 120
+            self.until(lambda: not self.ui.busy)
+            analyze.assert_not_called()
+            self.assertFalse(view.rows)
+            self.assertEqual(self.ui.entry.get_text(), "Draft with a temperature question")
+            self.assertIsInstance(self.ui.session.active.exception(), Hold)
+
+    def test_idle_csv_review_is_closed_after_permission_expires(self):
+        view = self.ui.analysis
+        clock = [time.time()]
+        profile = Profile(id="csv-review", name="CSV review",
+            filesystem_rules=(Rule("filesystem_read", ("csv_analysis",), "allow",
+                                   "fixture", clock[0] + 60),))
+        self.ui.store.save(profile)
+        self.ui.activate_profile(profile.id)
+        with patch.object(profiles.time, "time", side_effect=lambda: clock[0]), \
+                patch.object(view.controller, "analyze_selected") as analyze:
+            review = self.review_csv(self.fixture())
+            clock[0] += 120
+            self.until(lambda: view.dialog is None)
+            review.response(Gtk.ResponseType.ACCEPT)
+            analyze.assert_not_called()
+            self.assertFalse(self.ui.busy)
+
     def test_cancel_during_worker_does_not_display_late_artifact(self):
         from threading import Event
         from tihulu_jarvis import analysis_controller

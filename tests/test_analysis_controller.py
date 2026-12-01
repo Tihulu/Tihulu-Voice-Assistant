@@ -59,6 +59,12 @@ class AnalysisControllerTests(unittest.TestCase):
             self.assertEqual(result.color, color)
             ident = new
 
+    def test_review_digest_mismatch_stops_before_computation(self):
+        with patch.object(ac, "analyze_temperature") as compute:
+            with self.assertRaisesRegex(Hold, "csv_selection_changed"):
+                self.analyze(expected_sha256=hashlib.sha256(b"different input").hexdigest())
+            compute.assert_not_called()
+
     def test_denies_unselected_file_before_io(self):
         with patch.object(ac, "read_selected_csv", side_effect=AssertionError("io")):
             with self.assertRaisesRegex(Hold, "analysis_not_authorized"):

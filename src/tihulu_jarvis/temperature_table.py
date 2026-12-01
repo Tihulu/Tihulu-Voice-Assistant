@@ -31,8 +31,8 @@ class SampleRows(GObject.Object, Gio.ListModel):
         return self.rows[position]
 
 
-def sample_table(series, name, headers):
-    view = Gtk.ColumnView.new(Gtk.NoSelection.new(SampleRows(series.points)))
+def sample_table(points, name, headers):
+    view = Gtk.ColumnView.new(Gtk.NoSelection.new(SampleRows(points)))
     view.update_property([Gtk.AccessibleProperty.LABEL], [name])
 
     def setup(factory, item):
