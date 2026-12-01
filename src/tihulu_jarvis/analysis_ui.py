@@ -29,6 +29,7 @@ class AnalysisView:
         self.dialog = None
         self.handler = None
         self.review_watch = None
+        self.paper_lineage = ()
         self.grants = set()
         self.lock = Lock()
         self.controller = ac.AnalysisController(self.authorized)
@@ -89,6 +90,9 @@ class AnalysisView:
             "Export last result", "Son sonucu dışa aktar", "Letztes Ergebnis exportieren"),
             self.choose_export)
         self.export_button.set_halign(Gtk.Align.START)
+        self.paper_button = desktop.button(self.result_actions, tr("Review for paper",
+            "Makale için incele", "Für Manuskript prüfen"), self.review_for_paper)
+        self.paper_button.set_halign(Gtk.Align.START)
         self.latest_labels = self.recolor_button.get_label(), self.export_button.get_label()
         self.view_selector.connect("changed", self._target_changed)
         self._clear_choices()
@@ -187,8 +191,10 @@ class AnalysisView:
         self.recolor_button.set_sensitive(enabled and self.last is not None)
         self.export_button.set_sensitive(enabled and self.last is not None)
         self.export_format.set_sensitive(enabled and self.last is not None)
+        self.paper_button.set_sensitive(enabled and self.last is not None)
 
     def _drop_dialog(self):
+        self.paper_lineage = ()
         if self.review_watch is not None:
             self.GLib.source_remove(self.review_watch)
             self.review_watch = None
@@ -228,6 +234,10 @@ class AnalysisView:
         if self.last is not None and not self._read_allowed(self.live_policy):
             self.reset()
             self.ui.refresh()
+        elif self.paper_lineage and not all(self.authorized(self.context, "artifact_read", ident)
+                                            for ident in self.paper_lineage):
+            self._drop_dialog()
+            self.ui.set_state("ready", "analysis_not_authorized")
 
     def choose(self, *, language=None, speak=False):
         if self.ui.busy or self.dialog is not None or self.ui.owned_picker is not None or self.controller.busy:
@@ -586,6 +596,32 @@ class AnalysisView:
         if decision != profiles.ALLOW and reason != "no_rule_matches":
             raise Hold("export_not_authorized")
         return self.controller.get(ident)
+
+    def review_for_paper(self):
+        from .paper_evidence_ui import evidence_dialog
+
+        if self.ui.busy or self.dialog is not None or self.ui.owned_picker is not None or self.target is None:
+            return
+        try:
+            self._matches(self.context)
+            evidence = self.controller.paper_evidence(self.target)
+            numbers = {row.artifact_id: i for i, row in enumerate(self.rows, 1)}
+            dialog = evidence_dialog(self.ui.win, self.tr, evidence, numbers[evidence.selected.id],
+                                     numbers[evidence.original.id], self._texture(evidence.selected.svg))
+        except Hold as exc:
+            self.ui.set_state("ready", str(exc))
+            return
+        self.dialog = dialog
+        self.paper_lineage = evidence.lineage
+
+        def closed(d, _result):
+            if d is self.dialog:
+                self._drop_dialog()
+                self.ui.refresh()
+
+        self.handler = dialog.connect("response", closed)
+        self.ui.refresh()
+        dialog.present()
 
     def choose_export(self):
         """A local save dialog grants one destination, never an overwrite."""

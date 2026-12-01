@@ -5557,6 +5557,60 @@ class LocalAnalysisTests(DesktopFixture):
         self.assertFalse(self.backend.requests)
 
 
+    def test_paper_review_captures_older_view_and_closes_on_ancestor_revocation(self):
+        import hashlib
+        ui, view = self.ui, self.ui.analysis
+        profile = Profile(id="read-without-export", name="Read without export",
+                          filesystem_rules=(Rule("filesystem_write", (), "deny"),))
+        ui.store.save(profile)
+        ui.activate_profile(profile.id)
+        source = self.fixture()
+        source_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        original = self.analyze(source)
+        source.unlink()
+        ui.mute.set_active(True)
+        self.text("Make the plot purple.")
+        purple = view.controller.get(view.last)
+        self.text("Select view 2")
+        other_file = source.with_name("second.csv")
+        other_file.write_bytes(b"time_s,temperature_c\n0,50\n5,40\n")
+        other = self.analyze(other_file)
+        ui.entry.set_text("Draft about the earlier chart")
+
+        with patch.object(view.controller, "analyze_selected") as analyze, \
+                patch.object(view, "save_selected") as save:
+            self.click(view.paper_button)
+            dialog = view.dialog
+            self.assertEqual(dialog.get_title(), "Review result for paper")
+            self.assertIsNone(dialog.get_widget_for_response(Gtk.ResponseType.ACCEPT))
+            content = dialog.get_content_area().get_first_child().get_child().get_child()
+            self.assertIn("Chart view 2 · measurements from view 1",
+                          [label.get_text() for label in content if isinstance(label, Gtk.Label)])
+            details, = [child for child in content if isinstance(child, Gtk.Expander)]
+            labels = [child.get_text() for child in details.get_child()]
+            self.assertIn("Original analysis run: " + original.task_id, labels)
+            self.assertIn("Selected view run: " + purple.task_id, labels)
+            self.assertIn("Selected view ID: " + purple.id, labels)
+            self.assertIn("Source CSV · SHA-256: " + source_digest, labels)
+            normalized = b"time_s,temperature_c\n0.0,20.0\n10.0,22.0\n20.0,24.0\n30.0,26.0\n40.0,28.0\n"
+            self.assertIn("Exportable data CSV · SHA-256: " + hashlib.sha256(normalized).hexdigest(), labels)
+            self.assertIn("Selected chart SVG · SHA-256: " + hashlib.sha256(purple.svg).hexdigest(), labels)
+            self.assertNotIn(other.id, " ".join(labels))
+            table, = [child.get_child() for child in content if isinstance(child, Gtk.ScrolledWindow)]
+            self.assertEqual([item.point for item in table.get_model()], list(original.series.points))
+            view.view_selector.set_active_id("latest")
+            with view.lock:
+                view.grants.remove(("artifact_read", original.id))
+            self.until(lambda: view.dialog is None)
+            self.assertFalse(view.paper_lineage)
+            view.view_selector.set_active_id(purple.id)
+            self.click(view.paper_button)
+            self.assertIsNone(view.dialog)
+            self.assertEqual(ui.entry.get_text(), "Draft about the earlier chart")
+            analyze.assert_not_called()
+            save.assert_not_called()
+            self.jan.assert_not_called()
+
     def test_export_all_formats_from_verified_artifact(self):
         import csv
         import struct

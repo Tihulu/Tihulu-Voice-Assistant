@@ -51,6 +51,16 @@ class Artifact:
     summary: str
 
 
+@dataclass(frozen=True, repr=False)
+class PaperEvidence:
+    """Local source material. Continued display requires read grants for lineage, root first."""
+    original: Artifact
+    selected: Artifact
+    data_csv: bytes
+    data_sha256: str
+    lineage: tuple[str, ...]
+
+
 @dataclass(frozen=True)
 class _Job:
     id: str
@@ -210,6 +220,44 @@ class AnalysisController:
             if result is None:
                 raise Hold("analysis_artifact_not_found")
             return result
+
+    def paper_evidence(self, selected_id: str) -> PaperEvidence:
+        """Prepare local export bytes for one explicitly selected view."""
+        from .analysis_export import encode
+
+        with self._lock:
+            chain = {}
+            task_ids = set()
+            artifact_id = selected_id
+            while True:
+                artifact = self.get(artifact_id)
+                if (not isinstance(artifact, Artifact) or artifact.id != artifact_id
+                        or artifact_id in chain or artifact.engine != ENGINE_VERSION
+                        or not isinstance(artifact.task_id, str) or not artifact.task_id
+                        or artifact.task_id in task_ids):
+                    raise Hold("analysis_invalid_lineage")
+                # Recolors share the original in-memory series. Independent
+                # analyses can have identical points, source digests and SVGs.
+                if chain and artifact.series is not chain[selected_id].series:
+                    raise Hold("analysis_invalid_lineage")
+                chain[artifact_id] = artifact
+                task_ids.add(artifact.task_id)
+                if artifact.parent_id is None:
+                    break
+                artifact_id = artifact.parent_id
+
+            original = artifact
+            selected = chain[selected_id]
+            data_csv = encode(original, "data")
+            # The SVG encoder verifies selected.svg_sha256 against the bytes.
+            if encode(selected, "svg") != selected.svg:
+                raise Hold("export_digest_mismatch")
+            data_sha256 = hashlib.sha256(data_csv).hexdigest()
+            lineage = tuple(reversed(chain))
+            # A live grant can expire while the in-memory exports are encoded.
+            for artifact_id in lineage:
+                self._allow("artifact_read", artifact_id)
+            return PaperEvidence(original, selected, data_csv, data_sha256, lineage)
 
     def recolor(self, artifact_id, *, color, language="en"):
         """Derive a new artifact from an explicitly authorized local parent."""
