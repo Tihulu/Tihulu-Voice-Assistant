@@ -2,6 +2,7 @@ use jarvis_store_fixture::{Error, Receipt, State, Store};
 use rusqlite::Connection;
 use std::fs;
 use std::path::PathBuf;
+use std::process::{self, Command};
 use std::sync::{Arc, Barrier};
 use std::thread;
 
@@ -74,6 +75,58 @@ fn exact_receipt_survives_file_reopen() {
     assert_eq!(revision, 2);
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[1].body, "Done");
+}
+
+#[test]
+fn interrupted_submit_is_identifiable_after_process_exit() {
+    const CHILD_DB: &str = "JARVIS_STORE_TEST_INTERRUPTED_SUBMIT_DB";
+    const AFTER_COMMIT: i32 = 81;
+    const TEXT: &str = "Synthetic temperature reading: 24 °C";
+
+    if let Some(path) = std::env::var_os(CHILD_DB) {
+        let mut store = Store::reopen(Connection::open(path).unwrap()).unwrap();
+        let receipt = store.submit(S, C, 0, "sensor-reading", TEXT).unwrap();
+        assert_eq!(receipt.state, State::Pending);
+        assert!(!receipt.replay);
+        // Lose the submitting process before its caller can receive the receipt.
+        // process::exit deliberately skips the store/connection destructors.
+        process::exit(AFTER_COMMIT);
+    }
+
+    let f = Fixture::new();
+    drop(setup(f.db()));
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "interrupted_submit_is_identifiable_after_process_exit",
+        ])
+        .env(CHILD_DB, f.0.join("fixture.sqlite"))
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(AFTER_COMMIT));
+
+    let mut store = Store::reopen(f.db()).unwrap();
+    let pending = store.recovery(S).unwrap().unwrap();
+    assert_eq!(pending.state, State::Pending);
+    assert_eq!(pending.client, C);
+    assert_eq!(pending.key, "sensor-reading");
+    let receipt = store
+        .submit(S, pending.client, 0, &pending.key, TEXT)
+        .unwrap();
+    assert_eq!(
+        receipt,
+        Receipt {
+            sequence: 1,
+            state: State::Pending,
+            replay: true
+        }
+    );
+    let (revision, messages) = store.history(S).unwrap();
+    assert_eq!(revision, 1);
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].sequence, receipt.sequence);
+    assert_eq!(messages[0].role, "user");
+    assert_eq!(messages[0].body, TEXT);
 }
 
 #[test]
