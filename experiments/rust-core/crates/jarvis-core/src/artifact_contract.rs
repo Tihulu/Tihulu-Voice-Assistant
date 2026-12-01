@@ -508,6 +508,10 @@ impl Checked {
         self.revision
     }
 
+    pub(crate) fn contract(&self, task: u16) -> Option<&Contract> {
+        self.contracts.get(&task)
+    }
+
     /// Restricted root-task preflight for the existing durable ACP owner.
     /// Trusted labels and manifests only; not authentication or a grant.
     pub fn local_acp_root_label(
@@ -998,6 +1002,10 @@ mod tests {
         }
 
         fn check(&self) -> Result<Checked, Error> {
+            self.check_limit(2)
+        }
+
+        fn check_limit(&self, max_items: u16) -> Result<Checked, Error> {
             validate(Proposal {
                 revision: d(30),
                 tasks: &self.tasks,
@@ -1005,7 +1013,7 @@ mod tests {
                 assignments: &self.assignments,
                 contracts: &self.contracts,
                 external: &self.external,
-                max_items: 2,
+                max_items,
                 targets: &self.targets,
             })
         }
@@ -1045,6 +1053,8 @@ mod tests {
             .collect();
         checked.dependency_ready(receipts, &expected)
     }
+
+    mod paper_handoff;
 
     #[test]
     fn exact_accepted_artifact_unlocks_only_dependent_task() {

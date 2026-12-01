@@ -2,6 +2,7 @@
 //! Pure revision and artifact matching. No TeX execution, IO or grants.
 //! All digest identities require independent trusted content verification.
 
+use crate::artifact_contract::{Artifact, Checked, OwnerRow, Receipt};
 use std::collections::BTreeMap;
 
 pub type Digest = [u8; 32];
@@ -102,6 +103,100 @@ pub fn preview_edit(current: &Manuscript, edit: &Edit) -> Result<Manuscript, Err
     next.revision = edit.next;
     next.files.insert(edit.path.clone(), edit.after);
     Ok(next)
+}
+
+/// Identities captured when a user selects a particular result view. Slots
+/// distinguish artifacts even when two accepted outputs have identical bytes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SelectedView {
+    pub plan: Digest,
+    pub task: u16,
+    pub attempt: Digest,
+    pub source_slot: Digest,
+    pub source: Artifact,
+    pub view_slot: Digest,
+    pub view: Artifact,
+}
+
+/// The writer consumed the selected view and the original TeX file and
+/// produced the staged replacement. The trusted owner's reviewed manifest
+/// supplies the port meanings, scope, and independently verified digests.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EvidenceEdit {
+    pub session: Digest,
+    pub document: Digest,
+    pub preview_id: Digest,
+    pub policy_generation: u64,
+    pub selected: SelectedView,
+    pub writer_task: u16,
+    pub writer_attempt: Digest,
+    pub base_slot: Digest,
+    pub replacement_slot: Digest,
+    pub edit: Edit,
+}
+
+/// Recheck both sides whenever the preview is opened or refreshed. The
+/// current owner supplies a scoped, displayable preview or None after
+/// revocation. This function cannot evaluate display policy, verify file
+/// bytes, apply the returned manifest, or authorize an edit.
+pub fn preview_evidence(
+    reviewed: &EvidenceEdit,
+    displayable: Option<&EvidenceEdit>,
+    current: &Manuscript,
+    plan: &Checked,
+    rows: &[OwnerRow],
+    receipts: &[Receipt],
+) -> Result<Manuscript, Error> {
+    if displayable != Some(reviewed) {
+        return Err(Error::Held);
+    }
+    let selected = reviewed.selected;
+    if [reviewed.session, reviewed.document, reviewed.preview_id].contains(&[0; 32])
+        || reviewed.policy_generation == 0
+        || reviewed.writer_task == selected.task
+        || reviewed.base_slot == selected.view_slot
+        || !reviewed.edit.path.ends_with(".tex")
+    {
+        return Err(Error::Invalid);
+    }
+    // owner_view validates *all* accepted attempts, declared inputs, output
+    // schemas and dependencies. A model-supplied receipt alone is insufficient.
+    plan.owner_view(selected.plan, false, rows, receipts)
+        .map_err(|_| Error::Held)?;
+    let result = receipts
+        .iter()
+        .find(|r| r.task == selected.task && r.attempt == selected.attempt)
+        .ok_or(Error::Held)?;
+    let writer = receipts
+        .iter()
+        .find(|r| r.task == reviewed.writer_task && r.attempt == reviewed.writer_attempt)
+        .ok_or(Error::Held)?;
+    let contract = plan.contract(reviewed.writer_task).ok_or(Error::Held)?;
+    let mut produced_inputs = contract.inputs.iter().filter(|i| i.producer.is_some());
+    let evidence = produced_inputs.next().ok_or(Error::Held)?;
+    if produced_inputs.next().is_some()
+        || evidence.producer != Some(selected.task)
+        || evidence.port.slot != selected.view_slot
+        || !contract
+            .inputs
+            .iter()
+            .any(|i| i.producer.is_none() && i.port.slot == reviewed.base_slot)
+    {
+        return Err(Error::Drift);
+    }
+    if result.inputs.get(&selected.source_slot) != Some(&selected.source)
+        || result.outputs.get(&selected.view_slot) != Some(&selected.view)
+        || writer.inputs.get(&selected.view_slot) != Some(&selected.view)
+        || writer.inputs.get(&reviewed.base_slot).map(|a| a.content) != Some(reviewed.edit.before)
+        || writer
+            .outputs
+            .get(&reviewed.replacement_slot)
+            .map(|a| a.content)
+            != Some(reviewed.edit.after)
+    {
+        return Err(Error::Drift);
+    }
+    preview_edit(current, &reviewed.edit)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
