@@ -197,6 +197,37 @@ class RegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(Hold, "model_not_registered"):
             self.store.card("missing")
 
+    def test_duplicate_identity_on_disk_refuses_lookup_summary_and_save(self):
+        selected = self.active("selected-voice", category="tts")
+        self.store.select("research", "tts", selected.model_id)
+        snapshot = json.loads(self.store.path.read_text())
+        other = card(model_id=selected.model_id, category="llm")
+        for rows in ([selected, other], [other, selected]):
+            with self.subTest(first=rows[0].category):
+                snapshot["cards"] = [item.__dict__ for item in rows]
+                self.store.path.write_text(json.dumps(snapshot))
+                before = self.store.path.read_bytes()
+                with self.assertRaisesRegex(Hold, "registry_unreadable"):
+                    self.store.cards()
+                with self.assertRaisesRegex(Hold, "registry_unreadable"):
+                    self.store.card(selected.model_id)
+                with self.assertRaisesRegex(Hold, "registry_unreadable"):
+                    self.store.save_card(other)
+                self.assertEqual(self.store.path.read_bytes(), before)
+                self.assertEqual(self.store.history(selected.model_id), ())
+
+    def test_duplicate_store_keeps_existing_selection_and_allows_distinct_ids(self):
+        selected = self.active("selected-voice", category="tts")
+        choices = self.store.select("research", "tts", selected.model_id)
+        before = self.store.path.read_bytes()
+        with self.assertRaisesRegex(Hold, "registry_unreadable"):
+            self.store.store(iter([selected, selected]), {"research": choices})
+        self.assertEqual(self.store.path.read_bytes(), before)
+        other = card(model_id="different-voice", category="tts")
+        self.store.store(iter([selected, other]), {"research": choices})
+        self.assertEqual(self.store.cards(), (selected, other))
+        self.assertEqual(self.store.selection("research"), choices)
+
     def test_independent_selection_per_profile_persists(self):
         self.active("fixture-stt")
         self.active("fixture-chat", category="llm", provider="jan", engine="jan")

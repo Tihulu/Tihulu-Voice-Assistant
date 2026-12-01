@@ -795,6 +795,14 @@ def _normalized(items):
     return out
 
 
+def _unique_cards(cards):
+    """The registry and per-profile selections both identify a card by model_id."""
+    cards = tuple(cards)
+    if len({card.model_id for card in cards}) != len(cards):
+        raise Hold("registry_unreadable")
+    return cards
+
+
 class Registry:
     """Local registry with per-profile independent STT/LLM/TTS selection."""
 
@@ -818,7 +826,7 @@ class Registry:
         data = json.loads(text)
         if not isinstance(data, dict):
             raise Hold("registry_unreadable")
-        cards = tuple(ModelCard(**item).checked() for item in _normalized(data.get("cards", [])))
+        cards = _unique_cards(ModelCard(**item).checked() for item in _normalized(data.get("cards", [])))
         selection = {}
         choices_by_profile = data.get("selection")
         if choices_by_profile is None:
@@ -852,7 +860,7 @@ class Registry:
             raise Hold("registry_unreadable") from None
 
     def store(self, cards, selection):
-        text = self._dump(cards, selection)
+        text = self._dump(_unique_cards(cards), selection)
         if len(text) > self.LIMIT:
             raise Hold("registry_too_large")
         if len(selection) > self.SELECTION_LIMIT:
