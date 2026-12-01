@@ -63,6 +63,26 @@ proposed TeX change. The native picker, byte-level diff and approval to save
 are separate integration work. The preview leaves the manuscript and
 bibliography intact.
 
+`LocalSequence::preview_paper_edit` supplies the checked plan, rows and
+receipts from the sequence that accepted the work. On each open or refresh,
+the runtime owner supplies its clock and policy to the existing heartbeat,
+the current manuscript, and a separately authorized display projection. A
+measured and drained task awaiting its receipt cannot supply the preview.
+The owner must match the project, session and policy generation. Stop and
+deadline expiry still take effect; previewing adds no task, charge or edit.
+This pilot keeps accepted receipts in memory. It neither recovers them
+across restart nor admits the desktop CSV engine as a compute worker.
+
+For the [native temperature table](https://github.com/Tihulu/Tihulu-Voice-Assistant/pull/719),
+the recolor operation reads its immediate parent's temperature series and
+renders a new SVG. The table writer reads those selected measurements,
+checked against the normalized CSV, and the current TeX source. It does
+not parse the SVG to recover measurements. A reviewed input must therefore
+identify the producing task and the measured data the writer consumed;
+an SVG digest alone cannot establish that handoff. Keep the root input
+CSV digest separate from the direct parent of a recolor. Native result
+IDs do not establish which runtime attempt was admitted.
+
 ## Citation Assistant — individual review and style control
 Scan the selected manuscript revision for potentially unsupported claims,
 methods/software/data acknowledgements, numerical assertions, unresolved
