@@ -188,7 +188,10 @@ pub fn preview_evidence(
         || result.outputs.get(&selected.view_slot) != Some(&selected.view)
         || writer.inputs.get(&selected.view_slot) != Some(&selected.view)
         || writer.inputs.get(&reviewed.base_slot).map(|a| a.content) != Some(reviewed.edit.before)
-        || writer.outputs.get(&reviewed.replacement_slot).map(|a| a.content)
+        || writer
+            .outputs
+            .get(&reviewed.replacement_slot)
+            .map(|a| a.content)
             != Some(reviewed.edit.after)
     {
         return Err(Error::Drift);
