@@ -27,8 +27,9 @@ from unittest.mock import Mock, patch
 from tihulu_jarvis import (a11y, agents, catalog_fetch, desktop, keys, market,
                            profiles, receipts, resources, settings, usage)
 from tihulu_jarvis.profiles import Profile, Rule
-from tihulu_jarvis.voice.jan import AcceptedWithoutReply, Jan, UnconfirmedReply
+from tihulu_jarvis.voice.jan import AcceptedWithoutReply, Jan, StreamNotWritten, UnconfirmedReply
 from tihulu_jarvis.voice.m1 import Hold
+from tihulu_jarvis.voice.session import UnsentTurn
 
 Gio, GLib, Gtk = desktop._gtk()
 
@@ -3111,6 +3112,175 @@ class AuditFilterUITests(AuditTrailUITests):
 
 
 class ReconnectTests(DesktopFixture):
+    def connection(self, payload, writes):
+        reader, writer = asyncio.StreamReader(), Mock(spec=asyncio.StreamWriter)
+        reader.feed_data(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(payload) + payload)
+        reader.feed_eof()
+        writer.write.side_effect = writes.append
+        return reader, writer
+
+    def test_refused_first_post_keeps_exact_plain_draft_until_explicit_resend(self):
+        writes = []
+        models = b'{"data":[{"id":"fixture-chat"}]}'
+        reply = b'data: {"choices":[{"delta":{"content":"Merhaba!"}}]}\n\ndata: [DONE]\n\n'
+        connections = [self.connection(models, writes), self.connection(reply, writes),
+                       ConnectionRefusedError(), self.connection(models, writes), self.connection(reply, writes)]
+        self.jan.side_effect = Jan
+        with patch.object(Jan, "_connect", side_effect=connections) as opens:
+            self.connect_model()
+            self.text("Merhaba!")
+            history = self.ui.session.history
+            previous = self.bubbles()
+            growing = dict(self.ui.growing)
+            self.assertEqual(len(history), 2)
+            draft = "  Naber nasılsın?  "
+            self.text(draft)
+            self.assertEqual(self.ui.status.get_text(), "jan_unavailable")
+            failure = self.ui.session.active.exception()
+            self.assertIsInstance(failure, UnsentTurn)
+            self.assertIsNone(failure.__context__)
+            self.assertEqual(self.ui.entry.get_text(), draft)
+            self.assertIs(self.ui.session.history, history)
+            self.assertEqual(self.bubbles(), previous)
+            self.assertEqual(self.ui.growing, growing)
+            self.assertEqual(self.ui.inventory, ())
+            self.assertFalse(self.ui.send.get_sensitive())
+            self.assertEqual(settings.load()["llm"], "fixture-chat")
+            self.assertEqual((opens.await_count, len(writes)), (3, 2))
+            self.connect_model()
+            self.assertEqual(self.ui.entry.get_text(), draft)
+            self.assertIs(self.ui.session.history, history)
+            self.assertEqual(self.bubbles(), previous)
+            self.assertEqual((opens.await_count, len(writes)), (4, 3))
+            self.click(self.ui.send)
+            self.until(lambda: not self.ui.busy)
+            self.assertEqual(self.ui.session.history[:-2], history)
+            self.assertEqual(self.ui.session.history[-2].content, draft.strip())
+            self.assertEqual(self.ui.entry.get_text(), "")
+        self.assertEqual([wire.splitlines()[0] for wire in writes],
+                         [b"GET /v1/models HTTP/1.1", b"POST /v1/chat/completions HTTP/1.1"] * 2)
+
+    def test_connect_timeout_restores_without_forgetting_but_write_failure_keeps_delivery_notice(self):
+        self.connect_model()
+        self.jan.side_effect = Jan
+        draft = "  Merhaba! "
+        with patch.object(Jan, "_connect", side_effect=asyncio.TimeoutError) as opens:
+            self.text(draft)
+        opens.assert_awaited_once()
+        self.assertEqual(self.ui.status.get_text(), "jan_timeout")
+        self.assertEqual(self.ui.entry.get_text(), draft)
+        self.assertEqual(self.bubbles(), [])
+        self.assertTrue(self.ui.send.get_sensitive())
+        reader, writer = self.connection(b"", [])
+        writer.write.side_effect = ConnectionRefusedError
+        with patch.object(Jan, "_connect", return_value=(reader, writer)):
+            self.click(self.ui.send)
+            self.until(lambda: not self.ui.busy)
+        writer.write.assert_called_once()
+        self.assertIsInstance(self.ui.session.active.exception(), UnconfirmedReply)
+        self.assertEqual(self.ui.entry.get_text(), "")
+        self.assertEqual(self.ui.inventory, ("fixture-chat",))
+        self.assertEqual(self.ui.session.history, ())
+        self.assertEqual(self.bubbles(), ["You\nMerhaba!", "No complete reply was received. The provider may "
+                                         "have received your message. Reconnecting will not send it again."])
+
+    def test_failed_corrective_connection_does_not_restore_delivered_turn(self):
+        self.connect_model()
+        writes = []
+        wrong_language = b'data: {"choices":[{"delta":{"content":"Hello how are you?"}}]}\n\ndata: [DONE]\n\n'
+        self.jan.side_effect = Jan
+        with patch.object(Jan, "_connect", side_effect=[self.connection(wrong_language, writes),
+                                                        ConnectionRefusedError()]) as opens:
+            self.text("  naber nasilsin  ")
+        self.assertEqual(opens.await_count, 2)
+        self.assertEqual([wire.splitlines()[0] for wire in writes], [b"POST /v1/chat/completions HTTP/1.1"])
+        self.assertEqual(self.ui.status.get_text(), "jan_unavailable")
+        self.assertIs(type(self.ui.session.active.exception()), StreamNotWritten)
+        self.assertEqual(self.ui.entry.get_text(), "")
+        self.assertEqual(self.bubbles(), ["You\nnaber nasilsin", "JARVIS\n"])
+        self.assertEqual(self.ui.session.history, ())
+        self.assertEqual(self.ui.inventory, ())
+
+    def test_unwritten_attached_message_does_not_recreate_attachment_or_draft(self):
+        self.connect_model()
+        path = Path(self.profile_home) / "fixture.txt"
+        path.write_text("synthetic attachment", encoding="utf-8")
+        self.assertIsNotNone(self.ui.read_attachment(str(path)))
+        self.jan.side_effect = Jan
+        with patch.object(Jan, "_connect", side_effect=ConnectionRefusedError):
+            self.text("  Merhaba! ")
+        self.assertEqual(self.ui.inventory, ())
+        self.assertEqual(self.ui.entry.get_text(), "")
+        self.assertIsNone(self.ui.attachment)
+        self.assertIsNone(self.ui.history_attachment_live)
+        self.assertEqual(self.ui.session.history, ())
+
+    def test_unwritten_recovery_rechecks_synchronous_widget_changes(self):
+        ui = self.ui
+        draft = "  Merhaba! "
+        for action in ("newer draft", "newer label", "adopted reply", "stop", "end",
+                       "different selection", "changed route", "close"):
+            with self.subTest(action=action):
+                self.connect_model()
+                seen = []
+                async def chat(_messages, on_delta):
+                    answer = ui.log.get_last_child()
+                    user = answer.get_prev_sibling()
+                    def changed(widget, *_):
+                        widget.disconnect_by_func(changed)
+                        seen.append(action)
+                        if action == "newer draft":
+                            ui.entry.set_text("New draft")
+                            ui.entry.set_text("")  # The newer edit may itself be deleted.
+                        elif action == "newer label":
+                            user.set_text("Different label")
+                        elif action == "adopted reply":
+                            ui.extend(answer, "JARVIS", "A different reply", replace=True)
+                        elif action == "different selection":
+                            ui.inventory = ("other",)
+                            ui.models.append_text("other")
+                            ui.models.set_active(0)
+                        elif action == "changed route":
+                            ui.cfg["llm"] = "other"
+                        elif action == "close":
+                            ui.win.close()
+                        else:
+                            ui.interrupt(action == "end")
+                    if action == "newer label":
+                        answer.connect("notify::parent", changed)
+                    elif action in ("stop", "end", "close"):
+                        ui.entry.connect("changed", changed)
+                    elif action == "changed route":
+                        ui.test_note.set_text("Model probe")
+                        ui.test_note.connect("notify::label", changed)
+                    elif action == "different selection":
+                        ui.models.connect("changed", changed)
+                    else:
+                        ui.model_discovery_note.connect("notify::label", changed)
+                    raise StreamNotWritten("jan_unavailable", disconnected=True)
+
+                self.backend.chat = chat
+                self.text(draft)
+                self.assertEqual(seen, [action])
+                self.assertEqual(ui.entry.get_text(), "")
+                self.assertEqual(ui.session.history, ())
+                if action == "newer label":
+                    self.assertIn("Different label", self.bubbles())
+                if action == "adopted reply":
+                    self.assertIn("JARVIS\nA different reply", self.bubbles())
+                    self.assertIn("A different reply", ui.growing.values())
+                if action == "different selection":
+                    self.assertEqual(ui.inventory, ("other",))
+                    self.assertEqual(ui.models.get_active_text(), "other")
+                if action == "changed route":
+                    self.assertEqual(ui.inventory, ("fixture-chat",))
+                if action in ("different selection", "changed route"):
+                    ui.cfg["llm"] = "fixture-chat"
+                if action == "close":
+                    self.until(lambda: not self.app.get_windows())
+                else:
+                    ui.interrupt(True)
+
     def test_delivery_notice_is_announced_once_without_replaying_on_discovery(self):
         self.connect_model()
         cases = (

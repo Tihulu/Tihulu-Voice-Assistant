@@ -27,8 +27,16 @@ _QUOTED = rb'"(?:[\t\x20-\x21\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\t\x20-\x7e\x80-\xf
 _PARAMETER = re.compile(rb"[ \t]*;[ \t]*" + _TOKEN + rb"[ \t]*=[ \t]*(?:" + _TOKEN + rb"|" + _QUOTED + rb")")
 
 
+class StreamNotWritten(Hold):
+    """This individual streaming POST never entered write()."""
+
+    def __init__(self, reason, *, disconnected=False):
+        super().__init__(reason)
+        self.disconnected = disconnected
+
+
 class UnconfirmedReply(Hold):
-    """The chat request was written, but a complete reply could not be read."""
+    """Writing the chat request began, but a complete reply could not be confirmed."""
 
 
 class AcceptedWithoutReply(Hold):
@@ -38,7 +46,7 @@ class AcceptedWithoutReply(Hold):
 @dataclass(slots=True, repr=False)
 class _StreamAttempt:
     """Only this streaming call's write boundary and on-time outcome."""
-    written: bool = False
+    write_started: bool = False
     # Transport failures carry no exception chain. Caller-supplied authority
     # holds keep their original type and arguments.
     outcome: str | tuple[type[Hold], str] | Hold | None = None
@@ -402,7 +410,7 @@ class Jan:
 
         self._checkpoint()
         if attempt.outcome is None:
-            error = UnconfirmedReply if attempt.written else Hold
+            error = UnconfirmedReply if attempt.write_started else StreamNotWritten
             raise error("jan_timeout") from None
         if isinstance(attempt.outcome, Hold):
             raise attempt.outcome
@@ -425,7 +433,15 @@ class Jan:
         deadline.check()
         async with self._slots:
             deadline.check()
-            r, w = await self._connect()
+            try:
+                r, w = await self._connect()
+            except asyncio.TimeoutError:
+                raise
+            except OSError as exc:
+                if deadline.remaining() > 0:
+                    attempt.outcome = StreamNotWritten(
+                        "jan_unavailable", disconnected=isinstance(exc, ConnectionError))
+                return
             try:
                 deadline.check()
                 host = str(self.ip) if self.ip.version == 4 else "[" + str(self.ip) + "]"
@@ -435,8 +451,16 @@ class Jan:
                        f"Content-Length: {len(payload)}\r\n\r\n")
                 wire = hdr.encode("ascii") + payload
                 deadline.check()
-                w.write(wire)
-                attempt.written = True
+                # Even a synchronous write failure cannot prove that no bytes left.
+                attempt.write_started = True
+                try:
+                    w.write(wire)
+                except asyncio.TimeoutError:
+                    raise
+                except Exception:
+                    if deadline.remaining() > 0:
+                        attempt.outcome = UnconfirmedReply, "jan_unavailable"
+                    return
                 try:
                     await w.drain()
                     deadline.check()

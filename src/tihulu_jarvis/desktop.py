@@ -23,9 +23,9 @@ from . import analysis_intent, local_actions
 from . import locks, search, states
 from . import market, profiles, settings
 from .voice import audio
-from .voice.jan import AcceptedWithoutReply, Jan, UnconfirmedReply
+from .voice.jan import AcceptedWithoutReply, Jan, StreamNotWritten, UnconfirmedReply
 from .voice.m1 import Hold, SpeechRequest
-from .voice.session import Session
+from .voice.session import Session, UnsentTurn
 
 
 def _gtk():
@@ -333,7 +333,11 @@ def create_window(app, loop, bridge=None):
             self.send = self.button(send_actions,tr("Send","Gönder","Senden"),self.send_text)
             self.attach = self.button(send_actions,tr("Attach a file","Dosya ekle","Datei anhängen"),self.attach_file)
             self.entry.connect("activate",lambda *_:self.send_text())
-            self.entry.connect("changed", lambda *_: self.refresh_send())
+            self.entry_revision = 0
+            def entry_changed(*_):
+                self.entry_revision += 1
+                self.refresh_send()
+            self.entry.connect("changed", entry_changed)
             self.attachment_note = Gtk.Label(xalign=0, wrap=True)
             self.talk = self.button(send_actions, tr("Talk", "Konuş", "Sprechen"), self.voice)
             chat.append(entryrow)
@@ -4260,8 +4264,61 @@ def create_window(app, loop, bridge=None):
                     "Devam etmek için dosya veya klasör seç. Henüz işlem yapılmadı.",
                     "Zum Fortfahren Datei oder Ordner wählen. Noch nichts ausgeführt."))
 
+        def recover_unwritten_stream(self, failure, *, live, inventory, model, draft, revision, user_label, answer):
+            store = self.models.get_model()
+            def current():
+                return (live() and self.inventory is inventory and self.models.get_model() == store
+                        and self.models.get_active_text() == model)
+
+            if not current():
+                return
+            if failure.disconnected:
+                self.clear_model_probe()
+                if not current():
+                    return
+                self.inventory = inventory = ()
+                selected = self.models.get_active()
+                # remove_all() would also delete rows appended by a synchronous
+                # changed handler. Stop at the first replacement or route change.
+                for index in reversed(range(len(store))):
+                    if index == selected:
+                        model = None
+                    self.models.remove(index)
+                    if not current() or len(store) != index:
+                        return
+                self.refresh()
+            if draft is None or not isinstance(failure, UnsentTurn) or answer is None:
+                return
+
+            def same_composer():
+                return current() and self.attachment is None and not self.attachment_invalidated
+
+            def empty_composer():
+                return same_composer() and self.entry_revision == revision and not self.entry.get_text()
+
+            def owns_user():
+                return (user_label.get_parent() == self.log and user_label.get_text() == "You\n" + draft.strip()
+                        and self.growing.get(user_label) == draft.strip())
+
+            if (not empty_composer() or not owns_user() or answer.get_parent() != self.log
+                    or answer.get_text() != "JARVIS\n" or answer in self.growing):
+                return
+            self.log.remove(answer)
+            if answer.get_parent() is not None or not empty_composer() or not owns_user():
+                return
+            self.growing.pop(user_label)
+            self.log.remove(user_label)
+            if user_label.get_parent() is None and answer.get_parent() is None and empty_composer():
+                self.entry.set_text(draft)
+                # A changed handler can end this turn during restoration. Retract
+                # only our own insertion, never text written by that handler.
+                if self.entry_revision == revision + 1 and self.entry.get_text() == draft and not same_composer():
+                    self.entry.set_text("")
+
         def send_text(self):
-            text=self.entry.get_text().strip()
+            draft = self.entry.get_text()
+            revision = self.entry_revision
+            text = draft.strip()
             if self.busy or not text:
                 return
             if self.attachment_invalidated:
@@ -4312,23 +4369,28 @@ def create_window(app, loop, bridge=None):
             # Validate language and total wire size before consuming the draft.
             # The file is data, never a source of host language instructions.
             try:
+                submitted_route = self.attachment_route()
                 _, message = self.session.prepare_text(text, attachment=item, model=self.cfg["llm"])
             except Hold as exc:
                 self.set_state("ready", str(exc))
                 return
             self.turn_note = text[:80]
+            inventory = self.inventory
             async def run(epoch):
                 self.session.check(epoch)
                 backend, route = self.conversation_backend(extra=allowed)
                 def permitted():
                     return allowed() and self.conversation_authorized(route)
-                if not permitted():
+                if (not permitted() or route != submitted_route or self.inventory is not inventory
+                        or self.attachment is not item or self.attachment_invalidated):
                     raise Hold("attachment_context_changed")
                 self.session.prepare_text(text, attachment=item, model=self.cfg["llm"])
+                if revision != self.entry_revision:
+                    raise Hold("turn_cancelled")
                 self.entry.set_text("")
                 if item is not None:
                     self.clear_attachment()
-                self.bubble("You",message.content)
+                user_label = self.bubble("You",message.content)
                 self.set_state("thinking")
                 answer=self.bubble("JARVIS","")
                 receiving_deltas = True
@@ -4360,7 +4422,21 @@ def create_window(app, loop, bridge=None):
                             answer.set_text(placeholder)
                         return True
 
-                    if discard_partial():
+                    if isinstance(exc, UnsentTurn):
+                        # The first stream supplied no deltas. A nonempty or
+                        # replaced label here belongs to another UI update.
+                        cleared = (answer.get_parent() == self.log and answer.get_text() == placeholder
+                                   and self.growing.get(answer) == "")
+                        if cleared:
+                            del self.growing[answer]
+                    else:
+                        cleared = discard_partial()
+                    if isinstance(exc, StreamNotWritten):
+                        self.recover_unwritten_stream(
+                            exc, live=lambda: epoch == self.session.epoch and permitted(),
+                            inventory=inventory, model=route[4], draft=draft if item is None else None,
+                            revision=revision + 1, user_label=user_label, answer=answer if cleared else None)
+                    elif cleared:
                         def owns_answer(expected_text):
                             return (epoch == self.session.epoch and answer.get_parent() == self.log
                                     and answer.get_text() == expected_text and answer not in self.growing)

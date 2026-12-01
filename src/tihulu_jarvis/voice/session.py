@@ -6,9 +6,13 @@ import re
 import json
 
 from .. import attachments
-from .jan import LIMIT
+from .jan import LIMIT, StreamNotWritten
 
 from .m1 import Hold, LANGUAGES, LanguageContext, Message, complete_turn, lexical_identifier, route_language, valid_response
+
+
+class UnsentTurn(StreamNotWritten):
+    """The first streaming request for this typed turn never entered write()."""
 
 
 class Session:
@@ -132,8 +136,15 @@ class Session:
         for attempt in range(2):
             checkpoint()
             system = self._text_instruction(decision, attempt)
-            result = await (jan.chat((Message("system",system),*history,message), on_delta=guarded_delta)
-                            if streaming else jan((Message("system",system),*history,message)))
+            request = (Message("system", system), *history, message)
+            try:
+                result = await (jan.chat(request, on_delta=guarded_delta) if streaming else jan(request))
+            except StreamNotWritten as exc:
+                checkpoint()
+                if attempt:
+                    raise  # The provider already answered the first POST.
+                unsent = UnsentTurn(str(exc), disconnected=exc.disconnected)
+                break
             checkpoint()
             if (isinstance(result,str) and result.strip() and len(result)<=32000
                     and not re.search(r"</?(?:think|analysis)\b",result,re.I)
@@ -142,4 +153,7 @@ class Session:
                 self._history_route = route
                 self.has_attachment_history = self.has_attachment_history or attachment is not None
                 return result, None
-        raise Hold("response_rejected_after_one_retry")
+            del result  # A corrective connection failure need not retain the rejected reply.
+        else:
+            raise Hold("response_rejected_after_one_retry")
+        raise unsent

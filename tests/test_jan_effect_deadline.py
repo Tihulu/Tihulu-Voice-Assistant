@@ -4,7 +4,7 @@ import asyncio
 import json
 import unittest
 from unittest.mock import Mock, patch
-from tihulu_jarvis.voice.jan import AcceptedWithoutReply, Jan, UnconfirmedReply
+from tihulu_jarvis.voice.jan import AcceptedWithoutReply, Jan, StreamNotWritten, UnconfirmedReply
 from tihulu_jarvis.voice.m1 import Hold, Message
 
 
@@ -72,8 +72,10 @@ class JanEffectDeadlineTests(unittest.IsolatedAsyncioTestCase):
             if late:
                 with self.assertRaisesRegex(Hold, "fixture_revoked" if revoke else "jan_timeout") as failure:
                     await request()
-                uncertain = mode == "stream" and late != "connect" and not revoke
-                self.assertIs(type(failure.exception), UnconfirmedReply if uncertain else Hold)
+                expected = Hold
+                if mode == "stream" and not revoke:
+                    expected = StreamNotWritten if late == "connect" else UnconfirmedReply
+                self.assertIs(type(failure.exception), expected)
             else:
                 result = await request()
                 self.assertEqual(result, ("fixture",) if mode == "models" else "First second")
@@ -119,7 +121,8 @@ class JanEffectDeadlineTests(unittest.IsolatedAsyncioTestCase):
             after, before = await asyncio.gather(written, client.chat(messages, on_delta=self.fail),
                                                  return_exceptions=True)
         self.assertIs(type(after), UnconfirmedReply)
-        self.assertIs(type(before), Hold)
+        self.assertIs(type(before), StreamNotWritten)
+        self.assertFalse(before.disconnected)
         self.assertEqual((str(after), str(before)), ("jan_timeout", "jan_timeout"))
         self.assertEqual(opens.await_count, 2)
         writer.write.assert_called_once()
@@ -143,6 +146,30 @@ class JanEffectDeadlineTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIs(type(failure.exception), kind)
                 writer.write.assert_called_once()
                 writer.close.assert_called_once()
+
+    async def test_refusal_at_connect_and_at_write_have_different_delivery_evidence(self):
+        client = Jan("http://127.0.0.1:1", "fixture")
+        for at_write, kind in ((False, StreamNotWritten), (True, UnconfirmedReply)):
+            with self.subTest(at_write=at_write):
+                writer = Mock(spec=asyncio.StreamWriter)
+                refusal = ConnectionRefusedError("private connection details")
+                writer.write.side_effect = refusal
+                async def connect():
+                    if not at_write:
+                        raise refusal
+                    return asyncio.StreamReader(), writer
+                with patch.object(client, "_connect", side_effect=connect) as opens:
+                    with self.assertRaises(kind) as failure:
+                        await client.chat((Message("user", "synthetic"),), on_delta=self.fail)
+                self.assertEqual(failure.exception.args, ("jan_unavailable",))
+                self.assertIsNone(failure.exception.__context__)
+                self.assertIsNone(failure.exception.__cause__)
+                if not at_write:
+                    self.assertTrue(failure.exception.disconnected)
+                self.assertEqual(writer.write.call_count, int(at_write))
+                self.assertEqual(writer.close.call_count, int(at_write))
+                writer.drain.assert_not_awaited()
+                opens.assert_awaited_once()
 
     async def test_only_a_complete_valid_202_head_acknowledges_the_streaming_post(self):
         status = b"HTTP/1.1 202 Accepted\r\n"
