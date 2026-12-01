@@ -5425,6 +5425,47 @@ class LocalAnalysisTests(DesktopFixture):
         self.assertFalse(view.rows)
         self.assertFalse(view.grants)
 
+    def test_failed_thread_start_does_not_retain_the_callers_context_in_the_pool(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from contextvars import Context, ContextVar
+        from weakref import ref
+        from tihulu_jarvis import analysis_ui
+
+        class Payload:
+            pass
+
+        marker = ContextVar("fixture")
+        references = []
+
+        def private_context():
+            value = Payload()
+            references.append(ref(value))
+            context = Context()
+            context.run(marker.set, value)
+            return context
+
+        view = self.ui.analysis
+        path = str(self.fixture())
+        run_in_executor = self.loop.run_in_executor
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            def submit(_executor, callback, *args):
+                return run_in_executor(pool, callback, *args)
+
+            with patch.object(analysis_ui, "copy_context", new=private_context), \
+                    patch.object(self.loop, "run_in_executor", new=submit), \
+                    patch.object(pool, "_adjust_thread_count", side_effect=RuntimeError("no worker")):
+                view.start_selected(path)
+                self.until(lambda: not self.ui.busy)
+            failure = self.ui.session.active.exception()
+            self.assertEqual(str(failure), "no worker")
+            failure.__traceback__ = None  # Release the observer's own references.
+            gc.collect()
+            self.assertEqual(len(references), 1)
+            self.assertIsNone(references[0]())  # The failed entry is still in the pool.
+            pool.submit(lambda: None).result(timeout=3)
+        self.assertFalse(view.controller._artifacts)
+        self.assertFalse(view.grants)
+
     def test_csv_review_cannot_confirm_a_replaced_selection(self):
         view = self.ui.analysis
         path = self.fixture()

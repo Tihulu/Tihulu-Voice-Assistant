@@ -7,8 +7,8 @@ all grants; a model cannot call these entry points.
 import asyncio
 import hashlib
 import time
-from concurrent.futures import Future
 from contextvars import copy_context
+from functools import partial
 from itertools import islice
 from pathlib import Path
 from threading import Event, Lock
@@ -447,23 +447,30 @@ class AnalysisView:
     async def _dispatch_job(self, job):
         # A pool can queue the callable, then fail to start another thread.
         # An existing thread must not open the CSV until submission succeeds.
-        submitted = Future()
+        submitted = Event()
+        invoke = partial(copy_context().run, self.controller.run_job, job)
 
         def run_if_submitted():
-            if submitted.result():
-                return self.controller.run_job(job)
+            submitted.wait()
+            run = invoke
+            if run is not None:
+                return run()
 
         loop = asyncio.get_running_loop()
         try:
-            worker = loop.run_in_executor(None, copy_context().run, run_if_submitted)
+            worker = loop.run_in_executor(None, run_if_submitted)
         except BaseException:
-            submitted.set_result(False)
+            # An abandoned queue entry must not retain this view, its input
+            # or the caller's context while the pool has no working thread.
+            invoke = None
             raise
-        submitted.set_result(True)
+        finally:
+            submitted.set()
         try:
             return await asyncio.shield(worker)
         except asyncio.CancelledError:
             if not self.controller.discard_job(job):
+                invoke = None
                 worker.cancel()  # Never claimed; it cannot start or affect a successor.
             await finish_owned(asyncio.gather(worker, return_exceptions=True))
             raise
