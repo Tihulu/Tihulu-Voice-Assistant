@@ -1,0 +1,30 @@
+name: Astropy FITS image reference
+on:
+  pull_request:
+    paths:
+      - 'experiments/astropy_fits/**'
+      - '.github/workflows/science-astropy-fits.yml'
+      - 'experiments/science_research.py'
+      - 'experiments/capabilities.py'
+permissions:
+  contents: read
+jobs:
+  scaled-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install fixture packages in the disposable runner
+        run: python -m pip install --only-binary=:all: astropy==7.1.1 numpy==2.2.6
+      - name: Inspect the synthetic exposure with the cataloged adapter
+        env:
+          PYTHONPATH: experiments:src
+        run: |
+          python -m unittest discover -s experiments/astropy_fits -p 'test_*.py' -v
+          python experiments/astropy_fits/reference.py
