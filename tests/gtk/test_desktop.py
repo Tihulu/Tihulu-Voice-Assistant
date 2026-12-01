@@ -5740,6 +5740,33 @@ class ReviewSecurityTests(DesktopFixture):
         self.assertFalse(self.ui.session.history)
         self.assertFalse(self.bubbles())
 
+    def test_idle_revocation_and_failed_replacement_preserve_the_draft(self):
+        from dataclasses import replace
+        self.connect_model()
+        folder = Path(self.profile_home).resolve()
+        first = folder / "fixture.txt"
+        first.write_text("OLD-ATTACHMENT", encoding="utf-8")
+        self.assertIsNotNone(self.ui.read_attachment(str(first)))
+        self.ui.entry.set_text("Merhaba!")
+        profile = self.ui.active_profile()
+        self.ui.store.save(replace(profile, version=profile.version + 1))
+        self.until(lambda: self.ui.attachment is None)
+        replacement = folder / "replacement" / first.name
+        self.assertIsNone(self.ui.read_attachment(str(replacement)))
+        self.assertFalse(self.ui.send.get_sensitive())
+        self.ui.entry.emit("activate")
+        self.assertFalse(self.ui.busy)
+        self.assertEqual(self.ui.entry.get_text(), "Merhaba!")
+        replacement.parent.mkdir()
+        replacement.write_text("NEW-ATTACHMENT", encoding="utf-8")
+        self.assertIsNotNone(self.ui.read_attachment(str(replacement)))
+        self.assertFalse(self.backend.requests)
+        self.click(self.ui.send)
+        self.until(lambda: not self.ui.busy)
+        self.assertEqual(len(self.backend.requests), 1)
+        self.assertIn("NEW-ATTACHMENT", self.backend.requests[0][-1].content)
+        self.assertNotIn("OLD-ATTACHMENT", self.backend.requests[0][-1].content)
+
     def test_attachment_expiry_between_submission_and_backend(self):
         self.connect_model()
         clock = [time.time()]
@@ -5760,8 +5787,24 @@ class ReviewSecurityTests(DesktopFixture):
         self.assertEqual(str(self.ui.session.active.exception()), "attachment_context_changed")
         self.assertFalse(self.backend.requests)
         self.assertEqual(self.ui.entry.get_text(), "Merhaba!")
-        self.assertIs(self.ui.attachment, item)
+        self.assertIsNone(self.ui.attachment)
+        self.assertIsNone(self.ui.attachment_context)
+        self.assertIsNone(self.ui.attachment_live)
+        self.assertNotIn(path.name, self.ui.attachment_note.get_text())
         self.assertNotIn("private-fixture", self.ui.board.rows[-1].label)
+        self.click(self.ui.end)
+        self.assertFalse(self.ui.send.get_sensitive())
+        self.ui.entry.emit("activate")
+        self.assertFalse(self.ui.busy)
+        self.assertEqual(self.ui.entry.get_text(), "Merhaba!")
+        self.assertFalse(self.backend.requests)
+        self.click(self.ui.remove_attachment_button)
+        self.assertTrue(self.ui.send.get_sensitive())
+        self.assertFalse(self.backend.requests)
+        self.click(self.ui.send)
+        self.until(lambda: not self.ui.busy)
+        self.assertEqual(len(self.backend.requests), 1)
+        self.assertEqual(self.backend.requests[0][-1].content, "Merhaba!")
 
     def test_expired_attachment_history_blocks_same_route_until_explicit_end(self):
         self.connect_model()
