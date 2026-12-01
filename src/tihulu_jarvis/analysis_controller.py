@@ -101,6 +101,27 @@ class _Job:
     parent: ReferenceType | None
 
 
+@dataclass(slots=True, eq=False, repr=False)
+class _JobObservation:
+    _claimed: bool = False
+    _published_id: str | None = None
+
+    @property
+    def claimed(self):
+        return self._claimed
+
+    def check_id(self, ident):
+        if not self.claimed or type(ident) is not str or ident != self._published_id:
+            raise Hold("analysis_invalid_lineage")
+
+
+@dataclass(slots=True, eq=False, repr=False)
+class _ObservedJob:
+    job: _Job
+    observation: _JobObservation
+    publication: ReferenceType | None = None
+
+
 def _summary(series, language):
     values = dict(n=series.count, mean=format(series.mean_c, ".6g"),
                   lo=format(series.minimum_c, ".6g"),
@@ -133,6 +154,7 @@ class AnalysisController:
         # already started keeps its slot until it leaves run_job.
         self._active = None
         self._running_job = None
+        self._observed = None
         self._artifacts = {}
 
     def activate(self, context):
@@ -167,6 +189,38 @@ class AnalysisController:
             if self._active is job:
                 self._active = None
             return job is not None and self._running_job is job
+
+    def _observed_job(self, job):
+        if self._observed is not None and self._observed.job is job:
+            return self._observed
+
+    @contextmanager
+    def observe_reserved_job(self, job):
+        """Bind a display check before dispatch. The observation grants no read access."""
+        with self._lock:
+            if (job is None or self._active is not job or self._running_job is not None
+                    or self._observed_job(job) is not None):
+                raise Hold("analysis_cancelled")
+            observed = _ObservedJob(job, _JobObservation())
+            self._observed = observed
+        try:
+            yield observed.observation
+        finally:
+            with self._lock:
+                observed.observation._published_id = None
+                if self._observed is observed:
+                    self._observed = None
+
+    def check_publication(self, job, artifact):
+        """Verify the object obtained by a separate authorized read before display."""
+        with self._lock:
+            observed = self._observed_job(job)
+            if (observed is None or observed.publication is None or self._running_job is job
+                    or artifact is None or artifact is not observed.publication()
+                    or artifact is not self._artifacts.get(artifact.id)):
+                raise Hold("analysis_invalid_lineage")
+            self._allow_job(job)
+            self._allow("artifact_read", artifact.id)
 
     @property
     def busy(self):
@@ -224,10 +278,13 @@ class AnalysisController:
                     or self._generation != job.generation
                     or self._context != job.context):
                 raise Hold("analysis_cancelled")
-            self._allow(job.action, job.target)
-            if job.action == "artifact_recolor":
-                self._allow("artifact_read", job.target)
+            self._allow_job(job)
         return False
+
+    def _allow_job(self, job):
+        self._allow(job.action, job.target)
+        if job.action == "artifact_recolor":
+            self._allow("artifact_read", job.target)
 
     def _publish(self, job, series, parent):
         from .analysis_export import normalized_csv
@@ -249,6 +306,10 @@ class AnalysisController:
             self._check(job)
             # The commit and invalidation are ordered by the same lock.
             self._artifacts[result.id] = result
+            observed = self._observed_job(job)
+            if observed is not None:
+                observed.publication = ref(result)
+                observed.observation._published_id = result.id
             return result.id
 
     def selected_job(self, path, *, color="blue", language="en", expected_identity=None,
@@ -268,6 +329,9 @@ class AnalysisController:
             if self._active is None or self._active is not job or self._running_job is not None:
                 raise Hold("analysis_cancelled")
             self._running_job = job
+            observed = self._observed_job(job)
+            if observed is not None:
+                observed.observation._claimed = True
         try:
             check = lambda: self._check(job)
             check()

@@ -202,6 +202,30 @@ class AnalysisControllerTests(unittest.TestCase):
                 render.assert_not_called()
         self.assertFalse(self.controller.busy)
 
+    def test_scoped_publication_requires_the_committed_object_and_expires(self):
+        controller = self.controller
+        with controller.selected_job(self.path, expected_sha256=DATA_SHA256) as job:
+            with controller.observe_reserved_job(job) as observation:
+                self.assertFalse(observation.claimed)
+                ident = controller.run_job(job)
+                self.assertTrue(observation.claimed)
+                observation.check_id(ident)
+                with self.assertRaisesRegex(Hold, "analysis_not_authorized"):
+                    controller.get(ident)
+                self.grants.add(("artifact_read", ident))
+                artifact = controller.get(ident)
+                controller.check_publication(job, artifact)
+                copy = replace(artifact)
+                with self.assertRaisesRegex(Hold, "analysis_invalid_lineage"):
+                    controller.check_publication(job, copy)
+                with patch.dict(controller._artifacts, {ident: copy}), \
+                        self.assertRaisesRegex(Hold, "analysis_invalid_lineage"):
+                    controller.check_publication(job, controller.get(ident))
+            with self.assertRaisesRegex(Hold, "analysis_invalid_lineage"):
+                observation.check_id(ident)
+            with self.assertRaisesRegex(Hold, "analysis_invalid_lineage"):
+                controller.check_publication(job, artifact)
+
     def test_paper_evidence_uses_selected_lineage_and_exact_export_bytes(self):
         root_id = self.analyze()
         middle_id = self.recolor(root_id, "green")

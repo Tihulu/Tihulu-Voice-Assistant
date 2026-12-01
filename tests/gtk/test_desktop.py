@@ -5348,6 +5348,217 @@ class LocalAnalysisTests(DesktopFixture):
         self.assertIs(second.parent(), root)
         self.assertEqual((child.task_id, child.parent_id, child.color, child.language),
                          (second.id, root.id, "green", second.language))
+        self.assertEqual([row.artifact_id for row in view.rows], [root.id, child.id])
+        self.assertEqual(view.grants, {("artifact_read", root.id), ("artifact_read", child.id)})
+
+    def test_returned_equal_recolor_from_a_different_selection_is_not_displayed(self):
+        view = self.ui.analysis
+        path = self.fixture()
+        first = self.analyze(path)
+        view.color.set_active_id("green")
+        self.click(view.recolor_button)
+        self.until(lambda: not self.ui.busy)
+        self.assert_no_failed_turn()
+        sibling = view.controller.get(view.last)
+        self.assertEqual(sibling.parent_id, first.id)
+
+        other_file = path.with_name("second.csv")
+        other_file.write_bytes(path.read_bytes())
+        selected = self.analyze(other_file)
+        view.view_selector.set_active_id(selected.id)
+        grants, rows = view.grants.copy(), list(view.rows)
+        run_job = view.controller.run_job
+        committed = []
+
+        def substitute(job):
+            committed.append(run_job(job))
+            return sibling.id
+
+        with patch.object(view.controller, "run_job", new=substitute), \
+                patch.object(view.controller, "get", wraps=view.controller.get) as read:
+            self.click(view.recolor_button)
+            self.until(lambda: not self.ui.busy)
+
+        self.assertEqual(view.rows, rows, "the returned sibling was displayed")
+        self.assertNotIn(sibling.id, [call.args[0] for call in read.call_args_list])
+        self.assertEqual((view.target, view.last), (selected.id, selected.id))
+        self.assertEqual(view.grants, grants)
+        self.assertEqual(str(self.ui.session.active.exception()), "analysis_invalid_lineage")
+        actual_id, = committed
+        with self.assertRaisesRegex(Hold, "analysis_not_authorized"):
+            view.controller.get(actual_id)
+        # A separate, explicitly granted read checks the substitution fixture.
+        with patch.object(view, "grants", grants | {("artifact_read", actual_id)}):
+            actual = view.controller.paper_evidence(actual_id)
+            other = view.controller.paper_evidence(sibling.id)
+        self.assertIs(actual.direct_parent, selected)
+        self.assertIs(other.direct_parent, first)
+        self.assertNotEqual(actual.selected.task_id, sibling.task_id)
+        self.assertEqual(actual.data_csv, other.data_csv)
+        self.assertEqual(actual.selected.svg, sibling.svg)
+
+    def result_choices(self):
+        selector = self.ui.analysis.view_selector
+        return [row[selector.get_id_column()] for row in selector.get_model()]
+
+    def assert_analysis_ended(self, previous):
+        view = self.ui.analysis
+        self.assertFalse(view.rows)
+        self.assertFalse([row for row in self.ui.log if hasattr(row, "artifact_id")])
+        self.assertIsNone(view.last)
+        self.assertIsNone(view.target)
+        self.assertEqual(self.result_choices(), ["latest"])
+        self.assertEqual(view.view_selector.get_active_id(), "latest")
+        self.assertFalse(view.grants)
+        self.assertFalse(view.controller._artifacts)
+        with self.assertRaisesRegex(Hold, "analysis_mode_denied"):
+            view.controller.get(previous.id)
+        self.assertTrue(self.ui.session.active.cancelled())
+        self.assertIsNone(self.ui.result_watch)
+
+    def test_end_immediately_after_texture_decode_never_parents_the_result(self):
+        view = self.ui.analysis
+        previous = self.analyze()
+        review = self.review_csv(self.fixture())
+        decode = view._texture
+        ended = []
+
+        def end_after_decode(svg):
+            texture = decode(svg)
+            epoch = self.ui.session.epoch
+            self.ui.interrupt(True)
+            ended.append(self.ui.session.epoch != epoch and not view.grants)
+            return texture
+
+        with patch.object(view, "_texture", new=end_after_decode), \
+                patch.object(self.ui.log, "append", wraps=self.ui.log.append) as append:
+            review.response(Gtk.ResponseType.ACCEPT)
+            self.until(lambda: not self.ui.busy)
+        self.assertEqual(ended, [True])
+        self.assertFalse([call for call in append.call_args_list if hasattr(call.args[0], "artifact_id")])
+        self.assert_analysis_ended(previous)
+
+    def test_end_from_row_map_unlinks_the_result_only_after_map_returns(self):
+        view, log = self.ui.analysis, self.ui.log
+        previous = self.analyze()
+        append, remove = log.append, log.remove
+        mapping, ended, unsafe_removals = [], [], []
+
+        def end(row):
+            mapping.append(row)
+            try:
+                ended.append(row)
+                self.ui.interrupt(True)
+            finally:
+                mapping.pop()
+
+        def connect_map(row):
+            if hasattr(row, "artifact_id"):
+                row.connect("map", end)
+            append(row)
+
+        def remove_safely(row):
+            if row in mapping:
+                unsafe_removals.append(row)  # Catch the unsafe call without crashing GTK.
+            else:
+                remove(row)
+
+        with patch.object(log, "append", new=connect_map), patch.object(log, "remove", new=remove_safely):
+            self.click(view.recolor_button)
+            self.until(lambda: not self.ui.busy)
+        candidate, = ended
+        self.assertFalse(unsafe_removals)
+        self.assertIsNone(candidate.get_parent())
+        self.assert_analysis_ended(previous)
+
+    def test_end_from_choice_insertion_retires_both_results(self):
+        view = self.ui.analysis
+        previous = self.analyze()
+        model = view.view_selector.get_model()
+        ended = []
+
+        def end(_model, _path, _iter):
+            if not ended:
+                ended.append(self.ui.log.get_last_child())
+                self.ui.interrupt(True)
+
+        handler = model.connect("row-inserted", end)
+        try:
+            self.click(view.recolor_button)
+            self.until(lambda: not self.ui.busy)
+        finally:
+            model.disconnect(handler)
+        candidate, = ended
+        self.assertNotEqual(candidate.artifact_id, previous.id)
+        self.assertIsNone(candidate.get_parent())
+        self.assert_analysis_ended(previous)
+
+    def test_invalidated_result_choice_preserves_prior_selected_publication(self):
+        from dataclasses import replace
+
+        view = self.ui.analysis
+        original = self.analyze()
+        self.click(view.recolor_button)
+        self.until(lambda: not self.ui.busy)
+        self.assert_no_failed_turn()
+        latest = view.controller.get(view.last)
+        selector = view.view_selector
+        selector.set_active_id(original.id)
+        model = selector.get_model()
+        rows, choices, grants = list(view.rows), self.result_choices(), view.grants.copy()
+        remove = self.ui.log.remove
+
+        for action in ("soft Stop", "revoke candidate read", "replace publication under same ID"):
+            with self.subTest(action=action):
+                interrupted, reads_at_removal = [], []
+
+                def interrupt(_model, _path, tree_iter):
+                    ident = model.get_value(tree_iter, selector.get_id_column())
+                    if not ident or ident in choices or interrupted:
+                        return
+                    interrupted.append(ident)
+                    self.assertTrue(selector.set_active_id(ident))
+                    if action == "soft Stop":
+                        self.ui.interrupt(False)
+                        self.assertNotIn(("artifact_read", ident), view.grants)
+                        self.assertIsNone(view.target)
+                    elif action == "revoke candidate read":
+                        with view.lock:
+                            view.grants.remove(("artifact_read", ident))
+                    else:
+                        with view.controller._lock:
+                            view.controller._artifacts[ident] = replace(view.controller.get(ident))
+
+                def check_removal(row):
+                    if getattr(row, "artifact_id", None) in interrupted:
+                        reads_at_removal.append(view.authorized(view.context, "artifact_read", row.artifact_id))
+                    remove(row)
+
+                handlers = [model.connect(signal, interrupt) for signal in ("row-inserted", "row-changed")]
+                try:
+                    with patch.object(self.ui.log, "remove", new=check_removal):
+                        self.click(view.recolor_button)
+                        self.until(lambda: not self.ui.busy)
+                finally:
+                    for handler in handlers:
+                        model.disconnect(handler)
+                candidate_id, = interrupted
+                if action == "soft Stop":
+                    self.assertTrue(self.ui.session.active.cancelled())
+                else:
+                    reason = ("analysis_not_authorized" if action == "revoke candidate read"
+                              else "analysis_invalid_lineage")
+                    self.assertEqual(str(self.ui.session.active.exception()), reason)
+                self.assertEqual(reads_at_removal, [False])
+                self.assertEqual(view.grants, grants)
+                self.assertEqual(view.rows, rows)
+                self.assertEqual([row for row in self.ui.log if hasattr(row, "artifact_id")], rows)
+                self.assertEqual(self.result_choices(), choices)
+                self.assertIs(view.controller.get(view.target), original)
+                self.assertIs(view.controller.paper_evidence(view.target).selected, original)
+                self.assertIs(view.controller.get(view.last), latest)
+                with self.assertRaisesRegex(Hold, "analysis_not_authorized"):
+                    view.controller.get(candidate_id)
 
     def test_executor_cancellation_and_submission_failure_release_exact_job_and_grant(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -5400,7 +5611,8 @@ class LocalAnalysisTests(DesktopFixture):
         entered = Event()
         queued = []
         with ThreadPoolExecutor(max_workers=1) as pool, \
-                patch.object(ac, "read_selected_csv", wraps=ac.read_selected_csv) as read:
+                patch.object(ac, "read_selected_csv", wraps=ac.read_selected_csv) as read, \
+                patch.object(view.controller, "run_job", wraps=view.controller.run_job) as run_job:
             def submit_then_raise(_executor, callback, *args):
                 def orphan():
                     entered.set()
@@ -5419,11 +5631,45 @@ class LocalAnalysisTests(DesktopFixture):
             self.assertEqual(str(self.ui.session.active.exception()), "thread start failed after enqueue")
             self.assertEqual(len(queued), 1)
             queued[0].result(timeout=3)
+            run_job.assert_not_called()
             read.assert_not_called()
         self.assertFalse(view.controller.busy)
         self.assertFalse(view.controller._artifacts)
         self.assertFalse(view.rows)
         self.assertFalse(view.grants)
+
+    def test_cancel_after_claim_and_commit_waits_for_worker_future(self):
+        view = self.ui.analysis
+        submit = self.loop.run_in_executor
+        executed = []
+        delivery = self.loop.create_future()
+
+        def withhold_result(executor, callback, *args):
+            executed.append(submit(executor, callback, *args))
+            return delivery
+
+        with patch.object(self.loop, "run_in_executor", new=withhold_result), \
+                patch.object(view.controller, "discard_job", wraps=view.controller.discard_job) as discard:
+            result = None
+            try:
+                view.start_selected(str(self.fixture()))
+                self.until(lambda: executed and executed[0].done())
+                result = executed[0].result()
+                self.assertIn(result, view.controller._artifacts)
+                self.assertFalse(view.controller.busy)
+                turn = self.ui.session.active
+                turn.cancel()
+                self.until(lambda: discard.called)
+                self.assertFalse(delivery.done(), "a claimed worker's future was cancelled")
+                self.assertFalse(turn.done())
+            finally:
+                if not delivery.done():
+                    delivery.set_result(result)
+            self.until(lambda: not self.ui.busy)
+        self.assertTrue(turn.cancelled())
+        self.assertFalse(view.grants)
+        self.assertFalse(view.rows)
+        self.assertIsNone(view.last)
 
     def test_failed_thread_start_does_not_retain_the_callers_context_in_the_pool(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -5499,6 +5745,31 @@ class LocalAnalysisTests(DesktopFixture):
             self.assertFalse(view.rows)
             self.assertEqual(self.ui.entry.get_text(), "Draft with a temperature question")
             self.assertIsInstance(self.ui.session.active.exception(), Hold)
+
+    def test_expiry_at_display_read_rolls_back_the_new_grant(self):
+        view = self.ui.analysis
+        clock = [time.time()]
+        profile = Profile(id="reserved-read", name="Reserved publication read",
+            filesystem_rules=(Rule("filesystem_read", ("csv_analysis",), "allow",
+                                   "fixture", clock[0] + 60),))
+        self.ui.store.save(profile)
+        self.ui.activate_profile(profile.id)
+        get = view.controller.get
+
+        def expire_then_read(ident):
+            self.assertIn(("artifact_read", ident), view.grants)
+            clock[0] += 120
+            return get(ident)
+
+        with patch.object(profiles.time, "time", side_effect=lambda: clock[0]), \
+                patch.object(view.controller, "get", side_effect=expire_then_read) as read:
+            view.start_selected(str(self.fixture()))
+            self.until(lambda: not self.ui.busy)
+        read.assert_called_once()
+        self.assertEqual(str(self.ui.session.active.exception()), "analysis_not_authorized")
+        self.assertFalse(view.grants)
+        self.assertFalse(view.rows)
+        self.assertIsNone(view.last)
 
     def test_idle_csv_review_is_closed_after_permission_expires(self):
         view = self.ui.analysis
