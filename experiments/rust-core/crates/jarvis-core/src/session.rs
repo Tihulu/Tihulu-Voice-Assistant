@@ -3,7 +3,17 @@
 use crate::budget::{self, Amount, Demand, FixedPaperWork, Ledger, Reservation, Snapshot};
 use crate::deadline::{self, Deadlines, Ticket};
 use std::collections::BTreeMap;
+use std::fmt::Write;
 use std::sync::Arc;
+
+/// Caller-observed metadata for one selected CSV measurement. A match does
+/// not authenticate the input, grant read access or prove execution.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SelectedMeasurement {
+    pub attempt: [u8; 32],
+    pub job: [u8; 16],
+    pub input_sha256: [u8; 32],
+}
 
 #[derive(Debug)]
 pub struct Handle {
@@ -16,6 +26,7 @@ struct Entry {
     identity: Arc<()>,
     lease: budget::Lease,
     ticket: Option<Ticket>,
+    selected_measurement: Option<SelectedMeasurement>,
 }
 
 impl Handle {
@@ -108,7 +119,7 @@ impl Session {
         demands: &[Demand],
         now: u64,
     ) -> Result<Vec<Handle>, Error> {
-        self.reserve(attempt, Reservation::Inference(demands), now)
+        self.reserve(attempt, Reservation::Inference(demands), None, now)
     }
 
     /// Account for one fixed operation's RAM on this session. The handle
@@ -120,7 +131,43 @@ impl Session {
         ram: u64,
         now: u64,
     ) -> Result<Handle, Error> {
-        let mut handles = self.reserve(attempt, Reservation::FixedPaper(work, ram), now)?;
+        self.reserve_fixed(attempt, work, ram, None, now)
+    }
+
+    /// Reserve RAM under the attempt's 64-character lowercase hex label in the
+    /// fixed-work ledger. An all-zero field is invalid and does not reserve it.
+    pub fn reserve_selected_measurement(
+        &mut self,
+        binding: SelectedMeasurement,
+        ram: u64,
+        now: u64,
+    ) -> Result<Handle, Error> {
+        if binding.attempt == [0; 32] || binding.job == [0; 16] || binding.input_sha256 == [0; 32] {
+            return Err(Error::Budget(budget::Error::Invalid));
+        }
+        let mut label = String::with_capacity(binding.attempt.len() * 2);
+        for byte in binding.attempt {
+            write!(label, "{byte:02x}").expect("writing to a String cannot fail");
+        }
+        self.reserve_fixed(
+            &label,
+            FixedPaperWork::MeasureSelectedTemperatureCsv,
+            ram,
+            Some(binding),
+            now,
+        )
+    }
+
+    fn reserve_fixed(
+        &mut self,
+        attempt: &str,
+        work: FixedPaperWork,
+        ram: u64,
+        binding: Option<SelectedMeasurement>,
+        now: u64,
+    ) -> Result<Handle, Error> {
+        let mut handles =
+            self.reserve(attempt, Reservation::FixedPaper(work, ram), binding, now)?;
         Ok(handles.pop().expect("one fixed paper reservation"))
     }
 
@@ -139,6 +186,7 @@ impl Session {
         &mut self,
         attempt: &str,
         reservation: Reservation<'_>,
+        selected_measurement: Option<SelectedMeasurement>,
         now: u64,
     ) -> Result<Vec<Handle>, Error> {
         self.checkpoint(now)?;
@@ -164,6 +212,7 @@ impl Session {
                     identity: identity.clone(),
                     lease,
                     ticket: None,
+                    selected_measurement,
                 },
             );
             handles.push(Handle {
@@ -186,8 +235,31 @@ impl Session {
         Ok(())
     }
 
+    /// Dispatch an inference or resource-only fixed reservation.
     pub fn dispatch(&mut self, handle: &Handle, now: u64) -> Result<(), Error> {
-        if handle.entry(&self.entries)?.ticket.is_some() {
+        self.dispatch_work(handle, None, now)
+    }
+
+    /// Dispatch only if all three callback observations match this prepared
+    /// measurement. A mismatch returns `WrongPhase` and leaves it available.
+    pub fn dispatch_selected_measurement(
+        &mut self,
+        handle: &Handle,
+        observed_binding: SelectedMeasurement,
+        now: u64,
+    ) -> Result<(), Error> {
+        self.dispatch_work(handle, Some(&observed_binding), now)
+    }
+
+    fn dispatch_work(
+        &mut self,
+        handle: &Handle,
+        observed_binding: Option<&SelectedMeasurement>,
+        now: u64,
+    ) -> Result<(), Error> {
+        let entry = handle.entry(&self.entries)?;
+        // An unrelated callback must leave the owner's clock and reservation untouched.
+        if entry.ticket.is_some() || entry.selected_measurement.as_ref() != observed_binding {
             return Err(Error::WrongPhase);
         }
         self.checkpoint(now)?;

@@ -4,7 +4,7 @@ use jarvis_core::budget::FixedPaperWork::{
 };
 use jarvis_core::budget::{self, Amount, Demand};
 use jarvis_core::deadline;
-use jarvis_core::session::{Error, Session, Terminal};
+use jarvis_core::session::{Error, SelectedMeasurement, Session, Terminal};
 
 fn amount(ram: u64, vram: u64, generated: u64, prompt: u64) -> Amount {
     Amount {
@@ -562,5 +562,258 @@ fn cancel_fixed_does_not_turn_unknown_or_invalid_usage_into_a_clean_drain() {
         );
         assert!(s.drained());
         assert_eq!(s.snapshot(), before);
+    }
+}
+
+const MEASUREMENT_LABEL: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+
+fn measurement() -> SelectedMeasurement {
+    SelectedMeasurement {
+        attempt: std::array::from_fn(|i| i as u8),
+        job: [42; 16],
+        input_sha256: [93; 32],
+    }
+}
+
+#[test]
+fn selected_measurement_rejects_each_mismatch_without_consuming_the_prepared_job() {
+    let mut s = Session::new(amount(32, 0, 0, 0), 100, 100, 20).unwrap();
+    let before = s.snapshot();
+    let expected = measurement();
+    let handle = s.reserve_selected_measurement(expected, 32, 100).unwrap();
+    let held = s.snapshot();
+    assert_eq!(held.reserved, amount(32, 0, 0, 0));
+    let mut sibling = expected;
+    sibling.job[15] ^= 1; // Same attempt and identical reviewed input.
+    let mut other_attempt = expected;
+    other_attempt.attempt[31] ^= 1;
+    let mut other_input = expected;
+    other_input.input_sha256[31] ^= 1;
+    for (observed, now) in [(sibling, 100), (other_attempt, 199), (other_input, 999)] {
+        assert_eq!(
+            s.dispatch_selected_measurement(&handle, observed, now),
+            Err(Error::WrongPhase)
+        );
+        assert_eq!(s.snapshot(), held);
+        assert!(!s.stopped());
+    }
+    assert_eq!(s.settle_reaped(&handle, 100, None), Err(Error::WrongPhase));
+    s.dispatch_selected_measurement(&handle, expected, 101)
+        .unwrap();
+    assert_eq!(
+        s.dispatch_selected_measurement(&handle, expected, 999),
+        Err(Error::WrongPhase)
+    );
+    assert_eq!(
+        s.settle_reaped(&handle, 102, Some((0, 0))),
+        Ok(Terminal::Measured)
+    );
+    assert_eq!(s.snapshot(), before);
+}
+
+#[test]
+fn selected_measurement_has_no_handle_only_dispatch() {
+    let mut s = session();
+    let expected = measurement();
+    let handle = s.reserve_selected_measurement(expected, 8, 100).unwrap();
+    assert_eq!(s.dispatch(&handle, 100), Err(Error::WrongPhase));
+    assert_eq!(s.dispatch(&handle, 999), Err(Error::WrongPhase));
+    assert_eq!(s.snapshot().reserved, amount(8, 0, 0, 0));
+    s.dispatch_selected_measurement(&handle, expected, 100)
+        .unwrap();
+    assert_eq!(s.remaining(&handle, 101), Ok(19));
+    s.settle_reaped(&handle, 102, Some((0, 0))).unwrap();
+}
+
+#[test]
+fn selected_measurement_checked_dispatch_refuses_unbound_work_with_the_same_spelling() {
+    for work in [
+        Some(MeasureSelectedTemperatureCsv),
+        Some(PreviewTexTemperatureTable),
+        None,
+    ] {
+        let mut s = session();
+        let handle = match work {
+            Some(work) => s
+                .reserve_fixed_paper_work(MEASUREMENT_LABEL, work, 8, 100)
+                .unwrap(),
+            None => s
+                .reserve_wave(MEASUREMENT_LABEL, &[demand("selected_csv_analysis")], 100)
+                .unwrap()
+                .pop()
+                .unwrap(),
+        };
+        let held = s.snapshot();
+        assert_eq!(
+            s.dispatch_selected_measurement(&handle, measurement(), 100),
+            Err(Error::WrongPhase)
+        );
+        assert_eq!(s.snapshot(), held);
+        s.dispatch(&handle, 101).unwrap();
+        assert_eq!(
+            s.settle_reaped(&handle, 102, Some((0, 0))),
+            Ok(Terminal::Measured)
+        );
+    }
+}
+
+#[test]
+fn selected_measurement_foreign_and_retired_handles_cannot_claim_a_matching_entry() {
+    let mut s = session();
+    let mut other = session();
+    let binding = measurement();
+    let handle = s.reserve_selected_measurement(binding, 8, 100).unwrap();
+    let foreign = other.reserve_selected_measurement(binding, 8, 100).unwrap();
+    assert_eq!(
+        s.dispatch_selected_measurement(&foreign, binding, 999),
+        Err(Error::Foreign)
+    );
+    s.dispatch_selected_measurement(&handle, binding, 101)
+        .unwrap();
+    s.settle_reaped(&handle, 102, Some((0, 0))).unwrap();
+
+    let next = SelectedMeasurement {
+        attempt: [23; 32],
+        ..binding
+    };
+    let fresh = s.reserve_selected_measurement(next, 8, 103).unwrap();
+    assert_eq!(
+        s.dispatch_selected_measurement(&handle, next, 999),
+        Err(Error::Foreign)
+    );
+    assert_eq!(s.snapshot().reserved, amount(8, 0, 0, 0));
+    s.dispatch_selected_measurement(&fresh, next, 104).unwrap();
+    other
+        .dispatch_selected_measurement(&foreign, binding, 100)
+        .unwrap();
+    s.settle_reaped(&fresh, 105, Some((0, 0))).unwrap();
+    other.settle_reaped(&foreign, 101, Some((0, 0))).unwrap();
+}
+
+#[test]
+fn selected_measurement_zero_sentinels_do_not_reserve_or_dispatch() {
+    let mut s = session();
+    let before = s.snapshot();
+    let valid = measurement();
+    let missing = [
+        SelectedMeasurement {
+            attempt: [0; 32],
+            ..valid
+        },
+        SelectedMeasurement {
+            job: [0; 16],
+            ..valid
+        },
+        SelectedMeasurement {
+            input_sha256: [0; 32],
+            ..valid
+        },
+    ];
+    for invalid in missing {
+        assert_eq!(
+            s.reserve_selected_measurement(invalid, 8, 999).unwrap_err(),
+            Error::Budget(budget::Error::Invalid)
+        );
+        assert_eq!(s.snapshot(), before);
+    }
+    let handle = s.reserve_selected_measurement(valid, 8, 100).unwrap();
+    for invalid in missing {
+        assert_eq!(
+            s.dispatch_selected_measurement(&handle, invalid, 100),
+            Err(Error::WrongPhase)
+        );
+    }
+    s.dispatch_selected_measurement(&handle, valid, 101)
+        .unwrap();
+    s.settle_reaped(&handle, 102, Some((0, 0))).unwrap();
+    assert_eq!(s.snapshot(), before);
+}
+
+#[test]
+fn selected_measurement_shares_the_canonical_fixed_replay_label_in_both_directions() {
+    let mut s = session();
+    let binding = measurement();
+    let bound = s.reserve_selected_measurement(binding, 8, 100).unwrap();
+    s.cancel_fixed_paper_work(&bound).unwrap();
+    s.void_unstarted(&bound).unwrap();
+    assert_eq!(
+        s.reserve_fixed_paper_work(MEASUREMENT_LABEL, PreviewTexTemperatureTable, 8, 101)
+            .unwrap_err(),
+        Error::Budget(budget::Error::Duplicate)
+    );
+
+    let mut s = session();
+    let unbound = s
+        .reserve_fixed_paper_work(MEASUREMENT_LABEL, MeasureSelectedTemperatureCsv, 8, 100)
+        .unwrap();
+    s.dispatch(&unbound, 100).unwrap();
+    s.settle_reaped(&unbound, 101, Some((0, 0))).unwrap();
+    assert_eq!(
+        s.reserve_selected_measurement(binding, 8, 102).unwrap_err(),
+        Error::Budget(budget::Error::Duplicate)
+    );
+}
+
+#[test]
+fn selected_measurement_preserves_never_started_and_dispatched_cancellation() {
+    let mut s = session();
+    let before = s.snapshot();
+    let binding = measurement();
+    let queued = s.reserve_selected_measurement(binding, 32, 100).unwrap();
+    s.cancel_fixed_paper_work(&queued).unwrap();
+    assert_eq!(
+        s.dispatch_selected_measurement(&queued, binding, 101),
+        Err(Error::WrongPhase)
+    );
+    assert_eq!(s.snapshot().reserved, amount(32, 0, 0, 0));
+    s.void_unstarted(&queued).unwrap();
+    assert_eq!(s.snapshot(), before);
+
+    let next = SelectedMeasurement {
+        attempt: [23; 32],
+        ..binding
+    };
+    let running = s.reserve_selected_measurement(next, 32, 102).unwrap();
+    s.dispatch_selected_measurement(&running, next, 103)
+        .unwrap();
+    s.cancel_fixed_paper_work(&running).unwrap();
+    assert_eq!(s.void_unstarted(&running), Err(Error::WrongPhase));
+    assert_eq!(s.remaining(&running, 104), Err(Error::WrongPhase));
+    assert_eq!(s.snapshot().reserved, amount(32, 0, 0, 0));
+    assert_eq!(
+        s.settle_reaped(&running, 105, Some((0, 0))),
+        Ok(Terminal::Drained)
+    );
+    assert_eq!(s.snapshot(), before);
+    assert!(!s.stopped());
+    let sibling = SelectedMeasurement {
+        job: [44; 16],
+        ..next
+    };
+    assert_eq!(
+        s.reserve_selected_measurement(sibling, 8, 106).unwrap_err(),
+        Error::Budget(budget::Error::Duplicate)
+    );
+}
+
+#[test]
+fn selected_measurement_matching_callback_cannot_override_stop_or_deadline() {
+    for explicit_stop in [true, false] {
+        let mut s = session();
+        let binding = measurement();
+        let handle = s.reserve_selected_measurement(binding, 8, 100).unwrap();
+        let error = if explicit_stop {
+            s.stop();
+            Error::Closed
+        } else {
+            Error::Deadline(deadline::Error::Expired)
+        };
+        assert_eq!(
+            s.dispatch_selected_measurement(&handle, binding, 200),
+            Err(error)
+        );
+        assert_eq!(s.snapshot().reserved, amount(8, 0, 0, 0));
+        s.void_unstarted(&handle).unwrap();
+        assert!(s.drained());
     }
 }
