@@ -314,6 +314,10 @@ def create_window(app, loop, bridge=None):
             chat.append(entryrow)
             chat.append(self.attachment_note)
             self.attachment = None
+            self.attachment_invalidated = False
+            self.remove_attachment_button = self.button(chat, tr(
+                "Remove attachment", "Eki kaldır", "Anhang entfernen"), self.remove_attachment)
+            self.remove_attachment_button.set_visible(False)
             controls = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6,row_spacing=4)
             chat.append(controls)
             self.finish_btn = self.button(controls,tr("Finish recording","Kaydı bitir","Aufnahme beenden"),lambda:self.finish.set() if self.finish else None)
@@ -774,9 +778,38 @@ def create_window(app, loop, bridge=None):
             self.refresh()
             return True
 
-        def clear_attachment(self):
+        def clear_attachment(self, *, unresolved=False):
             self.attachment = self.attachment_context = self.attachment_live = None
-            self.attachment_note.set_text("")
+            self.attachment_invalidated = unresolved
+            self.attachment_note.set_text(tr(
+                "Attachment unavailable. Reattach or remove it before sending.",
+                "Ek kullanılamıyor. Göndermeden önce yeniden ekle veya kaldır.",
+                "Anhang nicht verfügbar. Vor dem Senden erneut anhängen oder entfernen."
+            ) if unresolved else "")
+            self.remove_attachment_button.set_visible(unresolved)
+            self.refresh_send()
+
+        def remove_attachment(self):
+            if not self.busy:
+                self.clear_attachment()
+                self.refresh_local_stop()
+
+        def drop_attachment_for_context_change(self):
+            retained_draft = self.attachment is not None and bool(self.entry.get_text().strip())
+            self.clear_attachment(unresolved=self.attachment_invalidated or retained_draft)
+
+        def refresh_attachment_scope(self):
+            self.remove_attachment_button.set_sensitive(not self.busy)
+            if self.busy or self.attachment is None:
+                return
+            try:
+                self.attachment_policy()
+                if (self.attachment_route() == self.attachment_context
+                        and self.attachment_live_allowed(self.attachment_live)):
+                    return
+            except Hold:
+                pass
+            self.clear_attachment(unresolved=True)
 
         def attachment_route(self):
             profile, stamp = self.store.snapshot(self.cfg.get("profile"))
@@ -792,7 +825,7 @@ def create_window(app, loop, bridge=None):
             if entry.state != "active":
                 raise Hold("profile_not_active")
             self.dismiss_picker()
-            self.clear_attachment()
+            self.drop_attachment_for_context_change()
             self.clear_model_scan()
             self.clear_model_probe()
             if hasattr(self, "folder_entries"):
@@ -1339,7 +1372,8 @@ def create_window(app, loop, bridge=None):
             connected = self.cfg["llm"] in self.inventory
             direct = analysis_intent.direct(text) is not None or local_actions.direct(text) is not None
             local = getattr(self, "policy", None) is not None and self.policy.mode == "LOCAL_ONLY"
-            self.send.set_sensitive(not self.busy and (connected or (local and direct)))
+            self.send.set_sensitive(not self.busy and not self.attachment_invalidated
+                                    and (connected or (local and direct)))
 
         def refresh(self):
             connected = self.cfg["llm"] in self.inventory
@@ -1360,6 +1394,7 @@ def create_window(app, loop, bridge=None):
             self.model_discovery_note.set_text(model_note)
             self.refresh_model_scan()
             self.refresh_research_scope()
+            self.refresh_attachment_scope()
             self.refresh_model_probe(connected)
             self.setup_connect.set_sensitive(not self.busy)
             if not self.url.get_text().strip():
@@ -2354,6 +2389,7 @@ def create_window(app, loop, bridge=None):
 
         def refresh_local_stop(self):
             active = (self.busy or self.owned_picker is not None
+                      or self.attachment is not None
                       or self.research_folder is not None or self.model_scan_result is not None
                       or (hasattr(self, "chat_files") and self.chat_files.folder is not None)
                       or (hasattr(self, "analysis") and
@@ -2367,16 +2403,17 @@ def create_window(app, loop, bridge=None):
             # display lifetimes only, not a filesystem or background task grant.
             if self.closing or self.result_watch is not None:
                 return
-            if not (self.research_folder is not None or self.model_scan_result is not None
+            if not (self.attachment is not None or self.research_folder is not None or self.model_scan_result is not None
                     or (hasattr(self, "chat_files") and self.chat_files.folder is not None)):
                 return
             def tick():
+                self.refresh_attachment_scope()
                 self.refresh_research_scope()
                 self.refresh_model_scan()
                 if hasattr(self, "chat_files"):
                     self.chat_files.refresh()
                 self.refresh_local_stop()
-                if (self.research_folder is None and self.model_scan_result is None
+                if (self.attachment is None and self.research_folder is None and self.model_scan_result is None
                         and (not hasattr(self, "chat_files") or self.chat_files.folder is None)):
                     self.result_watch = None
                     return False
@@ -3915,7 +3952,7 @@ def create_window(app, loop, bridge=None):
                 self.set_state("stopping_playback")
 
         def hard_stop(self):
-            self.clear_attachment()
+            self.drop_attachment_for_context_change()
             if hasattr(self, "chat_files"):
                 self.chat_files.reset()
             if hasattr(self, "folder_entries"):
@@ -3928,7 +3965,7 @@ def create_window(app, loop, bridge=None):
             self.dismiss_picker()
             self.clear_model_scan()
             if clear:
-                self.clear_attachment()
+                self.drop_attachment_for_context_change()
                 self.clear_folder_view()
                 if hasattr(self, "chat_files"):
                     self.chat_files.reset()
@@ -3992,8 +4029,9 @@ def create_window(app, loop, bridge=None):
 
         def read_attachment(self, path):
             """Trusted chooser acceptance: recheck policy at the actual read."""
+            replacing = self.attachment is not None or self.attachment_invalidated
             if self.require_attachment() is None:
-                self.clear_attachment()
+                self.clear_attachment(unresolved=replacing)
                 return None
             try:
                 route = self.attachment_route()
@@ -4025,19 +4063,24 @@ def create_window(app, loop, bridge=None):
                     }.get(str(exc), "attachment_unreadable")) from None
                 item = attachments.load(path, authorized=authorized, expected_identity=identity)
             except Hold as exc:
-                self.clear_attachment()
+                self.clear_attachment(unresolved=replacing)
                 self.set_state("ready", str(exc))
                 return None
             except Exception:
-                self.clear_attachment()
+                self.clear_attachment(unresolved=replacing)
                 self.set_state("ready", "local_operation_failed")
                 return None
             self.attachment = item
+            self.attachment_invalidated = False
             self.attachment_context = route
             self.attachment_live = live
             self.attachment_note.set_text(tr("Attached: %s" % attachments.describe(item),
                                              "Eklendi: %s" % attachments.describe(item),
                                              "Angehängt: %s" % attachments.describe(item)))
+            self.remove_attachment_button.set_visible(True)
+            self.refresh_send()
+            self.refresh_local_stop()
+            self.watch_local_results()
             return item
 
         def send_local_action(self, text, action):
@@ -4081,6 +4124,9 @@ def create_window(app, loop, bridge=None):
             text=self.entry.get_text().strip()
             if self.busy or not text:
                 return
+            if self.attachment_invalidated:
+                self.set_state("ready", "attachment_context_changed")
+                return
             action = local_actions.direct(text)
             if action is not None:
                 self.send_local_action(text, action)
@@ -4120,7 +4166,7 @@ def create_window(app, loop, bridge=None):
                 except Hold:
                     return False
             if item is not None and (not allowed() or self.require_attachment() is None):
-                self.clear_attachment()
+                self.clear_attachment(unresolved=True)
                 self.set_state("ready", "attachment_context_changed")
                 return
             # Validate language and total wire size before consuming the draft.
@@ -4177,6 +4223,11 @@ def create_window(app, loop, bridge=None):
             self.submit(run)
 
         def voice(self):
+            if self.attachment is not None or self.attachment_invalidated:
+                self.set_state("ready", tr("Remove the text attachment before starting voice chat.",
+                    "Sesli sohbete başlamadan önce metin ekini kaldır.",
+                    "Textanhang vor dem Sprachchat entfernen."))
+                return
             async def run(epoch):
                 def progress(stage):
                     if epoch == self.session.epoch and not self.playback_stopping:
