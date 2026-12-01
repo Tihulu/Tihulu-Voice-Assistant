@@ -10,6 +10,19 @@ program orbit_reference
   real(real64) :: error_ratio
   integer :: level, steps
 
+  character(len=32) :: option
+  integer :: argument_status
+
+  if (command_argument_count() /= 0) then
+    call get_command_argument(1, option, status=argument_status)
+    if (command_argument_count() /= 1 .or. argument_status /= 0 .or. option /= '--trajectory') then
+      error stop 'usage: orbit_reference [--trajectory]'
+    end if
+    write(*,'(a)') 'step,time,x,y'
+    call integrate_orbit(1.0_real64, base_steps, base_dt, position, max_energy_error, sample_stride=100)
+    stop
+  end if
+
   do level = 1, refinements
     steps = base_steps * 2**(level - 1)
     dt = base_dt / 2**(level - 1)
@@ -52,7 +65,8 @@ contains
     if (energy_error > 1.0e-8_real64) error stop 'radius two energy tolerance'
   end subroutine check_radius_two
 
-  subroutine integrate_orbit(initial_radius, steps, dt, position, max_error)
+  subroutine integrate_orbit(initial_radius, steps, dt, position, max_error, sample_stride)
+    integer, optional, intent(in) :: sample_stride
     integer, intent(in) :: steps
     real(real64), intent(in) :: initial_radius, dt
     real(real64), intent(out) :: position(2), max_error
@@ -63,6 +77,7 @@ contains
     velocity = [0.0_real64, 1.0_real64 / sqrt(initial_radius)]
     acceleration = -position / initial_radius**3
     max_error = 0.0_real64
+    if (present(sample_stride)) call write_sample(0, dt, position)
     do i = 1, steps
       position = position + dt*velocity + 0.5_real64*dt*dt*acceleration
       radius = sqrt(dot_product(position,position))
@@ -73,6 +88,16 @@ contains
       energy = 0.5_real64*dot_product(velocity,velocity) - 1.0_real64/radius
       if (.not. ieee_is_finite(energy)) error stop 'nonfinite orbital energy'
       max_error = max(max_error, abs(energy + 0.5_real64 / initial_radius))
+      if (present(sample_stride)) then
+        if (mod(i, sample_stride) == 0 .or. i == steps) call write_sample(i, dt, position)
+      end if
     end do
   end subroutine integrate_orbit
+
+  subroutine write_sample(step, dt, position)
+    integer, intent(in) :: step
+    real(real64), intent(in) :: dt, position(2)
+
+    write(*,'(i0,3(",",es24.16e3))') step, step * dt, position
+  end subroutine write_sample
 end program orbit_reference

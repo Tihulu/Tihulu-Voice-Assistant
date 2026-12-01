@@ -36,6 +36,11 @@ agree at every point. Testing a second radius distinguishes their period laws.
 
 A nonzero exit signals an invalid state or a failed tolerance. These checks cover
 two circular initial conditions. The reported values are numerical error and
-convergence diagnostics. The program emits only
-scalar summaries. It provides no trajectory samples, observational uncertainty,
-perturbing bodies or measurements on a real instrument.
+convergence diagnostics. The default invocation emits the scalar summaries listed above.
+
+Run `./orbit_reference --trajectory` to print CSV columns `step,time,x,y` from the
+coarsest unit-radius integration. The 64 rows cover the initial state, every
+100th step, and the final step 6283. Time and both position coordinates are
+dimensionless. The final interval is 83 steps. Use these computed coordinates
+for an orbit plot. The fixture supplies no observational uncertainties or
+measurements from an instrument.
