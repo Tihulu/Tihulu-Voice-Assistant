@@ -654,6 +654,8 @@ def create_window(app, loop, bridge=None):
         def run_cancel_turn(self, *_):
             if self.busy or self.owned_picker is not None or (hasattr(self, "analysis") and self.analysis.dialog is not None):
                 self.interrupt(False)
+            elif self.stack.get_visible_child_name() == "paper":
+                return False
             elif self.search_entry.get_text().strip():
                 self.clear_search()
             return True

@@ -5661,14 +5661,17 @@ class LocalAnalysisTests(DesktopFixture):
         self.assertFalse(paper.diff.get_editable())
         self.assertFalse(paper.preview_button.get_sensitive())
         ui.entry.set_text("Unsent chat draft")
+        ui.search_entry.set_text("prior conversation")
         with patch.object(ui, "send_text") as send, patch.object(ui, "attach_file") as attach:
             self.assertFalse(ui.run_send())
             self.assertFalse(ui.run_attach())
             self.assertFalse(ui.run_focus_search())
+            self.assertFalse(ui.run_cancel_turn())
             send.assert_not_called()
             attach.assert_not_called()
         self.assertEqual(ui.stack.get_visible_child_name(), "paper")
         self.assertEqual(ui.entry.get_text(), "Unsent chat draft")
+        self.assertEqual(ui.search_entry.get_text(), "prior conversation")
         buf.set_text(base)
         buf.place_cursor(buf.get_iter_at_offset(base.index("\\end{document}")))
         revision = paper.revision

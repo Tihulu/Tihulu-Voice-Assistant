@@ -52,7 +52,8 @@ def evidence_dialog(parent, tr, evidence, selected_number, original_number, text
     details.set_child(records)
     content.append(details)
     content.append(Gtk.Label(label=tr(
-        "Preview only. No manuscript has been selected or edited.",
-        "Yalnızca önizleme. Bir makale seçilmedi veya düzenlenmedi.",
-        "Nur Vorschau. Kein Manuskript ausgewählt oder bearbeitet."), xalign=0, wrap=True))
+        "Review only. Opening Paper Studio leaves your manuscript unchanged.",
+        "Yalnızca inceleme. Makale Stüdyosu’nu açmak metninizi değiştirmez.",
+        "Nur zur Prüfung. Beim Öffnen des Manuskriptstudios bleibt Ihr Text unverändert."),
+        xalign=0, wrap=True))
     return dialog
