@@ -27,6 +27,10 @@ class FitsReferenceTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "ambiguous"):
                 inspect(exposure(extra_cards=((key, value),)))
 
+        # The requested name occurs only in a later card of the second image.
+        with self.assertRaisesRegex(ValueError, "ambiguous FITS image identity"):
+            inspect(exposure(extra_cards=(("EXTNAME", "'OTHER'"),)), ("OTHER", 2))
+
     def test_receipt_records_pixel_transform_and_mask(self):
         integer = inspect(exposure(blank=0, pixels=(0, -40, 4, 8, 10, 2)))
         self.assertEqual(integer["pixel_transform"], {
