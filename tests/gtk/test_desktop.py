@@ -5017,6 +5017,9 @@ class LocalAnalysisTests(DesktopFixture):
                          ["Time (s)", "Temperature (°C)"])
         self.assertEqual([item.point for item in table.get_model()],
                          [(0, 20), (10, 22), (20, 24), (30, 26), (40, 28)])
+        adjustment = scroll.get_vadjustment()
+        self.until(lambda: scroll.get_mapped() and adjustment.get_page_size() > 0)
+        self.assertLessEqual(adjustment.get_upper(), adjustment.get_page_size() + 1)
         self.jan.assert_not_called()
 
     def test_hard_stop_removes_local_results(self):
