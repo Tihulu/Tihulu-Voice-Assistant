@@ -5363,6 +5363,26 @@ class LocalAnalysisTests(DesktopFixture):
             analyze.assert_not_called()
             self.assertFalse(self.ui.busy)
 
+    def test_expired_result_clears_the_selected_view_and_save_dialog(self):
+        view = self.ui.analysis
+        clock = [time.time()]
+        profile = Profile(id="view-read", name="View read",
+            filesystem_rules=(Rule("filesystem_read", ("csv_analysis",), "allow",
+                                   "fixture", clock[0] + 60),))
+        self.ui.store.save(profile)
+        self.ui.activate_profile(profile.id)
+        with patch.object(profiles.time, "time", side_effect=lambda: clock[0]):
+            artifact = self.analyze()
+            self.text("Select view 1")
+            self.assertEqual(view.target, artifact.id)
+            self.click(view.export_button)
+            self.assertIsNotNone(view.dialog)
+            clock[0] += 120
+            self.until(lambda: view.dialog is None and self.ui.result_watch is None)
+            self.assertIsNone(view.target)
+            self.assertFalse(view.rows)
+            self.assertFalse(view.export_button.get_sensitive())
+
     def test_cancel_during_worker_does_not_display_late_artifact(self):
         from threading import Event
         from tihulu_jarvis import analysis_controller

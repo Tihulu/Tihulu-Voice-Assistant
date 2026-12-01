@@ -29,7 +29,6 @@ class AnalysisView:
         self.dialog = None
         self.handler = None
         self.review_watch = None
-        self.result_watch = None
         self.grants = set()
         self.lock = Lock()
         self.controller = ac.AnalysisController(self.authorized)
@@ -211,9 +210,6 @@ class AnalysisView:
 
     def reset(self):
         self.pending = None
-        if self.result_watch is not None:
-            self.GLib.source_remove(self.result_watch)
-            self.result_watch = None
         self._drop_dialog()
         with self.lock:
             self.context = None
@@ -228,13 +224,10 @@ class AnalysisView:
         self._clear_choices()
         self.refresh()
 
-    def _check_results(self):
-        if self._read_allowed(self.live_policy):
-            return True
-        self.result_watch = None
-        self.reset()
-        self.ui.refresh()
-        return False
+    def refresh_result_scope(self):
+        if self.last is not None and not self._read_allowed(self.live_policy):
+            self.reset()
+            self.ui.refresh()
 
     def choose(self, *, language=None, speak=False):
         if self.ui.busy or self.dialog is not None or self.ui.owned_picker is not None or self.controller.busy:
@@ -455,6 +448,7 @@ class AnalysisView:
                     self.grants.discard(("artifact_read", ident))
                 raise
             self.last = ident
+            self.ui.watch_local_results()
         finally:
             with self.lock:
                 self.grants.discard(grant)
@@ -751,6 +745,4 @@ class AnalysisView:
         self.ui.log.append(box)
         self.rows.append(box)
         self.view_selector.append(artifact.id, view_name)
-        if self.result_watch is None:
-            self.result_watch = self.GLib.timeout_add(500, self._check_results)
         self.GLib.idle_add(self.ui.bottom)
