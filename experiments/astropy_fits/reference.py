@@ -24,6 +24,21 @@ def finite_median(values):
     return lower / 2 + upper / 2
 
 
+def matches_extension(hdu, extension):
+    if type(hdu) is not fits.ImageHDU:
+        return False
+    # Look at every identity card so a later copy cannot hide a match.
+    header = hdu.header
+    names = [card.value for card in header.cards if card.keyword == "EXTNAME"] or [hdu.name]
+    versions = [card.value for card in header.cards if card.keyword == "EXTVER"] or [hdu.ver]
+    name, version = extension
+    if name not in names or version not in versions:
+        return False
+    if len(names) != 1 or len(versions) != 1:
+        raise ValueError("ambiguous FITS image identity")
+    return True
+
+
 def inspect_exposure(source, expected_digest, extension):
     """For the fixed synthetic image recipe only. No path, URL or side effects."""
     if len(source) > 65536 or not source.startswith(b"SIMPLE  ="):
@@ -36,8 +51,7 @@ def inspect_exposure(source, expected_digest, extension):
     ))
     with fits.open(io.BytesIO(source), memmap=False, do_not_scale_image_data=True) as hdus:
         matches = [(index, hdu) for index, hdu in enumerate(hdus)
-                   if type(hdu) is fits.ImageHDU
-                   and (hdu.name, hdu.ver) == extension]
+                   if matches_extension(hdu, extension)]
         if len(matches) != 1:
             raise ValueError("selected image extension is missing or ambiguous")
         index, hdu = matches[0]
@@ -62,8 +76,8 @@ def inspect_exposure(source, expected_digest, extension):
         # BLANK=0 is valid, including when a physical zero is a different pixel.
         image = hdu.data
         valid = np.isfinite(image)
+        blank = header.get("BLANK")
         if "BLANK" in header:
-            blank = header["BLANK"]
             if bitpix != 16 or type(blank) is not int or not -32768 <= blank <= 32767:
                 raise ValueError("invalid stored integer blank code")
             valid &= image != blank
@@ -77,6 +91,7 @@ def inspect_exposure(source, expected_digest, extension):
             "source_sha256": digest, "evidence": "synthetic",
             "hdu_index": index, "extname": extension[0], "extver": extension[1],
             "shape_yx": list(image.shape), "unit": unit.strip(),
+            "pixel_transform": {"bitpix": bitpix, "bscale": scale, "bzero": offset, "blank": blank},
             "finite_pixels": int(finite.size), "missing_pixels": int(image.size - finite.size),
             "minimum": float(finite.min()), "median": finite_median(finite),
             "maximum": float(finite.max()),
