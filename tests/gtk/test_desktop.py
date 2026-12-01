@@ -5647,6 +5647,23 @@ class LocalAnalysisTests(DesktopFixture):
         self.assertNotIn("SHA-256", paper.note.get_text())
         self.assertFalse(paper.preview_button.get_sensitive())
 
+    def test_paper_diff_keeps_a_unicode_paragraph_on_its_prefixed_review_line(self):
+        view, paper = self.ui.analysis, self.ui.manuscript
+        self.analyze()
+        self.click(view.paper_button)
+        view.dialog.response(Gtk.ResponseType.OK)
+        source = paper.source.get_buffer()
+        equation = "Result\u2029-E=mc²"
+        source.set_text(equation)
+        source.place_cursor(source.get_end_iter())
+        self.click(paper.preview_button)
+        diff = paper.diff.get_buffer()
+        lines = diff.get_text(*diff.get_bounds(), True).splitlines()
+        self.assertEqual([line for line in lines if "E=mc²" in line],
+                         ["-Result<U+2029>-E=mc²", "+Result<U+2029>-E=mc²"])
+        self.assertEqual(source.get_text(*source.get_bounds(), True), equation)
+        self.assertIn("original characters", paper.note.get_text())
+
     def test_return_to_paper_rechecks_grant_and_expiry_before_the_next_timer(self):
         ui, view, paper = self.ui, self.ui.analysis, self.ui.manuscript
         source = paper.source.get_buffer()

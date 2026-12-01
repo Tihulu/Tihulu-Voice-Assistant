@@ -53,6 +53,28 @@ class ManuscriptPreviewTests(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError):
             result.replacement_bytes = b"changed"
 
+    def test_display_breaks_cannot_start_an_apparent_equation_deletion(self):
+        for separator, displayed in (
+            ("\u2029", "<U+2029>"),
+            ("<U+2029>", "<U+003C>U+2029>"),
+            ("<\u2029", "<<U+2029>"),
+            ("\v\f\x1c\x1d\x1e\x85\u2028",
+             "<U+000B><U+000C><U+001C><U+001D><U+001E><U+0085><U+2028>"),
+        ):
+            with self.subTest(separator=repr(separator)):
+                source = f"Result{separator}-E=mc²"
+                result = make_table_preview(self.evidence, source, len(source), 0)
+                expected = "\n".join((source, *TABLE)).encode("utf-8")
+                self.assertEqual(result.replacement_bytes, expected)
+                self.assertEqual(result.base_sha256, hashlib.sha256(source.encode("utf-8")).hexdigest())
+                self.assertEqual(result.after_sha256, hashlib.sha256(expected).hexdigest())
+                equation = f"Result{displayed}-E=mc²"
+                self.assertEqual(result.diff.splitlines(), [
+                    "--- manuscript", "+++ proposed manuscript", f"@@ -1,1 +1,{1 + len(TABLE)} @@",
+                    "-" + equation, r"\ No newline at end of file", "+" + equation,
+                    *("+" + row for row in TABLE), r"\ No newline at end of file",
+                ])
+
     def test_older_recolored_view_keeps_its_original_producer_after_new_analysis(self):
         original = self.evidence.original
         self.grants.add(("artifact_recolor", original.id))

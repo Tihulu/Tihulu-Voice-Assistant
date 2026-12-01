@@ -11,6 +11,10 @@ from .voice.m1 import Hold
 
 MAX_SOURCE_BYTES = 256 * 1024
 _NEWLINE = re.compile(r"\r\n?|\n")
+# str.splitlines() boundaries other than the manuscript's physical CR/LF.
+_DISPLAY_BREAKS = {
+    ord(ch): f"<U+{ord(ch):04X}>" for ch in "\v\f\x1c\x1d\x1e\x85\u2028\u2029"
+}
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -60,8 +64,9 @@ def _source_diff(number, old_line, new_text):
               f"@@ -{old_start},{old_count} +{number},{len(new_lines)} @@\n"]
 
     def show(prefix, line):
-        # Normalize physical line endings for display only.
-        chunks.append(prefix + line.rstrip("\r\n") + "\n")
+        # Quote a literal marker opener before introducing any display markers.
+        body = line.rstrip("\r\n").replace("<U+", "<U+003C>U+")
+        chunks.append(prefix + body.translate(_DISPLAY_BREAKS) + "\n")
         if not line.endswith(("\r", "\n")):
             chunks.append("\\ No newline at end of file\n")
 

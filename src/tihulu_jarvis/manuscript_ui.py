@@ -162,8 +162,14 @@ class ManuscriptPage:
             return
         self.diff.get_buffer().set_text(proposal.diff)
         if self._selection is selection and self.revision == revision:
-            self.note.set_text(self.tr(
+            message = self.tr(
                 "View %d · source revision %d · proposal only\nSource SHA-256: %s\nProposed SHA-256: %s",
                 "%d. görünüm · kaynak sürümü %d · yalnızca öneri\nKaynak SHA-256: %s\nÖnerilen SHA-256: %s",
                 "Ansicht %d · Quelltextrevision %d · nur Vorschlag\nQuelltext-SHA-256: %s\nVorschlags-SHA-256: %s"
-            ) % (number, revision, proposal.base_sha256, proposal.after_sha256))
+            ) % (number, revision, proposal.base_sha256, proposal.after_sha256)
+            if "<U+" in proposal.diff:
+                message += "\n" + self.tr(
+                    "The diff shows unusual line breaks as <U+…>. The source keeps the original characters.",
+                    "Fark görünümü özel satır sonlarını <U+…> ile gösterir. Kaynaktaki karakterler korunur.",
+                    "Die Vorschau zeigt besondere Zeilenumbrüche als <U+…>. Die Zeichen im Quelltext bleiben erhalten.")
+            self.note.set_text(message)
