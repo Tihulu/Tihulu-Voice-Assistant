@@ -20,6 +20,10 @@ MAX_TEXT = 32000
 AUTH_POLL = .25
 
 
+class UnconfirmedReply(Hold):
+    """The chat request was written, but a complete reply could not be read."""
+
+
 def endpoint(raw):
     try:
         u = urlsplit(raw)
@@ -330,7 +334,16 @@ class Jan:
                 def guarded_delta(piece):
                     deadline.check()
                     on_delta(piece)
-                text = await self._stream_body(r, guarded_delta)
+                try:
+                    text = await self._stream_body(r, guarded_delta)
+                except Hold as exc:
+                    if str(exc) not in ("jan_invalid_http", "jan_invalid_response"):
+                        raise
+                    raise UnconfirmedReply(str(exc)) from None
+                except EOFError:
+                    raise UnconfirmedReply("jan_invalid_response") from None
+                except ConnectionError:
+                    raise UnconfirmedReply("jan_unavailable") from None
                 deadline.check()
                 # The joined text is validated exactly like a whole answer.
                 if not text.strip() or len(text) > MAX_TEXT:
