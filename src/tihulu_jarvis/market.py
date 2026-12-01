@@ -779,9 +779,17 @@ class Transfer:
 
 def _normalized(items):
     """JSON turns tuples into lists; normalize before building cards."""
+    if not isinstance(items, list):
+        raise Hold("registry_unreadable")
     out = []
     for item in items:
+        if not isinstance(item, dict):
+            raise Hold("registry_unreadable")
         row = dict(item)
+        if row.get("languages") is not None and not isinstance(row["languages"], list):
+            raise Hold("registry_unreadable")
+        if "installed" in row and not isinstance(row["installed"], bool):
+            raise Hold("registry_unreadable")
         row["languages"] = tuple(row.get("languages", ()) or ())
         out.append(row)
     return out
@@ -808,9 +816,16 @@ class Registry:
         if len(text) > Registry.LIMIT:
             raise Hold("registry_too_large")
         data = json.loads(text)
+        if not isinstance(data, dict):
+            raise Hold("registry_unreadable")
         cards = tuple(ModelCard(**item).checked() for item in _normalized(data.get("cards", [])))
         selection = {}
-        for profile, choices in (data.get("selection", {}) or {}).items():
+        choices_by_profile = data.get("selection")
+        if choices_by_profile is None:
+            choices_by_profile = {}
+        if not isinstance(choices_by_profile, dict):
+            raise Hold("invalid_selection")
+        for profile, choices in choices_by_profile.items():
             if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", profile) or not isinstance(choices, dict):
                 raise Hold("invalid_selection")
             clean = {}
@@ -828,10 +843,12 @@ class Registry:
 
     def load(self):
         try:
-            return self._parse(self.path.read_text(encoding="utf-8"))
+            with self.path.open(encoding="utf-8") as source:
+                # The on-disk format and writer both use a character limit.
+                return self._parse(source.read(self.LIMIT + 1))
         except FileNotFoundError:
             return (), {}
-        except (ValueError, OSError):
+        except (ValueError, TypeError, AttributeError, OSError, RecursionError):
             raise Hold("registry_unreadable") from None
 
     def store(self, cards, selection):

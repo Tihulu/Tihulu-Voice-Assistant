@@ -1020,6 +1020,73 @@ class MarketUITests(MarketFixture):
         self.assertEqual(card.version, "unknown")
         self.assertEqual(card.license_id, "unknown")
         self.assertFalse(card.requires_gpu)
+
+
+class ChatPackageStatusTests(DesktopFixture):
+    command = "Show local package status"
+
+    def test_keyboard_query_works_offline_without_mutation_or_model_history(self):
+        self.ui.market.save_card(market.ModelCard(
+            "private-id", "/private/voice-name", "tts", state=market.DISCOVERED))
+        before = self.ui.market.path.read_bytes()
+        self.ui.forget_inventory()
+        with patch.object(self.ui, "submit", side_effect=AssertionError("unexpected dispatch")):
+            self.ui.entry.set_text(self.command)
+            self.ui.entry.grab_focus()
+            focus = self.ui.win.get_focus()
+            self.assertTrue(self.ui.send.get_sensitive())
+            self.ui.entry.emit("activate")
+            self.assertIs(self.ui.win.get_focus(), focus)
+        self.assertEqual(self.ui.entry.get_text(), "")
+        self.assertEqual(self.bubbles()[-1], "AI Market\nLocal model and voice entries: 1. "
+                         "Marked installed: 0.\nVoices · Discovered 1")
+        self.assertEqual(self.ui.market.path.read_bytes(), before)
+        self.assertFalse(self.ui.session.history)
+        self.assertFalse(self.backend.requests)
+        self.connect_model()
+        self.text("Merhaba!")
+        self.assertEqual([msg.content for msg in self.backend.requests[-1] if msg.role == "user"],
+                         ["Merhaba!"])
+
+    def test_empty_registry_and_unreadable_registry_have_different_outcomes(self):
+        self.assertFalse(self.ui.market.path.exists())
+        self.ui.entry.set_text(self.command)
+        self.ui.entry.emit("activate")
+        self.assertFalse(self.ui.market.path.exists())
+        self.assertIn("no entries", self.bubbles()[-1])
+        before = self.bubbles()
+        self.ui.market.path.write_text("[]")
+        self.ui.entry.set_text(self.command)
+        self.ui.entry.emit("activate")
+        self.assertIn("Could not read", self.ui.status.get_text())
+        self.assertEqual(self.ui.entry.get_text(), self.command)
+        self.assertEqual(self.bubbles(), before)
+        self.assertEqual(self.ui.market.path.read_text(), "[]")
+        self.assertFalse(self.backend.requests)
+
+    def test_attachment_and_nonlocal_profile_block_before_reading_registry(self):
+        self.connect_model()
+        path = Path(self.profile_home) / "attachment.txt"
+        path.write_text("fixture")
+        self.assertIsNotNone(self.ui.read_attachment(str(path)))
+        self.ui.entry.set_text(self.command)
+        with patch.object(self.ui.market, "cards") as read:
+            self.ui.entry.emit("activate")
+            read.assert_not_called()
+        self.assertIsNotNone(self.ui.attachment)
+        self.assertEqual(self.ui.entry.get_text(), self.command)
+        self.ui.clear_attachment()
+        self.ui.store.save(Profile(id="cloud-status", name="Cloud", based_on_mode="CLOUD_CHAT"))
+        self.ui.activate_profile("cloud-status")
+        with patch.object(self.ui.market, "cards") as read:
+            self.ui.entry.set_text(self.command)
+            self.ui.entry.emit("activate")
+            read.assert_not_called()
+        self.assertEqual(self.ui.status.get_text(), "local_task_mode_denied")
+        self.assertEqual(self.ui.entry.get_text(), self.command)
+        self.assertFalse(self.backend.requests)
+
+
 class MarketInventoryTests(MarketFixture):
     """Jan-backed discovery is a fixture server; nothing reaches a network."""
 

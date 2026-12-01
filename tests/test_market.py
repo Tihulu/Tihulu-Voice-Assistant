@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import mock_open, patch
 
 from tihulu_jarvis import market
 from tihulu_jarvis.transfer_http import loopback_fetch
@@ -275,6 +276,37 @@ class RegistryTests(unittest.TestCase):
         (self.tmp / "registry.json").write_text("{not json", encoding="utf-8")
         with self.assertRaisesRegex(Hold, "registry_unreadable"):
             self.store.cards()
+
+    def test_registry_reads_at_most_the_character_limit_plus_one(self):
+        oversized = mock_open(read_data=" " * (Registry.LIMIT + 10))
+        with patch.object(Path, "open", oversized):
+            with self.assertRaisesRegex(Hold, "registry_too_large"):
+                self.store.load()
+        oversized().read.assert_called_once_with(Registry.LIMIT + 1)
+
+        model = card(display_name="Üç yıldız")
+        text = self.store._dump([model], {}).ljust(Registry.LIMIT)
+        self.assertGreater(len(text.encode("utf-8")), Registry.LIMIT)
+        self.store.path.write_text(text, encoding="utf-8")
+        self.assertEqual(self.store.cards(), (model,))
+
+    def test_registry_rejects_malformed_shapes_and_preserves_known_reasons(self):
+        row = {"model_id": "sample", "display_name": "Sample", "category": "stt"}
+        cases = [
+            ([], "registry_unreadable"),
+            ({"cards": {}}, "registry_unreadable"),
+            ({"cards": [[]]}, "registry_unreadable"),
+            ({"cards": [{}]}, "registry_unreadable"),
+            ({"cards": [dict(row, languages="en")]}, "registry_unreadable"),
+            ({"cards": [dict(row, installed="false")]}, "registry_unreadable"),
+            ({"cards": [dict(row, state="broken")]}, "unknown_lifecycle_state"),
+            ({"selection": []}, "invalid_selection"),
+        ]
+        for document, reason in cases:
+            with self.subTest(document=document):
+                self.store.path.write_text(json.dumps(document), encoding="utf-8")
+                with self.assertRaisesRegex(Hold, reason):
+                    self.store.load()
 
 
 class NoNetworkTests(unittest.TestCase):
