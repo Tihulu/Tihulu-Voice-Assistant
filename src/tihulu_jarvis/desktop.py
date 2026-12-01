@@ -172,6 +172,9 @@ def create_window(app, loop, bridge=None):
     def tr(en, tur, de):
         return {"tr":tur, "de":de}.get(lang,en)
 
+    stopped_text = tr("Task stopped in this window.", "Bu penceredeki görev durduruldu.",
+                      "Aufgabe in diesem Fenster gestoppt.")
+
     class Desktop:
         def __init__(self, app, loop=None, bridge=None):
             self.loop = loop
@@ -3947,7 +3950,7 @@ def create_window(app, loop, bridge=None):
                 if epoch==self.session.epoch:
                     self.set_state("ready",message)
                 else:
-                    self.set_state("ready","Stopped")
+                    self.set_state("ready", stopped_text)
                 if hasattr(self, "analysis"):
                     self.analysis.open_pending(epoch)
             task.add_done_callback(finished)
@@ -4089,6 +4092,11 @@ def create_window(app, loop, bridge=None):
                 self.analysis.reset()
             self.interrupt(False)
 
+        def announce_stopped(self, task):
+            # Only the local task has drained. A provider may still be working.
+            if task is self.session.active and not self.closing and self.win.get_mapped():
+                self.status.announce(stopped_text, Gtk.AccessibleAnnouncementPriority.MEDIUM)
+
         def interrupt(self, clear):
             self.dismiss_picker()
             self.clear_model_scan()
@@ -4103,7 +4111,9 @@ def create_window(app, loop, bridge=None):
                     self.analysis.reset()
                 else:
                     self.analysis.cancel()
-            self.session.invalidate(clear=clear)
+            requested = self.session.invalidate(clear=clear)
+            if requested is not None and hasattr(Gtk.Accessible, "announce"):
+                requested.add_done_callback(self.announce_stopped)
             if clear:
                 self.history_attachment_live = None
                 child=self.log.get_first_child()

@@ -27,12 +27,13 @@ class CancellationTests(unittest.IsolatedAsyncioTestCase):
                 await release.wait()
                 cleaned.set()
 
+        self.assertIsNone(session.invalidate())
         task = session.own(operation)
         await asyncio.wait_for(entered.wait(), 2)
-        session.invalidate()
+        self.assertIs(session.invalidate(), task)
         await asyncio.wait_for(cleaning.wait(), 2)
-        session.invalidate(clear=True)
-        session.invalidate()
+        self.assertIsNone(session.invalidate(clear=True))
+        self.assertIsNone(session.invalidate())
         await asyncio.sleep(0)
         self.assertFalse(task.done())
         with self.assertRaisesRegex(Hold, "operation_busy"):

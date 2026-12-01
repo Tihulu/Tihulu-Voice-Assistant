@@ -20,15 +20,18 @@ class Session:
         self._invalidated = False
 
     def invalidate(self, clear=False):
+        """Return the task that received a new cancellation request, if any."""
+        requested = None
         if not self._invalidated:
             self._invalidated = True
             self.epoch += 1
-            if self.active is not None and not self.active.done():
-                self.active.cancel()
+            if self.active is not None and self.active.cancel():
+                requested = self.active
         if clear:
             self.history, self.context = (), LanguageContext()
             self._history_route = None
             self.has_attachment_history = False
+        return requested
 
     def own(self, run, *, loop=None):
         if self.active is not None and not self.active.done():
