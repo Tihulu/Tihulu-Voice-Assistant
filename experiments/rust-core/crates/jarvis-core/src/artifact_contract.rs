@@ -4,6 +4,7 @@
 //! alone do not prove content, process drain, isolation or reviewer identity.
 
 use crate::agent_team::{Role, Task};
+use crate::paper_studio;
 use crate::team_assignment::{check_plan, Assignment, Member, Work};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -508,6 +509,10 @@ impl Checked {
         self.revision
     }
 
+    pub(crate) fn contract(&self, task: u16) -> Option<&Contract> {
+        self.contracts.get(&task)
+    }
+
     /// Restricted root-task preflight for the existing durable ACP owner.
     /// Trusted labels and manifests only; not authentication or a grant.
     pub fn local_acp_root_label(
@@ -685,6 +690,37 @@ impl LocalSequence {
             return Err(AdmissionError::Runtime(error));
         }
         Ok(())
+    }
+
+    /// Preview from this owner's accepted receipts. On every open or refresh,
+    /// the trusted owner supplies its monotonic clock, current policy, current
+    /// manuscript, and independently displayable review. The heartbeat enforces
+    /// the sequence's pinned Local Only policy and deadlines. These observations
+    /// must not come from the UI or the proposed edit.
+    pub fn preview_paper_edit(
+        &mut self,
+        reviewed: &paper_studio::EvidenceEdit,
+        displayable: Option<&paper_studio::EvidenceEdit>,
+        current: &paper_studio::Manuscript,
+        policy: crate::harness_wave::PolicyStamp,
+        now: u64,
+    ) -> Result<paper_studio::Manuscript, paper_studio::Error> {
+        self.tick(now, policy)
+            .map_err(|_| paper_studio::Error::Held)?;
+        if !self.wave.matches_scope(current.project, reviewed.session)
+            || policy.generation != reviewed.policy_generation
+        {
+            return Err(paper_studio::Error::Held);
+        }
+        let rows: Vec<_> = self.rows.values().copied().collect();
+        paper_studio::preview_evidence(
+            reviewed,
+            displayable,
+            current,
+            &self.checked,
+            &rows,
+            &self.receipts,
+        )
     }
 
     pub fn view(&self) -> Result<BTreeMap<u16, TaskView>, Error> {
@@ -998,6 +1034,10 @@ mod tests {
         }
 
         fn check(&self) -> Result<Checked, Error> {
+            self.check_limit(2)
+        }
+
+        fn check_limit(&self, max_items: u16) -> Result<Checked, Error> {
             validate(Proposal {
                 revision: d(30),
                 tasks: &self.tasks,
@@ -1005,7 +1045,7 @@ mod tests {
                 assignments: &self.assignments,
                 contracts: &self.contracts,
                 external: &self.external,
-                max_items: 2,
+                max_items,
                 targets: &self.targets,
             })
         }
@@ -1045,6 +1085,8 @@ mod tests {
             .collect();
         checked.dependency_ready(receipts, &expected)
     }
+
+    mod paper_handoff;
 
     #[test]
     fn exact_accepted_artifact_unlocks_only_dependent_task() {

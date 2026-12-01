@@ -5625,6 +5625,80 @@ class LocalAnalysisTests(DesktopFixture):
         self.assertFalse(view.manuscript_lineage)
         self.assertFalse(self.backend.requests)
 
+    def test_paper_review_never_presents_a_dialog_that_lost_lineage_access_while_building(self):
+        from tihulu_jarvis import paper_evidence_ui
+
+        view = self.ui.analysis
+        root = self.analyze()
+        view.color.set_active_id("purple")
+        self.click(view.recolor_button)
+        self.until(lambda: not self.ui.busy)
+        build = paper_evidence_ui.evidence_dialog
+        presentations = []
+
+        def revoke_after_build(*args, **kwargs):
+            dialog = build(*args, **kwargs)
+            presentations.append(self.stack.enter_context(patch.object(dialog, "present", wraps=dialog.present)))
+            with view.lock:
+                view.grants.remove(("artifact_read", root.id))
+            return dialog
+
+        with patch.object(paper_evidence_ui, "evidence_dialog", side_effect=revoke_after_build):
+            self.click(view.paper_button)
+        self.assertEqual(len(presentations), 1)
+        presentations[0].assert_not_called()
+        self.assertIsNone(view.dialog)
+        self.assertFalse(view.paper_lineage)
+        self.assertFalse(self.ui.manuscript.preview_button.get_sensitive())
+
+    def test_equal_recolors_do_not_substitute_for_the_reviewed_producer(self):
+        from tihulu_jarvis import manuscript_preview
+
+        view, paper = self.ui.analysis, self.ui.manuscript
+        root = self.analyze()
+        view.color.set_active_id("green")
+        self.click(view.recolor_button)
+        self.until(lambda: not self.ui.busy)
+        parent = view.controller.get(view.last)
+        view.view_selector.set_active_id(parent.id)
+        view.color.set_active_id("purple")
+        siblings = []
+        for _ in range(2):
+            self.click(view.recolor_button)
+            self.until(lambda: not self.ui.busy)
+            siblings.append(view.controller.get(view.last))
+        selected, later = siblings
+        self.assertNotEqual(selected.task_id, later.task_id)
+        self.assertEqual(selected.svg, later.svg)
+        other = view.controller.paper_evidence(later.id)
+
+        view.view_selector.set_active_id(selected.id)
+        self.click(view.paper_button)
+        content = view.dialog.get_content_area().get_first_child().get_child().get_child()
+        self.assertIn("Recolored from view 2.", [w.get_text() for w in content if isinstance(w, Gtk.Label)])
+        view.dialog.response(Gtk.ResponseType.OK)
+        source = paper.source.get_buffer()
+        source.set_text("Current TeX: Δ")
+        source.place_cursor(source.get_end_iter())
+        with patch.object(manuscript_preview, "make_table_preview",
+                          wraps=manuscript_preview.make_table_preview) as writer:
+            self.click(paper.preview_button)
+            evidence, text, cursor, revision = writer.call_args.args
+            self.assertIs(evidence.selected, selected)
+            self.assertIs(evidence.direct_parent, parent)
+            self.assertIs(evidence.original, root)
+            self.assertEqual(evidence.data_csv, other.data_csv)
+            self.assertEqual((text, cursor, revision), ("Current TeX: Δ", len(text), paper.revision))
+            self.assertGreater(paper.diff.get_buffer().get_char_count(), 0)
+            # Simulate a reader resolving the later equal-byte publication.
+            with patch.object(view.controller, "paper_evidence", return_value=other):
+                self.click(paper.preview_button)
+            self.assertEqual(writer.call_count, 1)
+        self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
+        self.assertFalse(paper.preview_button.get_sensitive())
+        self.assertEqual(source.get_text(*source.get_bounds(), True), "Current TeX: Δ")
+        self.jan.assert_not_called()
+
     def test_paper_studio_rechecks_read_permission_before_showing_staged_bytes(self):
         from tihulu_jarvis import manuscript_preview
 

@@ -5,7 +5,7 @@ from gi.repository import Gtk, Pango
 from .temperature_table import sample_table
 
 
-def evidence_dialog(parent, tr, evidence, selected_number, original_number, texture):
+def evidence_dialog(parent, tr, evidence, selected_number, original_number, texture, *, parent_number):
     title = tr("Review result for paper", "Makale için sonucu incele",
                "Ergebnis für das Manuskript prüfen")
     dialog = Gtk.Dialog(title=title, transient_for=parent, modal=True)
@@ -24,6 +24,10 @@ def evidence_dialog(parent, tr, evidence, selected_number, original_number, text
                  "Grafik görünümü %d · ölçümlerin kaynağı: görünüm %d",
                  "Diagrammansicht %d · Messwerte aus Ansicht %d") % (selected_number, original_number)
     content.append(Gtk.Label(label=heading, xalign=0, wrap=True))
+    if parent_number is not None:
+        parent_info = tr("Recolored from view %d.", "%d. görünümden yeniden renklendirildi.",
+                         "Aus Ansicht %d umgefärbt.") % parent_number
+        content.append(Gtk.Label(label=parent_info, xalign=0, wrap=True))
     content.append(Gtk.Label(label=selected.summary, xalign=0, wrap=True, selectable=True))
     picture = Gtk.Picture.new_for_paintable(texture)
     picture.set_size_request(-1, 150)

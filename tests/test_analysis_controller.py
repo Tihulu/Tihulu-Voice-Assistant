@@ -67,6 +67,33 @@ class AnalysisControllerTests(unittest.TestCase):
             self.assertEqual(result.color, color)
             ident = new
 
+    def test_selected_view_exports_original_series_after_another_result_completes(self):
+        original = self.analyze()
+        self.grants.add(("artifact_recolor", original))
+        selected = self.controller.recolor(original, color="green")
+        self.grants.add(("artifact_read", selected))
+        selected_svg = self.controller.get(selected).svg
+        self.assertNotEqual(selected_svg, self.controller.get(original).svg)
+
+        # The same selected path now supplies different data for the next run.
+        Path(self.path).write_bytes(b"time_s,temperature_c\n0,90\n5,95\n")
+        latest = self.analyze()
+        Path(self.path).unlink()
+        with patch.object(ac, "analyze_temperature") as compute:
+            view = self.controller.get(selected)
+            self.assertEqual(view.id, selected)
+            self.assertEqual(view.parent_id, original)
+            self.assertEqual(view.series.input_sha256, hashlib.sha256(DATA).hexdigest())
+            self.assertEqual(analysis_export.encode(view, "svg"), selected_svg)
+            self.assertEqual(analysis_export.encode(view, "data"),
+                             b"time_s,temperature_c\n0.0,20.0\n10.0,22.0\n20.0,24.0\n30.0,26.0\n40.0,28.0\n")
+            self.assertEqual(analysis_export.encode(self.controller.get(latest), "data"),
+                             b"time_s,temperature_c\n0.0,90.0\n5.0,95.0\n")
+            self.grants.remove(("artifact_read", selected))
+            with self.assertRaisesRegex(Hold, "analysis_not_authorized"):
+                self.controller.get(selected)
+            compute.assert_not_called()
+
     def test_review_digest_mismatch_stops_before_computation(self):
         with patch.object(ac, "analyze_temperature") as compute:
             with self.assertRaisesRegex(Hold, "csv_selection_changed"):
@@ -93,6 +120,14 @@ class AnalysisControllerTests(unittest.TestCase):
         self.assertEqual(evidence.lineage, lineage)
         self.assertIs(evidence.original, original)
         self.assertIs(evidence.selected, selected)
+        self.assertIs(evidence.direct_parent, self.controller.get(middle_id))
+        output = evidence.measurement_output
+        self.assertEqual((output.original_id, output.original_task_id), (root_id, original.task_id))
+        self.assertIs(output, original.measurement_output)
+        self.assertIs(output, evidence.direct_parent.measurement_output)
+        self.assertIs(output.data_csv, evidence.data_csv)
+        with self.assertRaises(FrozenInstanceError):
+            output.data_csv = b"changed"
         self.assertEqual(evidence.original.series.input_sha256, hashlib.sha256(DATA).hexdigest())
         expected_csv = (b"time_s,temperature_c\n0.0,20.0\n10.0,22.0\n"
                         b"20.0,24.0\n30.0,26.0\n40.0,28.0\n")
@@ -106,6 +141,7 @@ class AnalysisControllerTests(unittest.TestCase):
         root_only = self.controller.paper_evidence(root_id)
         self.assertEqual(root_only.lineage, (root_id,))
         self.assertIs(root_only.original, root_only.selected)
+        self.assertIsNone(root_only.direct_parent)
 
     def test_paper_evidence_requires_live_read_on_every_link(self):
         root = self.analyze()
@@ -134,7 +170,11 @@ class AnalysisControllerTests(unittest.TestCase):
         other = self.analyze()
         parent = self.controller.get(root)
         child = self.controller.get(selected)
-        self.assertEqual(parent.series, self.controller.get(other).series)
+        independent = self.controller.get(other)
+        self.assertEqual(parent.series, independent.series)
+        mixed = replace(child, measurement_output=independent.measurement_output)
+        with self.assertRaisesRegex(Hold, "^analysis_invalid_lineage$"):
+            analysis_export.encode(mixed, "data")
         artifacts = self.controller._artifacts
         with patch.dict(artifacts):
             del artifacts[root]
@@ -146,13 +186,23 @@ class AnalysisControllerTests(unittest.TestCase):
             ("unrelated equal series", selected, replace(child, parent_id=other)),
             ("repeated task", selected, replace(child, task_id=parent.task_id)),
             ("different engine", selected, replace(child, engine="other")),
+            ("missing measurement", selected, replace(child, measurement_output=None)),
+            ("another producer's measurement", selected, mixed),
+            ("different measurement object", selected,
+             replace(child, measurement_output=replace(parent.measurement_output))),
         ):
             with self.subTest(label), patch.dict(artifacts, {key: invalid}):
                 with self.assertRaisesRegex(Hold, "^analysis_invalid_lineage$"):
                     self.controller.paper_evidence(selected)
-        with patch.dict(artifacts, {selected: replace(child, svg=b"changed")}):
+        for key in (selected, root):
+            with self.subTest(corrupt_svg=key), patch.dict(
+                    artifacts, {key: replace(artifacts[key], svg=b"changed")}):
+                with self.assertRaisesRegex(Hold, "^export_digest_mismatch$"):
+                    self.controller.paper_evidence(selected)
+        corrupt = replace(parent.measurement_output, data_csv=b"changed")
+        with patch.dict(artifacts, {root: replace(parent, measurement_output=corrupt)}):
             with self.assertRaisesRegex(Hold, "^export_digest_mismatch$"):
-                self.controller.paper_evidence(selected)
+                self.controller.paper_evidence(root)
 
     def test_denies_unselected_file_before_io(self):
         with patch.object(ac, "read_selected_csv", side_effect=AssertionError("io")):

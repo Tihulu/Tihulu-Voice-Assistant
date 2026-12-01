@@ -7,7 +7,7 @@ import os
 import stat
 from uuid import uuid4
 
-from .analysis_controller import Artifact
+from .analysis_controller import Artifact, MeasurementOutput
 from .voice.m1 import Hold
 
 MAX_EXPORT = 4 * 1024 * 1024
@@ -28,11 +28,22 @@ def summary_rows(series):
     )
 
 
-def _csv(rows):
+def _csv(header, rows):
     stream = io.StringIO(newline="")
     writer = csv.writer(stream, lineterminator="\n")
+    writer.writerow(header)
     writer.writerows(rows)
     return stream.getvalue().encode("utf-8")
+
+
+def _bounded(data):
+    if not data or len(data) > MAX_EXPORT:
+        raise Hold("export_invalid_size")
+    return data
+
+
+def normalized_csv(series):
+    return _bounded(_csv(("time_s", "temperature_c"), series.points))
 
 
 def encode(artifact, kind, *, png=None):
@@ -46,9 +57,16 @@ def encode(artifact, kind, *, png=None):
     if kind == "svg":
         data = artifact.svg
     elif kind == "data":
-        data = _csv((("time_s", "temperature_c"), *artifact.series.points))
+        output = artifact.measurement_output
+        if output is None:  # Older, directly constructed export artifacts.
+            return normalized_csv(artifact.series)
+        if not isinstance(output, MeasurementOutput) or not output.matches(artifact):
+            raise Hold("analysis_invalid_lineage")
+        data = output.data_csv
+        if type(data) is not bytes or hashlib.sha256(data).hexdigest() != output.data_sha256:
+            raise Hold("export_digest_mismatch")
     elif kind == "summary":
-        data = _csv((("metric", "value", "unit"), *summary_rows(artifact.series)))
+        data = _csv(("metric", "value", "unit"), summary_rows(artifact.series))
     elif kind == "png":
         if not callable(png):
             raise Hold("export_png_unavailable")
@@ -57,9 +75,7 @@ def encode(artifact, kind, *, png=None):
             raise Hold("export_png_invalid")
     else:
         raise Hold("export_invalid_format")
-    if not data or len(data) > MAX_EXPORT:
-        raise Hold("export_invalid_size")
-    return data
+    return _bounded(data)
 
 
 def write_new(path, kind, data, *, authorized):

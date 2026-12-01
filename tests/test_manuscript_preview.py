@@ -4,7 +4,9 @@ import tempfile
 import unittest
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
+from unittest.mock import patch
 
+from tihulu_jarvis import analysis_export
 from tihulu_jarvis.analysis_controller import AnalysisController, Context
 from tihulu_jarvis.manuscript_preview import MAX_SOURCE_BYTES, make_table_preview
 from tihulu_jarvis.temperature_engine import MAX_BYTES, MAX_ROWS
@@ -43,6 +45,8 @@ class ManuscriptPreviewTests(unittest.TestCase):
         self.assertEqual(result.base_sha256, hashlib.sha256(source.encode("utf-8")).hexdigest())
         self.assertEqual(result.after_sha256, hashlib.sha256(expected).hexdigest())
         self.assertEqual((result.offset, result.revision, result.row_count), (len(prefix), 7, 3))
+        self.assertIsNone(result.direct_parent_id)
+        self.assertIsNone(result.direct_parent_task_id)
         self.assertEqual(result.diff, "\n".join((
             "--- manuscript", "+++ proposed manuscript", "@@ -2,1 +2,8 @@",
             "-📐e\u0301 sonuç", "\\ No newline at end of file", "+📐e\u0301",
@@ -90,12 +94,70 @@ class ManuscriptPreviewTests(unittest.TestCase):
         result = make_table_preview(evidence, "", 0, 0)
         self.assertEqual((result.original_id, result.original_task_id), (original.id, original.task_id))
         self.assertEqual((result.selected_id, result.selected_task_id), (selected_id, evidence.selected.task_id))
+        self.assertEqual((result.direct_parent_id, result.direct_parent_task_id),
+                         (middle, self.controller.get(middle).task_id))
         self.assertEqual(result.lineage, (original.id, middle, selected_id))
         self.assertEqual(result.input_sha256, hashlib.sha256(DATA).hexdigest())
         self.assertEqual(result.data_sha256, hashlib.sha256(evidence.data_csv).hexdigest())
         self.assertEqual(result.selected_svg_sha256, hashlib.sha256(evidence.selected.svg).hexdigest())
         self.assertNotEqual(result.selected_svg_sha256, original.svg_sha256)
         self.assertEqual(result.replacement_bytes, "\n".join(TABLE).encode())
+
+    def test_equal_output_producers_cannot_supply_each_others_measurement(self):
+        first = self.evidence
+        second = self.controller.paper_evidence(self.analyze(DATA))
+        a, b = (make_table_preview(view, "draft", 5, 1) for view in (first, second))
+        self.assertEqual(first.data_csv, second.data_csv)
+        self.assertEqual(first.selected.svg, second.selected.svg)
+        self.assertEqual(a.replacement_bytes, b.replacement_bytes)
+        self.assertEqual(a.after_sha256, b.after_sha256)
+        self.assertNotEqual(a.original_id, b.original_id)
+        self.assertNotEqual(a.original_task_id, b.original_task_id)
+        self.assertIsNot(first.measurement_output, second.measurement_output)
+        with self.assertRaisesRegex(Hold, "^manuscript_review_evidence_again$"):
+            make_table_preview(replace(first, data_csv=second.data_csv), "draft", 5, 1)
+        for label, wrong in (
+            ("another output", second.measurement_output),
+            ("wrong original", replace(first.measurement_output, original_id=b.original_id)),
+            ("wrong job", replace(first.measurement_output, original_task_id=b.original_task_id)),
+        ):
+            root = replace(first.original, measurement_output=wrong)
+            mixed = replace(first, selected=root, original=root, data_csv=wrong.data_csv)
+            with self.subTest(label), patch.dict(self.controller._artifacts, {a.original_id: root}):
+                with self.assertRaisesRegex(Hold, "^analysis_invalid_lineage$"):
+                    self.controller.paper_evidence(a.original_id)
+                with self.assertRaisesRegex(Hold, "^manuscript_review_evidence_again$"):
+                    make_table_preview(mixed, "draft", 5, 1)
+
+    def test_writer_uses_exact_published_cells_including_float_spelling(self):
+        # A writer using floats from series.points would silently change both cells.
+        published = b"time_s,temperature_c\n-0.00,1.000E-06\n"
+        with patch.object(analysis_export, "normalized_csv", return_value=published) as normalize:
+            root = self.analyze(b"time_s,temperature_c\n-0,1e-6\n")
+            self.grants.add(("artifact_recolor", root))
+            view = self.controller.recolor(root, color="green")
+            self.grants.add(("artifact_read", view))
+            evidence = self.controller.paper_evidence(view)
+            self.assertIs(analysis_export.encode(evidence.selected, "data"), published)
+            preview = make_table_preview(evidence, "", 0, 0)
+            normalize.assert_called_once()
+        self.assertEqual(preview.replacement_bytes.decode().splitlines()[2:-1],
+                         [r"-0.00 & 1.000E-06 \\"])
+
+    def test_writer_rejects_markup_even_in_a_digest_matching_publication(self):
+        with patch.object(analysis_export, "normalized_csv",
+                          return_value=b"time_s,temperature_c\n0,\\input{outside}\n"):
+            evidence = self.controller.paper_evidence(self.analyze(b"time_s,temperature_c\n0,3\n"))
+        with self.assertRaisesRegex(Hold, "^manuscript_review_evidence_again$"):
+            make_table_preview(evidence, "", 0, 0)
+
+    def test_digest_matching_numbers_must_still_match_the_observation(self):
+        for row in (b"-0.0,99.0\n", b"0.0,20.0\n"):
+            with self.subTest(row=row), patch.object(
+                    analysis_export, "normalized_csv", return_value=b"time_s,temperature_c\n" + row):
+                evidence = self.controller.paper_evidence(self.analyze(b"time_s,temperature_c\n-0,20\n"))
+                with self.assertRaisesRegex(Hold, "^manuscript_review_evidence_again$"):
+                    make_table_preview(evidence, "", 0, 0)
 
     def test_line_boundaries_and_final_newline(self):
         for source, offset, eol, left, right in (
