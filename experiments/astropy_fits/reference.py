@@ -36,6 +36,8 @@ def matches_extension(hdu, extension):
         return False
     if len(names) != 1 or len(versions) != 1:
         raise ValueError("ambiguous FITS image identity")
+    if type(versions[0]) is not int:
+        raise ValueError("selected FITS EXTVER must be an integer")
     return True
 
 
@@ -46,6 +48,8 @@ def inspect_exposure(source, expected_digest, extension):
     digest = hashlib.sha256(source).hexdigest()
     if digest != expected_digest:
         raise ValueError("source digest changed")
+    if type(extension[1]) is not int:
+        raise ValueError("requested FITS extension version must be an integer")
     call = propose("fits_analysis", astropy.__version__, (
         ("artifact", "synthetic-exposure"), ("digest", digest), ("output", "image-summary"),
     ))

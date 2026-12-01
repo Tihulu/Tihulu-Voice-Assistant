@@ -31,6 +31,18 @@ class FitsReferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ambiguous FITS image identity"):
             inspect(exposure(extra_cards=(("EXTNAME", "'OTHER'"),)), ("OTHER", 2))
 
+    def test_requested_version_must_be_an_integer(self):
+        for version in (True, 2.0):
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "must be an integer"):
+                inspect(exposure(), ("SCI", version))
+
+    def test_equal_valued_noninteger_version_card_is_refused(self):
+        source = exposure(version="2.0")
+        with self.assertRaisesRegex(ValueError, "EXTVER must be an integer"):
+            inspect(source, ("SCI", 2))
+        # The unambiguous sibling still yields its own measured value.
+        self.assertEqual(inspect(source, ("SCI", 1))["median"], 2600)
+
     def test_receipt_records_pixel_transform_and_mask(self):
         integer = inspect(exposure(blank=0, pixels=(0, -40, 4, 8, 10, 2)))
         self.assertEqual(integer["pixel_transform"], {
