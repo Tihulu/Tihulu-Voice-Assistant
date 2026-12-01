@@ -2,6 +2,7 @@
 import hashlib
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 from threading import Event, Thread
@@ -12,6 +13,7 @@ from tihulu_jarvis import analysis_export
 from tihulu_jarvis.voice.m1 import Hold
 
 DATA = b"time_s,temperature_c\n0,20\n10,22\n20,24\n30,26\n40,28\n"
+DATA_SHA256 = hashlib.sha256(DATA).hexdigest()
 
 
 class AnalysisControllerTests(unittest.TestCase):
@@ -99,6 +101,106 @@ class AnalysisControllerTests(unittest.TestCase):
             with self.assertRaisesRegex(Hold, "csv_selection_changed"):
                 self.analyze(expected_sha256=hashlib.sha256(b"different input").hexdigest())
             compute.assert_not_called()
+
+    def test_held_executor_rechecks_each_grant_and_invalidation_before_work(self):
+        root = self.analyze()
+        self.grants.add(("artifact_recolor", root))
+        with ThreadPoolExecutor(max_workers=1) as pool, \
+                patch.object(ac, "read_selected_csv") as read, patch.object(ac, "render_svg") as render, \
+                patch.object(self.controller, "_publish") as publish:
+            for operation, invalidate, reason in (
+                ("analyze", "cancel", "analysis_cancelled"),
+                ("analyze", "selected_csv_analysis", "analysis_not_authorized"),
+                ("recolor", "artifact_recolor", "analysis_not_authorized"),
+                ("recolor", "artifact_read", "analysis_not_authorized"),
+                ("recolor", "context reset", "analysis_cancelled"),
+            ):
+                with self.subTest(operation=operation, invalidate=invalidate), patch.object(
+                        self, "grants", self.grants.copy()):
+                    if operation == "analyze":
+                        scope = self.controller.selected_job(self.path, expected_sha256=DATA_SHA256)
+                    else:
+                        scope = self.controller.recolor_job(root, color="purple")
+                    gate = Event()
+                    pool.submit(gate.wait, 5)
+                    with scope as job:
+                        future = pool.submit(self.controller.run_job, job)
+                        try:
+                            self.assertTrue(self.controller.busy)
+                            if invalidate == "cancel":
+                                self.controller.cancel()
+                            elif invalidate == "context reset":
+                                self.controller.activate(self.context)
+                            else:
+                                self.grants.remove((invalidate, job.target))
+                        finally:
+                            gate.set()
+                        with self.assertRaisesRegex(Hold, reason):
+                            future.result(timeout=3)
+                    self.assertFalse(self.controller.busy)
+            read.assert_not_called()
+            render.assert_not_called()
+            publish.assert_not_called()
+
+    def test_duplicate_dispatch_and_replay_cannot_publish_or_clear_another_job(self):
+        entered, release = Event(), Event()
+        reader = ac.read_selected_csv
+
+        def held(*args, **kwargs):
+            entered.set()
+            if not release.wait(5):
+                raise AssertionError("worker timeout")
+            return reader(*args, **kwargs)
+
+        other = ac.AnalysisController(self.controller._authorize)
+        other.activate(self.context)
+        with other.selected_job(self.path, expected_sha256=DATA_SHA256) as foreign, \
+                self.controller.selected_job(self.path, expected_sha256=DATA_SHA256) as job:
+            with self.assertRaisesRegex(Hold, "analysis_cancelled"):
+                other.run_job(job)
+            self.assertFalse(other.discard_job(job))
+            self.assertTrue(other.busy)
+            with ThreadPoolExecutor(max_workers=1) as pool, patch.object(ac, "read_selected_csv", held):
+                future = pool.submit(self.controller.run_job, job)
+                try:
+                    self.assertTrue(entered.wait(3))
+                    with self.assertRaisesRegex(Hold, "analysis_cancelled"):
+                        self.controller.run_job(job)
+                    self.assertTrue(self.controller.busy)
+                finally:
+                    release.set()
+                ident = future.result(timeout=3)
+            self.grants.add(("artifact_read", ident))
+            self.assertEqual(self.controller.get(ident).task_id, job.id)
+            with self.controller.selected_job(self.path, expected_sha256=DATA_SHA256) as successor:
+                with self.assertRaisesRegex(Hold, "analysis_cancelled"):
+                    self.controller.run_job(job)
+                self.assertFalse(self.controller.discard_job(job))
+                self.assertIs(self.controller._active, successor)
+            self.assertEqual(tuple(self.controller._artifacts), (ident,))
+            ident = other.run_job(foreign)
+            self.grants.add(("artifact_read", ident))
+            self.assertEqual(other.get(ident).task_id, foreign.id)
+
+    def test_queued_input_requires_a_pin_and_recolor_requires_the_reserved_parent(self):
+        with self.assertRaisesRegex(Hold, "csv_invalid_selection"):
+            self.controller.selected_job(self.path)
+        with self.controller.selected_job(self.path, expected_sha256=DATA_SHA256) as job:
+            Path(self.path).write_bytes(DATA.replace(b"20", b"19"))
+            with patch.object(ac, "analyze_temperature") as compute:
+                with self.assertRaisesRegex(Hold, "csv_selection_changed"):
+                    self.controller.run_job(job)
+                compute.assert_not_called()
+        root = self.analyze()
+        middle = self.recolor(root, "green")
+        self.grants.add(("artifact_recolor", middle))
+        with self.controller.recolor_job(middle, color="purple") as job:
+            copy = replace(self.controller.get(middle))
+            with patch.dict(self.controller._artifacts, {middle: copy}), patch.object(ac, "render_svg") as render:
+                with self.assertRaisesRegex(Hold, "analysis_invalid_lineage"):
+                    self.controller.run_job(job)
+                render.assert_not_called()
+        self.assertFalse(self.controller.busy)
 
     def test_paper_evidence_uses_selected_lineage_and_exact_export_bytes(self):
         root_id = self.analyze()
