@@ -60,3 +60,9 @@ At this checkpoint the manuscript revision and accepted producer attempt were st
 Independent review found that returning to the page could briefly reveal revoked measurements, and a Unicode paragraph break made an unchanged equation look deleted. Both grant withdrawal and expiry now clear the diff on return before the next timer. Unusual line breaks are visible in the diff and their source bytes stay intact. Re-review closed both findings; the corrected revision passed 88 focused tests, the packaged walkthrough and [all five exact-revision CI jobs](https://github.com/Tihulu/Tihulu-Voice-Assistant/actions/runs/46581418448). [Coordination checkpoint](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/79#issuecomment-7301630775).
 
 The native worker still owns producer/writer receipt binding and the approved edit path. Physical Orca review of the proposed change and loss of access remains with the existing testers. Roadmap and acceptance counts are unchanged.
+
+## Live producer and writer receipts for a paper preview
+
+[Draft #720](https://github.com/Tihulu/Tihulu-Voice-Assistant/pull/720) at `1d54740e2652ef2be6e6e040e79c8ade66c032c0` takes the checked plan, task rows and accepted receipts from the same live Rust sequence. Both accepted attempts, current display authority and the current manuscript revision are required. The PR reports 321 passing workspace tests on Rust 1.96.0. [Checks on this revision](https://github.com/Tihulu/Tihulu-Voice-Assistant/pull/720/checks?sha=1d54740e2652ef2be6e6e040e79c8ade66c032c0).
+
+The native worker owns the packaged bridge and validation of the measured bytes consumed by the writer. Receipt persistence, an approved edit and the physical Orca walkthrough remain open. [Coordination and physical test request](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/79#issuecomment-7301838349).
