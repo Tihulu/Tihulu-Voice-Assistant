@@ -39,11 +39,15 @@ def main(binary, destination=None):
     output = subprocess.check_output([binary, "--trajectory"])
     rows = trajectory_rows(output)
     steps = [*range(0, 6284, 100), 6283]
-    assert [int(row["step"]) for row in rows] == steps
+    if [int(row["step"]) for row in rows] != steps:
+        raise ValueError("unexpected trajectory step sequence")
     for step, row in zip(steps, rows):
         time, x, y = (float(row[key]) for key in ("time", "x", "y"))
-        assert time == step * 0.001
-        assert math.hypot(x - math.cos(time), y - math.sin(time)) < 3e-6
+        if time != step * 0.001:
+            raise ValueError(f"unexpected time at step {step}")
+        error = math.hypot(x - math.cos(time), y - math.sin(time))
+        if not error < 3e-6:
+            raise ValueError(f"invalid trajectory position at step {step}")
 
     summary = dict(line.split("=", 1) for line in
                    subprocess.check_output([binary], text=True).splitlines())
