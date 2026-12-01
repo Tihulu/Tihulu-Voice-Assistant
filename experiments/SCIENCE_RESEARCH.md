@@ -25,7 +25,7 @@ share the same task identity; no duplicate work or grants.
 |---|---|---|
 | Manim Community | bounded declarative scenes, mathematical animation | https://github.com/ManimCommunity/manim |
 | yade-mcp / YADE | offline API lookup, dry-sphere DEM recipe | https://github.com/yusong652/yade-mcp ; https://yade-dem.org/ |
-| Astropy | FITS, units, coordinates, cosmology | https://github.com/astropy/astropy |
+| Astropy | FITS, units, coordinates, cosmology. The [synthetic FITS reference](astropy_fits/README.md) exercises the `inspect_fits` catalog entry on two image extensions. | https://github.com/astropy/astropy |
 | NASA IMPACT astroquery-mcp | public catalogue search, separate network and query grants | https://github.com/NASA-IMPACT/astroquery-mcp |
 | NASA SciX MCP | scholarly search, DOI/bibcode/citation metadata | https://github.com/adsabs/scix-mcp |
 | REBOUND / REBOUNDx | gravitational N-body integration, orbital elements; extra physics separately | https://github.com/hannorein/rebound ; https://github.com/dtamayo/reboundx |
