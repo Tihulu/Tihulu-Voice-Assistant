@@ -486,6 +486,10 @@ def create_window(app, loop, bridge=None):
                 self.transcribe_recording)
             self.chat_transcribe_note = Gtk.Label(xalign=0, wrap=True)
             toolbox.append(self.chat_transcribe_note)
+            toolbox.append(Gtk.Label(xalign=0, wrap=True, selectable=True, label=tr(
+                "Type “Show local package status” to check models and voices in AI Market.",
+                "Yapay Zeka Pazarı’ndaki model ve sesleri kontrol etmek için “Yerel paket durumunu göster” yazın.",
+                "Für Modelle und Stimmen im KI-Markt „Zeige den lokalen Paketstatus“ eingeben.")))
             self.analysis = AnalysisView(self, toolbox, Gtk, GLib, tr, lang,
                                          result_parent=self.result_actions_slot)
             self.chat_files = ChatFiles(self, toolbox, self.result_actions_slot, Gtk, tr)
@@ -4178,15 +4182,32 @@ def create_window(app, loop, bridge=None):
                 return
             if self.attachment is not None:
                 self.set_state("ready", tr(
-                    "Local tools use their own file picker; remove the chat attachment first.",
-                    "Yerel araçlar kendi dosya seçicisini kullanır; önce sohbet ekini kaldır.",
-                    "Lokale Werkzeuge verwenden einen eigenen Dateidialog; zuerst den Chat-Anhang entfernen."))
+                    "Remove the chat attachment before using a local tool.",
+                    "Yerel bir araç kullanmadan önce sohbet ekini kaldırın.",
+                    "Vor der Nutzung eines lokalen Werkzeugs den Chat-Anhang entfernen."))
                 return
             try:
-                if self.active_profile().based_on_mode != "LOCAL_ONLY":
+                profile = self.active_profile()
+                if profile.state != "active" or profile.based_on_mode != "LOCAL_ONLY":
                     raise Hold("local_task_mode_denied")
             except Hold as exc:
                 self.set_state("ready", str(exc))
+                return
+            if action == "local_package_status":
+                try:
+                    summary = local_actions.package_status(self.market.cards(), tr)
+                except Hold:
+                    self.status.set_text(tr(
+                        "Could not read the local AI Market registry.",
+                        "Yerel Yapay Zeka Pazarı kayıtları okunamadı.",
+                        "Das lokale KI-Markt-Register konnte nicht gelesen werden."))
+                    return
+                self.entry.set_text("")
+                self.bubble("You", text)
+                self.bubble(tr("AI Market", "Yapay Zeka Pazarı", "KI-Markt"), summary)
+                self.entry.grab_focus()
+                self.status.set_text(tr("Local package status shown.", "Yerel paket durumu gösterildi.",
+                                        "Lokaler Paketstatus angezeigt."))
                 return
             if action == "transcribe_recording":
                 opened = self.transcribe_recording()

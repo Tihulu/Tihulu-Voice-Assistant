@@ -18,6 +18,12 @@ has scoped independent test evidence; physical owner acceptance and
 release gates remain separate. Do not use an experimental branch as a
 stable installer.
 
+In the native desktop Chat, select **Local Only** and type **Show local package status**
+to see how many local speech-recognition models, language models, and voices AI Market
+has recorded in each lifecycle state. The summary also gives the count marked installed.
+It works offline without a connected model. Turkish and German users can type
+**Yerel paket durumunu göster** or **Zeige den lokalen Paketstatus**.
+
 ## Development areas
 
 | Area | Design / tracking |
