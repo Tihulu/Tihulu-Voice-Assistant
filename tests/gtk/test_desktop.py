@@ -3691,6 +3691,30 @@ class ActivityBoardTests(DesktopTests):
             else:
                 announce.assert_not_called()
 
+    def test_stop_after_completion_does_not_change_the_verdict(self):
+        ui = self.ui
+        for expected in ("done", "failed"):
+            with self.subTest(expected=expected), patch.object(ui.status, "announce", create=True) as announce:
+                async def complete(_epoch):
+                    if expected == "failed":
+                        raise Hold("fixture_failure")
+
+                ui.submit(complete)
+                task, task_id = ui.session.active, ui.active_task
+                before_stop = []
+
+                def stop_before_done_callback():
+                    before_stop.append((task.done(), ui.busy))
+                    ui.hard_stop()
+                    before_stop.append(ui.stage)
+
+                self.loop.call_soon(stop_before_done_callback)
+                self.until(lambda: not ui.busy)
+                self.assertEqual(before_stop, [(True, True), "ready"])
+                self.assertEqual(ui.board.get(task_id).state, expected)
+                self.assertEqual(ui.status.get_text(), "Ready")
+                announce.assert_not_called()
+
     def test_model_discovery_does_not_reuse_previous_chat_label(self):
         self.connect_model()
         self.text("naber nasilsin")
