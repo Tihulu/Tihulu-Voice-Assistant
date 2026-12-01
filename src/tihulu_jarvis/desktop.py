@@ -2512,8 +2512,12 @@ def create_window(app, loop, bridge=None):
             # display lifetimes only, not a filesystem or background task grant.
             if self.closing or self.result_watch is not None:
                 return
-            if not (self.attachment is not None or self.research_folder is not None or self.model_scan_result is not None
-                    or (hasattr(self, "chat_files") and self.chat_files.folder is not None)):
+            def retained():
+                return (self.attachment is not None or self.research_folder is not None
+                        or self.model_scan_result is not None
+                        or (hasattr(self, "chat_files") and self.chat_files.folder is not None)
+                        or (hasattr(self, "analysis") and self.analysis.last is not None))
+            if not retained():
                 return
             def tick():
                 self.refresh_attachment_scope()
@@ -2521,9 +2525,10 @@ def create_window(app, loop, bridge=None):
                 self.refresh_model_scan()
                 if hasattr(self, "chat_files"):
                     self.chat_files.refresh()
+                if hasattr(self, "analysis"):
+                    self.analysis.refresh_result_scope()
                 self.refresh_local_stop()
-                if (self.attachment is None and self.research_folder is None and self.model_scan_result is None
-                        and (not hasattr(self, "chat_files") or self.chat_files.folder is None)):
+                if not retained():
                     self.result_watch = None
                     return False
                 return True

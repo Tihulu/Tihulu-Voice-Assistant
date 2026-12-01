@@ -41,8 +41,16 @@ class AnalysisView:
             "Yerel CSV analiz et", "Lokale CSV analysieren"), self.choose)
         self.result_actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         (result_parent if result_parent is not None else parent).append(self.result_actions)
-        self.result_actions.append(Gtk.Label(label=tr("Latest result", "Son sonuç",
-            "Letztes Ergebnis"), xalign=0))
+        self.view_selector = Gtk.ComboBoxText()
+        view_label = Gtk.Label.new_with_mnemonic(tr("Result _view", "Sonuç _görünümü", "Ergebnis_ansicht"))
+        view_label.set_xalign(0)
+        view_label.set_mnemonic_widget(self.view_selector)
+        self.view_selector.set_tooltip_text(tr(
+            "Choose a chart for recoloring or export. You can also type or say “Select view two”.",
+            "Renklendirmek veya dışa aktarmak için bir grafik seç. “İki numaralı görünümü seç” de diyebilir veya yazabilirsin.",
+            "Diagramm zum Umfärben oder Exportieren wählen. Du kannst auch „Ansicht zwei auswählen“ sagen oder eingeben."))
+        self.result_actions.append(view_label)
+        self.result_actions.append(self.view_selector)
         result_row = Gtk.Box(spacing=6)
         self.color = Gtk.ComboBoxText()
         color_label = Gtk.Label.new_with_mnemonic(tr("Line _color", "Çizgi _rengi", "Linien_farbe"))
@@ -81,6 +89,9 @@ class AnalysisView:
             "Export last result", "Son sonucu dışa aktar", "Letztes Ergebnis exportieren"),
             self.choose_export)
         self.export_button.set_halign(Gtk.Align.START)
+        self.latest_labels = self.recolor_button.get_label(), self.export_button.get_label()
+        self.view_selector.connect("changed", self._target_changed)
+        self._clear_choices()
         self.note = Gtk.Label(xalign=0, wrap=True)
         parent.append(self.note)
         self.note.set_text(tr(
@@ -88,6 +99,27 @@ class AnalysisView:
             "Yerel analiz · time_s,temperature_c · model gerekmez",
             "Lokale Analyse · time_s,temperature_c · kein Modell erforderlich"))
         self.refresh()
+
+    def _clear_choices(self):
+        self.view_selector.remove_all()
+        self.view_selector.append("latest", self.tr("Latest result", "Son sonuç", "Letztes Ergebnis"))
+        self.view_selector.set_active_id("latest")
+
+    def _target_changed(self, selector):
+        number = selector.get_active()  # Index zero follows the latest result.
+        recolor, export = self.latest_labels
+        if number > 0:
+            recolor = self.tr("Recolor view %d", "%d. görünümü renklendir",
+                              "Ansicht %d umfärben") % number
+            export = self.tr("Export view %d", "%d. görünümü dışa aktar",
+                             "Ansicht %d exportieren") % number
+        self.recolor_button.set_label(recolor)
+        self.export_button.set_label(export)
+
+    @property
+    def target(self):
+        choice = self.view_selector.get_active_id()
+        return self.last if choice == "latest" else choice
 
     @staticmethod
     def _read_allowed(live):
@@ -150,6 +182,7 @@ class AnalysisView:
         if self.review_watch is not None:
             self.dialog.set_response_sensitive(self.Gtk.ResponseType.ACCEPT, not self.ui.busy)
         self.result_actions.set_visible(self.last is not None)
+        self.view_selector.set_sensitive(enabled and self.last is not None)
         self.color.set_sensitive(enabled and self.last is not None)
         self.recolor_button.set_sensitive(enabled and self.last is not None)
         self.export_button.set_sensitive(enabled and self.last is not None)
@@ -188,7 +221,13 @@ class AnalysisView:
             if row.get_parent() is self.ui.log:
                 self.ui.log.remove(row)
         self.rows.clear()
+        self._clear_choices()
         self.refresh()
+
+    def refresh_result_scope(self):
+        if self.last is not None and not self._read_allowed(self.live_policy):
+            self.reset()
+            self.ui.refresh()
 
     def choose(self, *, language=None, speak=False):
         if self.ui.busy or self.dialog is not None or self.ui.owned_picker is not None or self.controller.busy:
@@ -347,7 +386,7 @@ class AnalysisView:
             return
         try:
             context = self._activate()
-            parent = self.last
+            parent = self.target
             self._start(context, "artifact_recolor", parent,
                         lambda color: self.controller.recolor(
                             parent, color=color, language=self.language))
@@ -364,7 +403,20 @@ class AnalysisView:
 
         self.ui.turn_note = self.tr("Local CSV analysis", "Yerel CSV analizi",
                                     "Lokale CSV-Analyse")
+        focus = self.ui.win.get_focus()
+        entry = self.ui.entry
+        editing = focus is entry or (focus is not None and focus.is_ancestor(entry))
         self.ui.submit(run)
+        if editing and self.ui.busy:
+            # submit temporarily disables the entry. Restore its focus only
+            # if the user hasn't moved elsewhere during the computation.
+            displaced = self.ui.win.get_focus()
+            def restore_focus(_task):
+                if (context == self.context and not self.ui.closing and entry.get_mapped()
+                        and entry.get_sensitive() and displaced is not focus
+                        and self.ui.win.get_focus() is displaced):
+                    entry.grab_focus_without_selecting()
+            self.ui.session.active.add_done_callback(restore_focus)
 
     async def _execute(self, epoch, context, action, target, work, color, speak):
         grant = (action, target)
@@ -396,6 +448,7 @@ class AnalysisView:
                     self.grants.discard(("artifact_read", ident))
                 raise
             self.last = ident
+            self.ui.watch_local_results()
         finally:
             with self.lock:
                 self.grants.discard(grant)
@@ -482,6 +535,16 @@ class AnalysisView:
             checkpoint()
         self.ui.session.check(epoch)
         authorized()
+        if intent.action == "select":
+            number = intent.view_number
+            if not 1 <= number <= len(self.rows):
+                self.ui.turn_outcome = self.tr("View %d is not displayed.",
+                    "%d. görünüm gösterilmiyor.", "Ansicht %d wird nicht angezeigt.") % number
+                return
+            self.view_selector.set_active_id(self.rows[number - 1].artifact_id)
+            self.ui.turn_outcome = self.tr("View %d selected.", "%d. görünüm seçildi.",
+                                           "Ansicht %d ausgewählt.") % number
+            return
         if intent.action == "analyze":
             # Open the picker only after the existing turn is drained.
             self.pending = (epoch, context, intent.language)
@@ -490,14 +553,15 @@ class AnalysisView:
             return
         if intent.action != "recolor" or self.last is None:
             raise Hold("analysis_artifact_not_found")
-        if sum(row.is_original_chart for row in self.rows) > 1:
-            self.ui.turn_outcome = self.tr(
-                "Which chart do you mean? To change the latest one, choose a color and use Recolor last chart.",
-                "Hangi grafiği kastediyorsun? Son grafik için bir renk seç ve Son grafiği renklendir düğmesini kullan.",
-                "Welches Diagramm ist gemeint? Für das letzte eine Farbe wählen und Letztes Diagramm umfärben verwenden.")
-            return
-        parent = self.last
         self.color.set_active_id(intent.color)
+        if self.view_selector.get_active() == 0 and sum(row.is_original_chart for row in self.rows) > 1:
+            choices = ", ".join(str(n) for n in range(1, len(self.rows) + 1))
+            self.ui.turn_outcome = self.tr(
+                "Which chart? Choose a result view (%s), then press Recolor.",
+                "Hangi grafik? Bir sonuç görünümü seç (%s), ardından renklendirme düğmesine bas.",
+                "Welches Diagramm? Ergebnisansicht wählen (%s), dann auf Umfärben drücken.") % choices
+            return
+        parent = self.target
         await self._execute(epoch, context, "artifact_recolor", parent,
             lambda color: self.controller.recolor(
                 parent, color=color, language=intent.language), intent.color, True)
@@ -527,7 +591,7 @@ class AnalysisView:
         """A local save dialog grants one destination, never an overwrite."""
         if self.ui.busy or self.dialog is not None or self.ui.owned_picker is not None or self.last is None:
             return
-        context, ident = self.context, self.last
+        context, ident = self.context, self.target
         kind = self.export_format.get_active_id()
         try:
             self._export_policy(context, ident)
@@ -622,6 +686,14 @@ class AnalysisView:
         box.add_css_class("assistant")
         box.artifact_id = artifact.id
         box.is_original_chart = artifact.parent_id is None
+        view_name = self.tr("View %d", "%d. görünüm", "Ansicht %d") % (len(self.rows) + 1)
+        heading = view_name
+        if artifact.parent_id is not None:
+            for number, row in enumerate(self.rows, 1):
+                if row.artifact_id == artifact.parent_id:
+                    heading += self.tr(" · Recolored from view %d", " · %d. görünümden renklendirildi",
+                                       " · Umgefärbt aus Ansicht %d") % number
+                    break
         label = Gtk.Label(label="JARVIS · " + artifact.summary, xalign=0,
                           selectable=True, wrap=True)
         box.append(label)
@@ -662,7 +734,8 @@ class AnalysisView:
         box.append(table)
         name = self.tr("Temperature samples · view %d", "Sıcaklık ölçümleri · görünüm %d",
                        "Temperaturmesswerte · Ansicht %d") % (len(self.rows) + 1)
-        box.append(Gtk.Label(label=name, xalign=0))
+        box.append(Gtk.Label(label=heading + " · " + self.tr("Temperature samples",
+            "Sıcaklık ölçümleri", "Temperaturmesswerte"), xalign=0, wrap=True))
         box.append(sample_table(series.points, name, (
             self.tr("Time (s)", "Zaman (s)", "Zeit (s)"),
             self.tr("Temperature (°C)", "Sıcaklık (°C)", "Temperatur (°C)"),
@@ -671,4 +744,5 @@ class AnalysisView:
         # model on a later text turn. No implicit disclosure or export.
         self.ui.log.append(box)
         self.rows.append(box)
+        self.view_selector.append(artifact.id, view_name)
         self.GLib.idle_add(self.ui.bottom)

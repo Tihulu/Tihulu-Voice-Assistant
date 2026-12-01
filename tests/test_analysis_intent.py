@@ -17,6 +17,9 @@ class IntentTests(unittest.TestCase):
             "Make the chart purple": Intent("recolor", "en", "purple"),
             "Grafiği mor yap": Intent("recolor", "tr", "purple"),
             "Färbe das Diagramm lila": Intent("recolor", "de", "purple"),
+            "Select view 16": Intent("select", "en", view_number=16),
+            "İki numaralı görünümü seç": Intent("select", "tr", view_number=2),
+            "Ansicht zwei auswählen": Intent("select", "de", view_number=2),
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
@@ -25,7 +28,8 @@ class IntentTests(unittest.TestCase):
     def test_not_accidental_chat_or_compound_commands(self):
         for text in ('"Analyze this file"', "Analyze this file?",
                      "Explain 'analyze this file'", "Analyze this file and delete it",
-                     "Grafiği yeşil yap sonra sil", "Analyze /private/example.csv"):
+                     "Grafiği yeşil yap sonra sil", "Analyze /private/example.csv",
+                     "Select view 17", "Select view 0", "Select view 1 and export it"):
             self.assertIsNone(direct(text), text)
 
     def test_explicit_prefix(self):
@@ -41,6 +45,7 @@ class IntentTests(unittest.TestCase):
     def test_untrusted_proposals_rejected(self):
         for raw in ('{"action":"analyze","path":"/private"}',
                     '{"action":"recolor","artifact_id":"other","color":"blue"}',
+                    '{"action":"select","view_number":1}',
                     '{"action":"shell"}', '{"action":"recolor","color":["blue"]}',
                     '{"action":"recolor","color":"red"}',
                     '{"action":"analyze","action":"recolor"}',
