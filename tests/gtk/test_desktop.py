@@ -3638,6 +3638,29 @@ class ReconnectTests(DesktopFixture):
                         self.assertNotIn(answer, ui.growing)
                 self.click(ui.end)
 
+    def test_second_delta_cleanup_preserves_same_row_rollback_during_native_write(self):
+        self.connect_model()
+        ui, extend = self.ui, self.ui.extend
+        notified = []
+        def fail(label):
+            def rollback(widget, _property):
+                widget.disconnect(handler)
+                notified.append((widget.get_text(), ui.growing[widget]))
+                extend(widget, "JARVIS", "Mer", replace=True)
+            handler = label.connect("notify::label", rollback)
+            extend(label, "JARVIS", "haba!")
+            raise RuntimeError("observer failed")
+
+        answer = self.fail_on_second_delta(fail)
+        self.assertEqual(notified, [("JARVIS\nMerhaba!", "Merhaba!")])
+        self.assertIs(answer, ui.log.get_last_child())
+        self.assertEqual(answer.get_text(), "JARVIS\nMer")
+        self.assertEqual(ui.growing[answer], "Mer")
+        self.assertEqual(ui.status.get_text(), "Local operation failed")
+        self.click(ui.end)
+        self.assertEqual(self.bubbles(), [])
+        self.assertFalse(ui.growing)
+
     def test_written_post_does_not_recover_a_foreign_unsent_turn_from_its_observer(self):
         ui = self.ui
         self.connect_model()

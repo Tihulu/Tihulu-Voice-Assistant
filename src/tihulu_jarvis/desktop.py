@@ -8,8 +8,7 @@ import os
 import time
 from threading import Event
 from contextlib import contextmanager
-from dataclasses import replace
-from io import StringIO
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import (a11y, agents, attachments, catalog_sources, files, keys, queries,
@@ -69,6 +68,13 @@ LOOK = (".workspace {padding:20px;} .hero {font-size:24px;font-weight:bold;}"
 # suite showed as a four-fold slowdown.
 BUSY_TICK_MS = 12
 IDLE_TICK_MS = 40
+
+
+@dataclass(slots=True, eq=False)
+class _ReplyWriter:
+    """A typed turn's claim on its answer row, without retaining its text."""
+    awaiting_append: bool = False
+    shown_chars: int = 0
 
 
 class _TypedComposer:
@@ -4159,9 +4165,10 @@ def create_window(app, loop, bridge=None):
                 finally:
                     self.ended_rows = None
 
-        def bubble(self,speaker,text):
+        def bubble(self,speaker,text,*,writer=None):
             label=Gtk.Label(label=speaker+"\n"+text,xalign=0,selectable=True,wrap=True)
             # A message that grows keeps its own bounded text here.
+            label._reply_writer = writer
             self.growing[label]=text
             label.add_css_class("message")
             label.add_css_class("user" if speaker=="You" else "assistant")
@@ -4179,6 +4186,14 @@ def create_window(app, loop, bridge=None):
             """Grow one message label with the text actually received."""
             if not isinstance(piece,str) or not piece:
                 return
+            writer = getattr(label, "_reply_writer", None)
+            if writer is not None:
+                # Only grow's next append is its write. Consume the claim before
+                # GTK can notify: a nested write takes the row even for equal text.
+                if replace or not writer.awaiting_append:
+                    label._reply_writer = writer = None
+                else:
+                    writer.awaiting_append = False
             grown = piece if replace else self.growing.get(label,"")+piece
             if len(grown) > STREAM_CAP:
                 # A cap is a reason, never a silent truncation of a reply.
@@ -4187,6 +4202,8 @@ def create_window(app, loop, bridge=None):
                 return
             self.growing[label]=grown
             label.set_text(speaker+"\n"+grown)
+            if writer is not None and label._reply_writer is writer and self.growing.get(label) is grown:
+                writer.shown_chars = len(grown)
 
         def toggle_mute(self, *_):
             """Suppress audio output while every reply is still shown.
@@ -4552,19 +4569,18 @@ def create_window(app, loop, bridge=None):
                 check_input(None)
                 self.set_state("thinking")
                 check_input(None)
-                answer=self.bubble("JARVIS","")
+                writer = _ReplyWriter()
+                answer=self.bubble("JARVIS","",writer=writer)
                 check_input(None)
                 receiving_deltas = True
-                delta_text = StringIO()
-                shown_chars = 0
                 def grow(piece):
-                    nonlocal shown_chars
-                    if receiving_deltas and epoch == self.session.epoch and isinstance(piece, str) and piece:
-                        room = STREAM_CAP - delta_text.tell()
-                        delta_text.write(piece[:room])
-                        self.extend(answer,"JARVIS",piece)
-                        if len(piece) <= room:
-                            shown_chars = delta_text.tell()
+                    if (receiving_deltas and epoch == self.session.epoch and answer._reply_writer is writer
+                            and isinstance(piece, str) and piece):
+                        writer.awaiting_append = True
+                        try:
+                            self.extend(answer,"JARVIS",piece)
+                        finally:
+                            writer.awaiting_append = False
                 try:
                     try:
                         result,_=await self.session.reply(text,backend,
@@ -4581,17 +4597,16 @@ def create_window(app, loop, bridge=None):
                     # rejected turn must not retain a partial assistant reply.
                     placeholder = "JARVIS\n"
                     def discard_partial():
-                        # The observer can fail on either side of the GTK write.
-                        # A shortened label or growth adopted by another update
-                        # is not this turn's partial, even on the same widget.
-                        streamed = delta_text.getvalue()
-                        owned = (streamed[:shown_chars], streamed)
-                        if self.growing.get(answer) not in owned:
+                        if answer._reply_writer is not writer:
                             return False
-                        del self.growing[answer]
+                        partial = self.growing.pop(answer, None)
+                        if partial is None or answer.get_parent() != self.log:
+                            return False
+                        # A direct label edit can also leave our tracker intact.
+                        # At the cap or a failing setter the display may lag it.
                         visible = answer.get_text()
-                        if (answer.get_parent() != self.log or not visible.startswith(placeholder)
-                                or visible[len(placeholder):] not in owned):
+                        if (not visible.startswith(placeholder)
+                                or visible[len(placeholder):] not in (partial, partial[:writer.shown_chars])):
                             return False
                         if visible != placeholder:
                             answer.set_text(placeholder)
@@ -4602,8 +4617,8 @@ def create_window(app, loop, bridge=None):
                     if unwritten and isinstance(exc, UnsentTurn):
                         # The first stream supplied no deltas. A nonempty or
                         # replaced label here belongs to another UI update.
-                        cleared = (answer.get_parent() == self.log and answer.get_text() == placeholder
-                                   and self.growing.get(answer) == "")
+                        cleared = (answer._reply_writer is writer and answer.get_parent() == self.log
+                                   and answer.get_text() == placeholder and self.growing.get(answer) == "")
                         if cleared:
                             del self.growing[answer]
                     else:
@@ -4646,11 +4661,14 @@ def create_window(app, loop, bridge=None):
                                         and permitted() and owns_answer(notice)):
                                     answer.announce(notice, Gtk.AccessibleAnnouncementPriority.MEDIUM)
                     raise
+                else:
+                    if item is not None and self.history_attachment_live is None:
+                        self.history_attachment_live = selected_live
+                    if answer._reply_writer is writer:
+                        self.extend(answer,"JARVIS",result,replace=True)
                 finally:
-                    delta_text.close()
-                if item is not None and self.history_attachment_live is None:
-                    self.history_attachment_live = selected_live
-                self.extend(answer,"JARVIS",result,replace=True)
+                    if answer._reply_writer is writer:
+                        answer._reply_writer = None
             self.submit(lambda epoch: _run_typed(run, epoch, turn_key))
 
         def voice(self):
