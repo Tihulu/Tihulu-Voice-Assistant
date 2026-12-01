@@ -63,6 +63,6 @@ The native worker still owns producer/writer receipt binding and the approved ed
 
 ## Live producer and writer receipts for a paper preview
 
-[Draft #720](https://github.com/Tihulu/Tihulu-Voice-Assistant/pull/720) at `1d54740e2652ef2be6e6e040e79c8ade66c032c0` takes the checked plan, task rows and accepted receipts from the same live Rust sequence. Both accepted attempts, current display authority and the current manuscript revision are required. The PR reports 321 passing workspace tests on Rust 1.96.0. [Checks on this revision](https://github.com/Tihulu/Tihulu-Voice-Assistant/pull/720/checks?sha=1d54740e2652ef2be6e6e040e79c8ade66c032c0).
+[Draft #720](https://github.com/Tihulu/Tihulu-Voice-Assistant/pull/720) at `1d54740e2652ef2be6e6e040e79c8ade66c032c0` takes the checked plan, task rows and accepted receipts from the same live Rust sequence. Both accepted attempts, current display authority and the current manuscript revision are required. The PR reports 321 passing workspace tests on Rust 1.96.0. [All 16 exact-revision CI checks passed](https://github.com/Tihulu/Tihulu-Voice-Assistant/pull/720/checks?sha=1d54740e2652ef2be6e6e040e79c8ade66c032c0), including the Rust fixtures on three toolchains.
 
 The native worker owns the packaged bridge and validation of the measured bytes consumed by the writer. Receipt persistence, an approved edit and the physical Orca walkthrough remain open. [Coordination and physical test request](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/79#issuecomment-7301838349).
