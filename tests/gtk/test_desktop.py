@@ -4297,6 +4297,30 @@ class QuickStopTests(DesktopTests):
         self.assertFalse(self.ui.quick_stop.get_sensitive())
         self.assertEqual(self.ui.session.history, ())
 
+    def test_tab_reaches_header_stop_after_reflow(self):
+        self.connect_model()
+        self.backend.hold_chat = True
+        self.ui.entry.set_text("naber nasilsin")
+        self.click(self.ui.send)
+        self.until(lambda: self.backend.chat_entered)
+        minimum = self.ui.win.measure(Gtk.Orientation.HORIZONTAL, -1).minimum
+        self.assertLessEqual(minimum, 640)
+        self.ui.win.set_default_size(640, 900)
+        self.until(lambda: self.ui.win.get_width() == 640)
+        header = self.ui.win.get_child().get_first_child()
+        note = self.ui.topbar_note
+        stop = self.ui.quick_stop
+        _, note_y = note.translate_coordinates(header, 0, 0)
+        stop_x, stop_y = stop.translate_coordinates(header, 0, 0)
+        self.assertGreater(note_y, stop_y)
+        self.assertLessEqual(stop_x + stop.get_width(), header.get_width())
+        self.assertTrue(header.child_focus(Gtk.DirectionType.TAB_FORWARD))
+        self.assertIs(self.ui.win.get_focus(), stop)
+        self.assertTrue(stop.activate())
+        self.until(lambda: self.backend.chat_cancelled)
+        self.backend.chat_release.set()
+        self.until(lambda: not self.ui.busy)
+
     def test_both_stops_share_one_state(self):
         self.connect_model()
         self.backend.hold_chat = True
