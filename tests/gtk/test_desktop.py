@@ -5141,25 +5141,83 @@ class LocalAnalysisTests(DesktopFixture):
         self.until(lambda: ui.win.get_child().get_first_child().get_orientation() == Gtk.Orientation.VERTICAL)
         ui.win.set_default_size(320, 640)
         export = ui.analysis.export_button
-        self.until(lambda: export.get_parent().get_orientation() == Gtk.Orientation.VERTICAL)
+        # A box can acquire its new orientation before GTK has allocated the
+        # button below the selector. Use their rendered positions instead.
+        selector = ui.analysis.export_format
+        self.until(lambda: export.translate_coordinates(selector, 0, 0)[1] >= selector.get_height()
+                   and selector.get_height() > 0 and ui.win.get_height() <= 640)
         self.assertIs(ui.win.get_focus(), original_focus)
         horizontal = page.get_hadjustment()
         self.assertLessEqual(horizontal.get_upper(), horizontal.get_page_size() + 1)
         vertical = page.get_vadjustment()
+        viewport = page.get_child()
         def export_in_view():
-            y = export.translate_coordinates(page, 0, 0)[1]
-            return y >= 0 and y + export.get_height() <= page.get_height()
+            ok, bounds = export.compute_bounds(viewport)
+            return (ok and bounds.get_y() >= 0
+                    and bounds.get_y() + bounds.get_height() <= viewport.get_height())
 
+        ui.page_menu.grab_focus()
         vertical.set_value(0)
-        self.until(lambda: not export_in_view())
+        # Check the offscreen precondition on consecutive rendered frames;
+        # resize and scrolling both update the adjustment asynchronously.
+        clock = page.get_frame_clock()
+        samples = deque(maxlen=3)
+        def settled_above_export():
+            page.queue_draw()
+            frame = clock.get_frame_counter()
+            if not samples or samples[-1][0] != frame:
+                samples.append((frame, export.translate_coordinates(page, 0, 0),
+                                page.get_height(), vertical.get_value(), vertical.get_upper()))
+            return (len(samples) >= 3 and samples[-1][1:] == samples[-2][1:] == samples[-3][1:]
+                    and vertical.get_value() == 0 and not export_in_view())
+
+        self.until(settled_above_export)
         self.assertTrue(export.grab_focus())
-        self.until(export_in_view)
+        try:
+            self.until(export_in_view)
+        except AssertionError as error:
+            _, bounds = export.compute_bounds(viewport)
+            self.fail(f"{error}; window={ui.win.get_width()}x{ui.win.get_height()}, "
+                      f"viewport={viewport.get_width()}x{viewport.get_height()}, "
+                      f"focus={ui.win.get_focus()}, export={bounds.get_x(), bounds.get_y(), bounds.get_width(), bounds.get_height()}, "
+                      f"scroll={vertical.get_value(), vertical.get_page_size(), vertical.get_upper()}")
         self.assertGreater(vertical.get_value(), 0)
         self.assertEqual(ui.entry.get_text(), "Unsent temperature question")
         self.assertEqual(ui.analysis.last, artifact.id)
         ui.win.set_default_size(1000, 800)
         self.until(lambda: export.get_parent().get_orientation() == Gtk.Orientation.HORIZONTAL)
         self.assertIs(ui.win.get_focus(), export)
+
+    def test_doubled_text_leaves_room_for_the_chat_at_320_pixels(self):
+        ui = self.ui
+        display = ui.win.get_display()
+        enlarged = Gtk.CssProvider()
+        enlarged.load_from_data(b"* {font-size:22pt;} .hero {font-size:48px;}")
+        Gtk.StyleContext.add_provider_for_display(display, enlarged, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+        self.addCleanup(Gtk.StyleContext.remove_provider_for_display, display, enlarged)
+        self.analyze()
+        header = ui.win.get_child().get_first_child()
+        ui.win.set_default_size(640, 1000)
+        self.until(lambda: header.get_orientation() == Gtk.Orientation.VERTICAL)
+        ui.win.set_default_size(480, 1000)
+        self.until(lambda: ui.win.get_width() <= 480)
+        self.assertLessEqual(ui.win.measure(Gtk.Orientation.HORIZONTAL, -1).minimum, 320)
+        ui.win.set_default_size(320, 1000)
+        self.until(lambda: ui.win.get_width() <= 320)
+        self.assertLessEqual(ui.win.get_height(), 1000)
+        self.assertEqual(header.get_orientation(), Gtk.Orientation.VERTICAL)
+        for label in (ui.queue_note, ui.topbar_note):
+            self.assertTrue(label.get_mapped())
+            text_width, text_height = label.get_layout().get_pixel_size()
+            self.assertLessEqual(text_width, label.get_width())
+            self.assertLessEqual(text_height, label.get_height())
+        page = ui.stack.get_visible_child()
+        horizontal = page.get_hadjustment()
+        self.assertLessEqual(horizontal.get_upper(), horizontal.get_page_size() + 1)
+        self.assertGreater(page.get_height(), ui.analysis.export_button.get_height())
+        ui.stack.set_visible_child_name("models")
+        self.assertLessEqual(ui.page_menu.measure(Gtk.Orientation.HORIZONTAL, -1).minimum, 304)
+        ui.stack.set_visible_child_name("conversation")
 
     def test_hard_stop_removes_local_results(self):
         result = self.analyze()

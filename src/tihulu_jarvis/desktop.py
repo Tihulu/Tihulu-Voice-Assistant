@@ -55,6 +55,7 @@ def accessible_name(widget, text):
 
 
 LOOK = (".workspace {padding:20px;} .hero {font-size:24px;font-weight:bold;}"
+        " .workspace.narrow {padding:8px;}"
         " .receipt {padding:6px 10px;border-radius:8px;background:alpha(currentColor,.05);}"
         " .badge {color:#40ae96;font-weight:bold;} .message {padding:10px 14px;"
         "border-radius:12px;background:alpha(currentColor,.07);}"
@@ -246,6 +247,8 @@ def create_window(app, loop, bridge=None):
             root.append(self.state_row)
             self.stack = Gtk.Stack(vexpand=True)
             self.page_menu = Gtk.MenuButton(halign=Gtk.Align.START, visible=False)
+            if hasattr(self.page_menu, "set_can_shrink"):
+                self.page_menu.set_can_shrink(True)
             root.append(self.page_menu)
             workspace = Gtk.Box(spacing=12, vexpand=True)
             root.append(workspace)
@@ -268,6 +271,7 @@ def create_window(app, loop, bridge=None):
                 "Connect local model", "Yerel model bağla", "Lokales Modell verbinden"),
                 lambda: self.stack.set_visible_child_name("models"))
             self.setup_connect.set_halign(Gtk.Align.START)
+            self.setup_connect.get_child().set_wrap(True)
             self.log = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             self.scroll = Gtk.ScrolledWindow(vexpand=True, min_content_height=120)
             self.scroll.set_child(self.log)
@@ -489,12 +493,12 @@ def create_window(app, loop, bridge=None):
             self.analysis = AnalysisView(self, toolbox, Gtk, GLib, tr, lang,
                                          result_parent=self.result_actions_slot)
             self.chat_files = ChatFiles(self, toolbox, self.result_actions_slot, Gtk, tr)
-            self.bind_responsive_layout(nav_scroll, top, connection, queue_controls, chat,
+            self.bind_responsive_layout(nav_scroll, top, connection, (title, local), queue_controls, chat,
                                         (send_actions, entryrow, *self.analysis.action_rows))
             self.refresh()
             self.win.present()
 
-        def bind_responsive_layout(self, nav_scroll, header, connection, queue_controls, chat, chat_rows):
+        def bind_responsive_layout(self, nav_scroll, header, connection, badges, queue_controls, chat, chat_rows):
             from gi.repository import Gio
 
             stack, menu = self.stack, self.page_menu
@@ -519,12 +523,28 @@ def create_window(app, loop, bridge=None):
                 # active font and language, excluding the workspace padding.
                 horizontal = Gtk.Orientation.HORIZONTAL
                 sidebar_width = self.navigation.measure(horizontal, -1).minimum
-                padding = self.win.get_child().get_style_context().get_padding()
+                root = self.win.get_child()
+                title, local = badges
+                title_width = title.measure(horizontal, -1).natural
+                stop_width = self.quick_stop.measure(horizontal, -1).natural
+                tight = width < title_width + stop_width + header.get_spacing()
+                if tight:
+                    root.add_css_class("narrow")
+                else:
+                    root.remove_css_class("narrow")
+                padding = root.get_style_context().get_padding()
                 content_width = width - padding.left - padding.right
+                # The window already carries the app name. If the two badges
+                # cannot share a line, reserve their space for the actual
+                # connection and privacy state rather than a repeated title.
+                badge_width = title_width + local.measure(horizontal, -1).natural
+                titles_fit = not tight or content_width >= badge_width + connection.get_column_spacing()
+                title.get_parent().set_visible(titles_fit)
+                local.set_wrap(not titles_fit)
                 # Stack the queue and stop above the connection details before
                 # the wide header reaches its minimum. Keep the same button
                 # so an active turn can be stopped throughout a resize.
-                header_min = (connection.measure(horizontal, -1).minimum
+                header_min = (max(title_width, connection.measure(horizontal, -1).minimum)
                               + queue_controls.measure(horizontal, -1).minimum
                               + header.get_spacing())
                 narrow_header = content_width < header_min + self.quick_stop.measure(horizontal, -1).minimum

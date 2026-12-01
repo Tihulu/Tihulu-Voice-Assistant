@@ -59,6 +59,7 @@ class AnalysisView:
         result_row.append(self.color)
         self.recolor_button = desktop.button(result_row, tr("Recolor last chart",
             "Son grafiği renklendir", "Letztes Diagramm umfärben"), self.recolor)
+        self.recolor_button.set_halign(Gtk.Align.START)
         export_row = Gtk.Box(spacing=6)
         self.action_rows = (result_row, export_row)
         self.export_format = Gtk.ComboBoxText()
@@ -79,6 +80,7 @@ class AnalysisView:
         self.export_button = desktop.button(export_row, tr(
             "Export last result", "Son sonucu dışa aktar", "Letztes Ergebnis exportieren"),
             self.choose_export)
+        self.export_button.set_halign(Gtk.Align.START)
         self.note = Gtk.Label(xalign=0, wrap=True)
         parent.append(self.note)
         self.note.set_text(tr(
