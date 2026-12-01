@@ -5197,13 +5197,26 @@ class LocalAnalysisTests(DesktopFixture):
         self.addCleanup(Gtk.StyleContext.remove_provider_for_display, display, enlarged)
         self.analyze()
         header = ui.win.get_child().get_first_child()
-        ui.win.set_default_size(640, 1000)
-        self.until(lambda: header.get_orientation() == Gtk.Orientation.VERTICAL)
-        ui.win.set_default_size(480, 1000)
-        self.until(lambda: ui.win.get_width() <= 480)
-        self.assertLessEqual(ui.win.measure(Gtk.Orientation.HORIZONTAL, -1).minimum, 320)
+        # A header orientation change can precede the window's size
+        # notification. Let GTK allocate each intermediate resize before the
+        # next request; only the final 320 px allocation is a requirement.
+        for width in (920, 768, 640, 480):
+            ui.win.set_default_size(width, 1000)
+            samples = deque(maxlen=3)
+            def allocated(widget, clock):
+                samples.append((widget.get_width(), widget.get_height(),
+                                widget.measure(Gtk.Orientation.HORIZONTAL, -1).minimum))
+                return len(samples) < 3 or len(set(samples)) > 1
+            ui.win.add_tick_callback(allocated)
+            self.until(lambda: len(samples) == 3 and len(set(samples)) == 1)
         ui.win.set_default_size(320, 1000)
-        self.until(lambda: ui.win.get_width() <= 320)
+        try:
+            self.until(lambda: ui.win.get_width() == 320 and ui.win.get_height() <= 1000)
+        except AssertionError as error:
+            horizontal = Gtk.Orientation.HORIZONTAL
+            self.fail(f"{error}; requested=320x1000, actual={ui.win.get_width()}x{ui.win.get_height()}, "
+                      f"window minimum={ui.win.measure(horizontal, -1).minimum}, "
+                      f"header minimum={header.measure(horizontal, -1).minimum}")
         self.assertLessEqual(ui.win.get_height(), 1000)
         self.assertEqual(header.get_orientation(), Gtk.Orientation.VERTICAL)
         for label in (ui.queue_note, ui.topbar_note):

@@ -166,7 +166,7 @@ def create_window(app, loop, bridge=None):
     state idleness.
     """
     _, GLib, Gtk = _gtk()
-    from gi.repository import GObject
+    from gi.repository import GObject, Pango
     lang = (locale.getlocale()[0] or "en").split("_")[0]
     def tr(en, tur, de):
         return {"tr":tur, "de":de}.get(lang,en)
@@ -212,10 +212,10 @@ def create_window(app, loop, bridge=None):
                                      column_spacing=14, row_spacing=4, hexpand=True)
             connection.set_can_focus(False)
             top.append(connection)
-            title = Gtk.Label(label="TIHULU JARVIS", xalign=0)
+            title = Gtk.Label(label="TIHULU JARVIS", xalign=0, ellipsize=Pango.EllipsizeMode.END)
             title.add_css_class("hero")
             connection.append(title)
-            local = Gtk.Label(label=tr("LOCAL CONNECTION","YEREL BAĞLANTI","LOKALE VERBINDUNG"))
+            local = Gtk.Label(label=tr("LOCAL CONNECTION","YEREL BAĞLANTI","LOKALE VERBINDUNG"), wrap=True)
             local.add_css_class("badge")
             connection.append(local)
             # The topbar states the active mode, profile, model and privacy
@@ -225,6 +225,7 @@ def create_window(app, loop, bridge=None):
             # A hard stop in the topbar: the same cancellation path as the
             # composer's, reachable without looking for it.
             self.quick_stop = Gtk.Button(label=tr("Hard stop","Tümünü durdur","Alles stoppen"))
+            self.quick_stop.set_halign(Gtk.Align.START)
             self.quick_stop.set_valign(Gtk.Align.START)
             self.quick_stop.add_css_class("badge")
             self.quick_stop.connect("clicked", lambda *_: self.hard_stop())
@@ -280,6 +281,7 @@ def create_window(app, loop, bridge=None):
             chat.append(self.result_actions_slot)
             self.search_panel = Gtk.Expander(label=tr(
                 "Find in conversation", "Sohbette bul", "Im Gespräch suchen"))
+            self.search_panel.get_label_widget().set_wrap(True)
             searchbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             self.search_panel.set_child(searchbox)
             self.search_panel.connect("notify::expanded", lambda *_: self.run_search())
@@ -540,10 +542,10 @@ def create_window(app, loop, bridge=None):
                 badge_width = title_width + local.measure(horizontal, -1).natural
                 titles_fit = not tight or content_width >= badge_width + connection.get_column_spacing()
                 title.get_parent().set_visible(titles_fit)
-                local.set_wrap(not titles_fit)
                 # Stack the queue and stop above the connection details before
                 # the wide header reaches its minimum. Keep the same button
                 # so an active turn can be stopped throughout a resize.
+                queue_controls.set_orientation(Gtk.Orientation.VERTICAL if tight else horizontal)
                 header_min = (max(title_width, connection.measure(horizontal, -1).minimum)
                               + queue_controls.measure(horizontal, -1).minimum
                               + header.get_spacing())
