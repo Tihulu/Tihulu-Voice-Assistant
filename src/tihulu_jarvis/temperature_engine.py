@@ -96,6 +96,12 @@ def analyze_temperature(data: bytes, *, cancelled=lambda: False):
     return result
 
 
+def _tick_label(value):
+    """Keep familiar short labels when they identify the stored float."""
+    short = format(value, ".6g")
+    return short if float(short) == value else repr(value)
+
+
 def render_svg(series: TemperatureSeries, *, color="blue",
                cancelled=lambda: False):
     """Produce a standalone static chart from trusted engine output.
@@ -110,9 +116,28 @@ def render_svg(series: TemperatureSeries, *, color="blue",
         raise Hold("chart_invalid_series")
     x0, x1 = series.points[0][0], series.points[-1][0]
     y0, y1 = series.minimum_c, series.maximum_c
-    # Equal ranges are drawn in the middle; the axes remain labelled.
+    x_labels = [_tick_label(value) for value in (x0, x1)]
+    y_labels = [_tick_label(value) for value in (y0, y1)]
+    # Reserve eight pixels per 12 px monospace character, including sign
+    # and exponent. Leave the ordinary reference chart at its original size.
+    left = max(64, 32 + 8 * max(map(len, y_labels)))
+    right = 604
+    if x0 != x1:
+        right = max(right, left + 8 * sum(map(len, x_labels)) + 8)
+    middle = (left + right) / 2
+    x_ticks = ([(middle, "middle", x_labels[0])] if x0 == x1 else
+               [(left, "start", x_labels[0]), (right, "end", x_labels[1])])
+    y_ticks = ([(149, y_labels[0])] if y0 == y1 else
+               [(254, y_labels[0]), (44, y_labels[1])])
+    x_text = "".join(f'<text x="{x:g}" y="272" text-anchor="{anchor}">{label}</text>'
+                     for x, anchor, label in x_ticks)
+    y_text = "".join(f'<text x="{left - 6}" y="{y}" dy=".35em" text-anchor="end">{label}</text>'
+                     for y, label in y_ticks)
+    tick_marks = "".join(f" M{x:g} 254 v4" for x, _, _ in x_ticks)
+    tick_marks += "".join(f" M{left} {y} h-4" for y, _ in y_ticks)
+
     def project(t, c):
-        x = 64 + 540 * ((t - x0) / (x1 - x0) if x1 != x0 else .5)
+        x = left + (right - left) * ((t - x0) / (x1 - x0) if x1 != x0 else .5)
         y = 254 - 210 * ((c - y0) / (y1 - y0) if y1 != y0 else .5)
         return f"{x:.3f}", f"{y:.3f}"
 
@@ -132,14 +157,11 @@ def render_svg(series: TemperatureSeries, *, color="blue",
         '<rect width="640" height="320" fill="white"/>'
         '<g fill="#111827" font-family="sans-serif" font-size="12">'
         '<text x="320" y="22" text-anchor="middle">Temperature versus time</text>'
-        '<text x="334" y="302" text-anchor="middle">Time (s)</text>'
+        f'<text x="{middle:g}" y="302" text-anchor="middle">Time (s)</text>'
         '<text x="14" y="150" transform="rotate(-90 14 150)" '
         'text-anchor="middle">Temperature (°C)</text>'
-        f'<text x="64" y="272">{x0:.6g}</text>'
-        f'<text x="604" y="272" text-anchor="end">{x1:.6g}</text>'
-        f'<text x="58" y="254" text-anchor="end">{y0:.6g}</text>'
-        f'<text x="58" y="44" text-anchor="end">{y1:.6g}</text>'
-        '</g><path d="M64 44 V254 H604" stroke="#374151" fill="none"/>'
+        f'<g font-family="monospace">{x_text}{y_text}</g></g>'
+        f'<path d="M{left} 44 V254 H{right}{tick_marks}" stroke="#374151" fill="none"/>'
         f'<polyline points="{line}" stroke="{stroke}" stroke-width="2" fill="none"/>'
         f'{"".join(markers)}</svg>'
     )

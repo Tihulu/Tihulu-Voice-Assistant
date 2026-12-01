@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Synthetic fixtures only; no credentials, user files, models or devices."""
 import hashlib
+import math
 import unittest
 import xml.etree.ElementTree as ET
 from unittest.mock import patch
@@ -13,6 +14,11 @@ from tihulu_jarvis.voice.m1 import Hold
 HEADER = b"time_s,temperature_c\n"
 FIXTURE = HEADER + b"0,20\n10,22\n20,24\n30,26\n40,28\n"
 NS = {"s": "http://www.w3.org/2000/svg"}
+
+
+def numeric_labels(chart):
+    return [t for t in chart.findall(".//s:text", NS)
+            if t.text and t.text[0] in "-0123456789"]
 
 
 class TemperatureEngineTests(unittest.TestCase):
@@ -105,11 +111,43 @@ class TemperatureEngineTests(unittest.TestCase):
 
     def test_constant_and_single_point(self):
         result = analyze_temperature(HEADER + b"0,20\n1,20\n")
-        line = ET.fromstring(render_svg(result)).find("s:polyline", NS)
+        chart = ET.fromstring(render_svg(result))
+        line = chart.find("s:polyline", NS)
         self.assertEqual(line.attrib["points"], "64.000,149.000 604.000,149.000")
+        ticks = numeric_labels(chart)
+        self.assertEqual([(t.get("y"), t.text) for t in ticks],
+                         [("272", "0"), ("272", "1"), ("149", "20")])
         single = analyze_temperature(HEADER + b"2,20\n")
         self.assertEqual(single.duration_s, 0)
-        self.assertIsNotNone(ET.fromstring(render_svg(single)).find("s:circle", NS))
+        chart = ET.fromstring(render_svg(single))
+        marker = chart.find("s:circle", NS)
+        x_tick, y_tick = numeric_labels(chart)
+        self.assertEqual((x_tick.text, y_tick.text), ("2", "20"))
+        self.assertEqual(x_tick.get("text-anchor"), "middle")
+        self.assertEqual(float(x_tick.get("x")), float(marker.get("cx")))
+        self.assertEqual(float(y_tick.get("y")), float(marker.get("cy")))
+
+    def test_adjacent_values_have_distinct_legible_axis_limits(self):
+        for start in (999_999_999_999.0, -2.2250738585072014e-308):
+            with self.subTest(start=start):
+                end = math.nextafter(start, math.inf)
+                data = HEADER + f"{start},{end}\n{end},{start}\n".encode()
+                chart = ET.fromstring(render_svg(analyze_temperature(data)))
+                x0, x1, y0, y1 = numeric_labels(chart)
+                self.assertEqual([float(t.text) for t in (x0, x1, y0, y1)],
+                                 [start, end, start, end])
+                # The two horizontal labels fit between their anchors, and
+                # vertical labels clear the rotated axis title on the left.
+                self.assertLess(float(x0.get("x")) + len(x0.text) * 8,
+                                float(x1.get("x")) - len(x1.text) * 8)
+                for tick in (y0, y1):
+                    self.assertGreater(float(tick.get("x")) - len(tick.text) * 8, 24)
+                self.assertLess(float(x1.get("x")), 640)
+                first, last = chart.findall("s:circle", NS)
+                self.assertEqual(float(first.get("cx")), float(x0.get("x")))
+                self.assertEqual(float(first.get("cy")), float(y1.get("y")))
+                self.assertEqual(float(last.get("cx")), float(x1.get("x")))
+                self.assertEqual(float(last.get("cy")), float(y0.get("y")))
 
     def test_chart_rejects_markup_and_can_cancel(self):
         result = analyze_temperature(FIXTURE)
