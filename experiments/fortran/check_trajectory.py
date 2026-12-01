@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Check CSV samples from the compiled unit-radius orbit against its analytic solution."""
+import csv
+import math
+import subprocess
+import sys
+
+
+def main(binary):
+    output = subprocess.check_output([binary, "--trajectory"], text=True)
+    reader = csv.DictReader(output.splitlines())
+    assert reader.fieldnames == ["step", "time", "x", "y"]
+    rows = list(reader)
+    steps = [*range(0, 6284, 100), 6283]
+    assert [int(row["step"]) for row in rows] == steps
+    for step, row in zip(steps, rows):
+        time, x, y = (float(row[key]) for key in ("time", "x", "y"))
+        assert time == step * 0.001
+        assert math.hypot(x - math.cos(time), y - math.sin(time)) < 3e-6
+
+    summary = dict(line.split("=", 1) for line in
+                   subprocess.check_output([binary], text=True).splitlines())
+    last = rows[-1]
+    endpoint_error = math.hypot(float(last["x"]) - math.cos(time),
+                                float(last["y"]) - math.sin(time))
+    assert math.isclose(endpoint_error, float(summary["endpoint_error_steps_6283"]), rel_tol=1e-7)
+    print(f'{len(rows)} samples verified; final row: {last}')
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])
