@@ -2530,7 +2530,7 @@ def create_window(app, loop, bridge=None):
                 return (self.attachment is not None or self.research_folder is not None
                         or self.model_scan_result is not None
                         or (hasattr(self, "chat_files") and self.chat_files.folder is not None)
-                         or (hasattr(self, "analysis") and self.analysis.has_results))
+                        or (hasattr(self, "analysis") and self.analysis.has_results))
             if not retained():
                 return
             def tick():
@@ -4109,7 +4109,10 @@ def create_window(app, loop, bridge=None):
                 child=self.log.get_first_child()
                 while child is not None:
                     nxt=child.get_next_sibling()
-                    self.log.remove(child)
+                    # The orbit publisher unlinks its invalidated widget as
+                    # soon as GTK finishes the in-progress parent/map change.
+                    if not getattr(child, "orbit_transition", False):
+                        self.log.remove(child)
                     child=nxt
             self.set_state("stopping" if self.busy else "ready")
 

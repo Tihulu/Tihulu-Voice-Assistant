@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Read-only, session-local GTK presentation of one selected trajectory."""
+from contextlib import contextmanager
+
 from gi.repository import Gtk, Pango
 
 from .temperature_table import sample_table
@@ -9,6 +11,7 @@ def orbit_card(tr, name, selection_id, digest, samples, texture, *, replacing):
     card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     card.add_css_class("message")
     card.selection_id = selection_id
+    card.orbit_transition = False
 
     def label(text):
         card.append(Gtk.Label(label=text, xalign=0, wrap=True, selectable=True,
@@ -21,9 +24,9 @@ def orbit_card(tr, name, selection_id, digest, samples, texture, *, replacing):
     if replacing:
         label(tr("Replaces the previous trajectory card.", "Önceki yörünge kartının yerini alır.",
                  "Ersetzt die vorherige Bahnkarte."))
-    axes = tr("Normalized x position (right) · normalized y position (up) · equal scale",
-              "Normalize x konumu (sağa) · normalize y konumu (yukarı) · eşit ölçek",
-              "Normierte x-Position (rechts) · normierte y-Position (oben) · gleicher Maßstab")
+    axes = tr("Normalized x position (right) · normalized y position (up) · equal scale. Arrows show directions only; no zero is marked.",
+              "Normalize x konumu (sağa) · normalize y konumu (yukarı) · eşit ölçek. Oklar yalnızca yönü gösterir; sıfır işaretli değildir.",
+              "Normierte x-Position (rechts) · normierte y-Position (oben) · gleicher Maßstab. Pfeile zeigen nur Richtungen; kein Nullpunkt ist markiert.")
     picture = Gtk.Picture.new_for_paintable(texture)
     picture.set_content_fit(Gtk.ContentFit.CONTAIN)
     picture.set_size_request(-1, 180)
@@ -38,9 +41,45 @@ def orbit_card(tr, name, selection_id, digest, samples, texture, *, replacing):
                 "Auswahl-ID: %s\nQuell-CSV · SHA-256: %s") % (selection_id, digest)
     details.append(Gtk.Label(label=source, xalign=0, selectable=True, wrap=True,
                              wrap_mode=Pango.WrapMode.WORD_CHAR))
-    details.append(sample_table(samples, methods.get_label(), (
+    table = sample_table(samples, methods.get_label(), (
         tr("Step", "Adım", "Schritt"), tr("Time (normalized)", "Zaman (normalize)", "Zeit (normiert)"),
-        "x", "y")))
+        "x", "y"))
+    details.append(table)
+    card.sample_view = table.get_child()
+    card.picture = picture
     methods.set_child(details)
     card.append(methods)
     return card
+
+
+def release_focus(window, card):
+    focus = window.get_focus()
+    if focus is card or (focus is not None and focus.is_ancestor(card)):
+        window.set_focus(None)
+
+
+@contextmanager
+def changing_card(card):
+    # GtkBox can notify about a parent while still updating the child list.
+    # Deliver property notifications after that native operation returns.
+    # Other synchronous signals (e.g. map) may invalidate the projection
+    # immediately, but the outer owner must finish the structural change.
+    with card.freeze_notify():
+        card.orbit_transition = True
+        try:
+            yield
+        finally:
+            card.orbit_transition = False
+
+
+def discard_card(window, log, card):
+    """Disconnect this projection, including the window's focused descendant."""
+    release_focus(window, card)
+    if card.sample_view.get_model() is not None:
+        card.sample_view.set_model(None)
+    if card.picture.get_paintable() is not None:
+        card.picture.set_paintable(None)
+    if not card.orbit_transition and card.get_parent() is log:
+        with changing_card(card):
+            log.remove(card)
+    release_focus(window, card)

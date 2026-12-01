@@ -6,6 +6,7 @@ all grants; a model cannot call these entry points.
 """
 import asyncio
 import hashlib
+import json
 import time
 from contextvars import copy_context
 from functools import partial
@@ -21,6 +22,39 @@ from .selected_csv import read_selected_csv, selection_identity
 from .temperature_engine import temperature_points
 from .voice import audio
 from .voice.m1 import Hold, SpeechRequest, speech_text
+
+
+_CSV_REASONS = frozenset("""
+    turn_cancelled analysis_cancelled analysis_context_changed analysis_mode_denied
+    no_active_profile analysis_not_authorized csv_selection_not_authorized
+    csv_invalid_selection csv_secure_reader_unavailable csv_not_regular_file
+    csv_invalid_size csv_selection_unreadable csv_selection_changed csv_changed_during_read
+    csv_invalid_number csv_invalid_header csv_invalid_encoding csv_too_many_rows
+    csv_invalid_row csv_trajectory_order csv_trajectory_range csv_time_not_increasing
+    csv_malformed csv_empty chart_render_failed
+""".split())
+
+
+async def _private_csv_turn(operation, fallback, epoch):
+    """Session.active may retain the exception. Keep only a public reason there."""
+    reason = fallback
+    try:
+        await operation(epoch)
+        return
+    except asyncio.CancelledError:
+        reason = None
+    except Hold as exc:
+        if len(exc.args) == 1 and type(exc.args[0]) is str and exc.args[0] in _CSV_REASONS:
+            reason = exc.args[0]
+    except Exception:
+        pass
+    finally:
+        del operation  # Its closure can own the selection and its GTK builder.
+    # Outside the handlers: neither the original traceback nor its context
+    # can reach the bytes, parsed rows, SVG, or an unpublished widget.
+    if reason is None:
+        raise asyncio.CancelledError
+    raise Hold(reason)
 
 
 class AnalysisView:
@@ -40,6 +74,7 @@ class AnalysisView:
         self.controller = ac.AnalysisController(self.authorized)
         self.last = None
         self.orbit_card = None
+        self._orbit_candidate = None
         self.pending = None
         self.rows = []
         row = Gtk.Box(spacing=6)
@@ -221,19 +256,23 @@ class AnalysisView:
         self._drop_dialog()
         with self.lock:
             self.grants = {g for g in self.grants if g[0] == "artifact_read"}
+        self._discard_orbit_candidate()
         self.controller.cancel()
         self.refresh()
 
     def reset(self, *, read_access_lost=False):
         self.pending = None
-        self._drop_dialog()
-        self._clear_orbit()
-        self._clear_manuscript_evidence(read_access_lost=read_access_lost)
+        candidate, self._orbit_candidate = self._orbit_candidate, None
+        previous, self.orbit_card = self.orbit_card, None
         with self.lock:
             self.context = None
             self.live_policy = None
             self.grants.clear()
         self.controller.hard_stop()
+        self._discard_orbit(candidate)
+        self._discard_orbit(previous)
+        self._drop_dialog()
+        self._clear_manuscript_evidence(read_access_lost=read_access_lost)
         self.last = None
         for row in self.rows:
             if row.get_parent() is self.ui.log:
@@ -250,19 +289,29 @@ class AnalysisView:
     def _lineage_readable(self, lineage):
         return all(self.authorized(self.context, "artifact_read", ident) for ident in lineage)
 
-    def _clear_orbit(self):
-        card, self.orbit_card = self.orbit_card, None
+    def _discard_orbit(self, card):
         if card is not None:
+            from .orbit_card import discard_card
             with self.lock:
                 self.grants.discard(("artifact_read", card.selection_id))
-            if card.get_parent() is self.ui.log:
-                self.ui.log.remove(card)
+            discard_card(self.ui.win, self.ui.log, card)
+
+    def _discard_orbit_candidate(self):
+        card, self._orbit_candidate = self._orbit_candidate, None
+        self._discard_orbit(card)
+
+    def _clear_orbit(self):
+        card, self.orbit_card = self.orbit_card, None
+        self._discard_orbit(card)
 
     def refresh_result_scope(self):
-        if self.has_results and not self._read_allowed(self.live_policy):
+        if (self.has_results or self._orbit_candidate is not None) and not self._read_allowed(self.live_policy):
             self.reset(read_access_lost=True)
             self.ui.refresh()
             return
+        if self._orbit_candidate is not None and not self.authorized(
+                self.context, "artifact_read", self._orbit_candidate.selection_id):
+            self._discard_orbit_candidate()
         if self.orbit_card is not None and not self.authorized(
                 self.context, "artifact_read", self.orbit_card.selection_id):
             self._clear_orbit()
@@ -365,7 +414,8 @@ class AnalysisView:
             self._matches(context)
             self._review_file(context, epoch, path, identity, digest, points, language, speak)
 
-        self.ui.submit(run, label=self.tr("Review CSV columns", "CSV sütunlarını incele", "CSV-Spalten prüfen"))
+        self.ui.submit(partial(_private_csv_turn, run, "csv_selection_unreadable"),
+                       label=self.tr("Review CSV columns", "CSV sütunlarını incele", "CSV-Spalten prüfen"))
 
     def _review_file(self, context, epoch, path, identity, digest, points, language, speak):
         from .temperature_table import sample_table
@@ -381,7 +431,11 @@ class AnalysisView:
         dialog.add_button(action, Gtk.ResponseType.ACCEPT)
         dialog.set_default_response(Gtk.ResponseType.CANCEL)
         area = dialog.get_content_area()
-        name = "".join(c if c.isprintable() else "�" for c in Path(path).name)
+        basename = Path(path).name
+        # A filesystem component is bounded. Escape controls and backslashes
+        # injectively for the source label, without displaying a directory.
+        name = json.dumps(basename, ensure_ascii=True) if orbit else "".join(
+            c if c.isprintable() else "�" for c in basename)
         area.append(Gtk.Label(label=name, wrap=True, xalign=0))
         if orbit:
             area.append(Gtk.Label(label=self.tr(
@@ -444,7 +498,8 @@ class AnalysisView:
     def _view_orbit(self, context, path, name, identity, digest):
         from .orbit_card import orbit_card
 
-        grant = ("selected_csv_analysis", path)
+        ident = uuid4().hex
+        grant = ("selected_csv_analysis", (path, ident))
         def allowed():
             return self.authorized(context, *grant)
 
@@ -457,44 +512,102 @@ class AnalysisView:
         async def publish(epoch):
             self.ui.session.check(epoch)
             self._matches(context)
+            previous = self.orbit_card
             with self.lock:
                 self.grants.add(grant)
             try:
                 samples, svg = await self._read_snapshot(path, identity, allowed, prepare)
-                ident = uuid4().hex
                 card = orbit_card(self.tr, name, ident, digest, samples, self._texture(svg),
-                                  replacing=self.orbit_card is not None)
-                # GTK preparation can outlast the grant or the selected file.
-                self.ui.session.check(epoch)
-                self._matches(context)
-                if selection_identity(path, authorized=allowed) != identity:
-                    raise Hold("csv_selection_changed")
-                self._clear_orbit()
-                self.ui.session.check(epoch)
-                if not allowed():
-                    raise Hold("analysis_not_authorized")
-                with self.lock:
-                    self.grants.add(("artifact_read", ident))
-                self.orbit_card = card
-                self.ui.log.append(card)
+                                  replacing=previous is not None)
+                self._replace_orbit(card, previous, epoch, context, path, identity, digest, allowed)
                 self.ui.watch_local_results()
                 self.GLib.idle_add(self.ui.bottom)
             finally:
                 with self.lock:
                     self.grants.discard(grant)
 
-        async def run(epoch):
-            # Session.active retains its terminal exception. Leave private rows
-            # and the unpublished widget out of its traceback on denial.
-            try:
-                await publish(epoch)
-                return
-            except Hold as exc:
-                reason = str(exc)
-            raise Hold(reason)
+        self.ui.submit(partial(_private_csv_turn, publish, "chart_render_failed"),
+                       label=self.tr("View normalized orbit", "Normalize yörüngeyi göster",
+                                     "Normierte Bahn anzeigen"))
 
-        self.ui.submit(run, label=self.tr("View normalized orbit", "Normalize yörüngeyi göster",
-                                          "Normierte Bahn anzeigen"))
+    def _replace_orbit(self, card, previous, epoch, context, path, identity, digest, allowed):
+        """Parent notifications, focus and mapping can all reenter the desktop."""
+        from .orbit_card import changing_card, release_focus
+
+        log = self.ui.log
+        display_grant = ("artifact_read", card.selection_id)
+        detached = False
+
+        def check(*, bytes_too=False):
+            self.ui.session.check(epoch)
+            self._matches(context)
+            if self.orbit_card is not previous or self._orbit_candidate is not card:
+                raise Hold("analysis_context_changed")
+            if not self.authorized(context, *display_grant) or not allowed():
+                raise Hold("analysis_not_authorized")
+            if bytes_too:
+                snapshot = read_selected_csv(path, authorized=allowed, expected_identity=identity)
+                if hashlib.sha256(snapshot.data).hexdigest() != digest:
+                    raise Hold("csv_selection_changed")
+            if selection_identity(path, authorized=allowed) != identity:
+                raise Hold("csv_selection_changed")
+
+        try:
+            if self._orbit_candidate is not None or not allowed():
+                raise Hold("analysis_not_authorized")
+            self._orbit_candidate = card
+            with self.lock:
+                self.grants.add(display_grant)
+            with changing_card(card):
+                card.set_visible(False)
+            check()
+            with changing_card(card):
+                log.append(card)
+            check()
+            if previous is not None:
+                release_focus(self.ui.win, previous)
+                check()
+                if previous.get_parent() is not log:
+                    raise Hold("analysis_context_changed")
+                sibling = previous.get_prev_sibling()
+                detached = True
+                with changing_card(previous):
+                    log.remove(previous)
+            check(bytes_too=True)
+            if card.get_parent() is not log:
+                raise Hold("analysis_context_changed")
+            with changing_card(card):
+                card.set_visible(True)
+            # Confirm bytes as well as metadata after *all* signal-emitting
+            # transitions. From here to the ownership transfer there is no GTK
+            # mutation or yield. A same-size edit need not change coarse stamps.
+            check(bytes_too=True)
+            if (card.get_parent() is not log or not card.get_visible()
+                    or (previous is not None and previous.get_parent() is log)):
+                raise Hold("analysis_context_changed")
+            self._orbit_candidate = None
+            self.orbit_card = card
+            if previous is not None:
+                with self.lock:
+                    self.grants.discard(("artifact_read", previous.selection_id))
+        finally:
+            if self.orbit_card is not card:
+                if self._orbit_candidate is card:
+                    self._orbit_candidate = None
+                self._discard_orbit(card)
+                # The previous snapshot keeps its own read grant until commit.
+                # A nested reset/reselection wins over this rollback.
+                if detached and self.orbit_card is previous and self._orbit_candidate is None:
+                    prior_grant = ("artifact_read", previous.selection_id)
+                    if previous.get_parent() is None and self.authorized(context, *prior_grant):
+                        if sibling is not None and sibling.get_parent() is not log:
+                            sibling = None
+                        with changing_card(previous):
+                            log.insert_child_after(previous, sibling)
+                    if self.orbit_card is previous and not self.authorized(context, *prior_grant):
+                        self._clear_orbit()
+                    elif self.orbit_card is not previous and previous.get_parent() is log:
+                        self._discard_orbit(previous)
 
     def start_selected(self, path, *, language=None, speak=False, identity=None, expected_sha256=None):
         """Start an explicitly authorized local analysis of the selected input."""
