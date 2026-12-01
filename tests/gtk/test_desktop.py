@@ -4391,10 +4391,14 @@ class QueueSummaryTests(ActivityBoardTests):
         self.connect_model()
         self.begin_voice()
         self.until(lambda: "microphone" in queue.get_text())
+        ui.win.set_default_size(480, 1000)
+        self.until(lambda: ui.win.get_width() == 480)
         self.assertLessEqual(header.measure(Gtk.Orientation.HORIZONTAL, -1).minimum, 280)
         ui.win.set_default_size(360, 1000)
         self.until(lambda: ui.win.get_width() == 360)
-        self.assertFalse(queue_on_first_line())
+        self.assertTrue(queue_on_first_line())
+        _, note_y = ui.topbar_note.translate_coordinates(header, 0, 0)
+        self.assertGreaterEqual(note_y, ui.quick_stop.get_height())
         text_width, text_height = queue.get_layout().get_pixel_size()
         self.assertLessEqual(text_width, queue.get_width())
         self.assertLessEqual(text_height, queue.get_height())
@@ -4407,6 +4411,7 @@ class QueueSummaryTests(ActivityBoardTests):
         ui.win.set_default_size(1200, 900)
         self.until(lambda: ui.win.get_width() == 1200)
         self.assertTrue(queue_on_first_line())
+        self.assertEqual(header.get_orientation(), Gtk.Orientation.HORIZONTAL)
 
     def test_a_running_turn_is_counted_with_its_lease(self):
         self.connect_model()

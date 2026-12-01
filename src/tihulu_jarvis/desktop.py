@@ -207,15 +207,14 @@ def create_window(app, loop, bridge=None):
             top = Gtk.Box(spacing=14)
             root.append(top)
             connection = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE,
-                                     min_children_per_line=1, max_children_per_line=4,
+                                     min_children_per_line=1, max_children_per_line=3,
                                      column_spacing=14, row_spacing=4, hexpand=True)
             connection.set_can_focus(False)
             top.append(connection)
-            title = Gtk.Label(label="TIHULU JARVIS", xalign=0, wrap=True)
+            title = Gtk.Label(label="TIHULU JARVIS", xalign=0)
             title.add_css_class("hero")
             connection.append(title)
-            local = Gtk.Label(label=tr("LOCAL CONNECTION","YEREL BAĞLANTI","LOKALE VERBINDUNG"),
-                              wrap=True)
+            local = Gtk.Label(label=tr("LOCAL CONNECTION","YEREL BAĞLANTI","LOKALE VERBINDUNG"))
             local.add_css_class("badge")
             connection.append(local)
             # The topbar states the active mode, profile, model and privacy
@@ -232,11 +231,13 @@ def create_window(app, loop, bridge=None):
             accessible_name(self.quick_stop, tr("Stop everything now",
                                                  "Her şeyi şimdi durdur",
                                                  "Alles sofort stoppen"))
-            top.append(self.quick_stop)
+            queue_controls = Gtk.Box(spacing=14)
+            queue_controls.append(self.quick_stop)
+            top.append(queue_controls)
             # The queue summary counts the tasks this client is actually
             # running; an idle window says idle rather than zero busy.
             self.queue_note = Gtk.Label(xalign=0, wrap=True)
-            connection.append(self.queue_note)
+            queue_controls.append(self.queue_note)
             self.status = Gtk.Label(xalign=0, wrap=True)
             root.append(self.status)
             # The state is stated in words, never in colour alone: a person who
@@ -484,11 +485,11 @@ def create_window(app, loop, bridge=None):
             self.analysis = AnalysisView(self, toolbox, Gtk, GLib, tr, lang,
                                          result_parent=self.result_actions_slot)
             self.chat_files = ChatFiles(self, toolbox, self.result_actions_slot, Gtk, tr)
-            self.bind_page_navigation(nav_scroll)
+            self.bind_responsive_layout(nav_scroll, top, connection, queue_controls)
             self.refresh()
             self.win.present()
 
-        def bind_page_navigation(self, nav_scroll):
+        def bind_responsive_layout(self, nav_scroll, header, connection, queue_controls):
             from gi.repository import Gio
 
             stack, menu = self.stack, self.page_menu
@@ -514,7 +515,19 @@ def create_window(app, loop, bridge=None):
                 horizontal = Gtk.Orientation.HORIZONTAL
                 sidebar_width = self.navigation.measure(horizontal, -1).minimum
                 padding = self.win.get_child().get_style_context().get_padding()
-                available = width - padding.left - padding.right - stack.get_parent().get_spacing()
+                content_width = width - padding.left - padding.right
+                # Stack the queue and stop above the connection details before
+                # the wide header reaches its minimum. Keep the same button
+                # so an active turn can be stopped throughout a resize.
+                header_min = (connection.measure(horizontal, -1).minimum
+                              + queue_controls.measure(horizontal, -1).minimum
+                              + header.get_spacing())
+                narrow_header = content_width < header_min + self.quick_stop.measure(horizontal, -1).minimum
+                orientation = Gtk.Orientation.VERTICAL if narrow_header else horizontal
+                if header.get_orientation() != orientation:
+                    header.set_orientation(orientation)
+                    header.reorder_child_after(queue_controls, None if narrow_header else connection)
+                available = content_width - stack.get_parent().get_spacing()
                 compact = available < stack.measure(horizontal, -1).minimum + 2 * sidebar_width
                 if compact == menu.get_visible():
                     return
