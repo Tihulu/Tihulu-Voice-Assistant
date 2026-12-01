@@ -50,12 +50,8 @@ def _number(value):
     return number
 
 
-def analyze_temperature(data: bytes, *, cancelled=lambda: False):
-    """Strict UTF-8 CSV with time_s,temperature_c columns and increasing time.
-
-    Reject invalid input rather than silently dropping or repairing rows.
-    A cancellation callback is supplied by the trusted task owner.
-    """
+def temperature_points(data: bytes, *, cancelled=lambda: False):
+    """Yield the verified time_s,temperature_c pairs in increasing time order."""
     _checkpoint(cancelled)
     if not isinstance(data, bytes) or not data or len(data) > MAX_BYTES:
         raise Hold("csv_invalid_size")
@@ -66,27 +62,33 @@ def analyze_temperature(data: bytes, *, cancelled=lambda: False):
     except UnicodeDecodeError:
         raise Hold("csv_invalid_encoding") from None
     rows = csv.reader(io.StringIO(text, newline=""), strict=True)
-    points = []
+    previous = None
     try:
         if next(rows, None) != ["time_s", "temperature_c"]:
             raise Hold("csv_invalid_header")
-        for row in rows:
+        for index, row in enumerate(rows):
             _checkpoint(cancelled)
-            if len(points) >= MAX_ROWS:
+            if index >= MAX_ROWS:
                 raise Hold("csv_too_many_rows")
             if len(row) != 2:
                 raise Hold("csv_invalid_row")
             t, c = map(_number, row)
-            if points and t <= points[-1][0]:
+            if previous is not None and t <= previous:
                 raise Hold("csv_time_not_increasing")
-            points.append((t, c))
+            previous = t
+            yield t, c
     except csv.Error:
         raise Hold("csv_malformed") from None
-    if not points:
+    if previous is None:
         raise Hold("csv_empty")
+
+
+def analyze_temperature(data: bytes, *, cancelled=lambda: False):
+    """Compute statistics from the complete validated series."""
+    points = tuple(temperature_points(data, cancelled=cancelled))
     values = [c for _, c in points]
     result = TemperatureSeries(
-        hashlib.sha256(data).hexdigest(), tuple(points),
+        hashlib.sha256(data).hexdigest(), points,
         math.fsum(values) / len(values), min(values), max(values),
         values[-1] - values[0], points[-1][0] - points[0][0],
     )

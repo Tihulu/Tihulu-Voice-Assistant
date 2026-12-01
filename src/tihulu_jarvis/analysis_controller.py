@@ -179,7 +179,8 @@ class AnalysisController:
             self._artifacts[result.id] = result
             return result.id
 
-    def analyze_selected(self, path, *, color="blue", language="en", expected_identity=None):
+    def analyze_selected(self, path, *, color="blue", language="en", expected_identity=None,
+                         expected_sha256=None):
         """Only the trusted picker supplies path. Return an opaque artifact ID."""
         if not isinstance(path, str):
             raise Hold("csv_invalid_selection")
@@ -192,6 +193,8 @@ class AnalysisController:
                 return True
             data = read_selected_csv(path, authorized=authorized,
                                      cancelled=check, expected_identity=expected_identity).data
+            if expected_sha256 is not None and hashlib.sha256(data).hexdigest() != expected_sha256:
+                raise Hold("csv_selection_changed")
             series = analyze_temperature(data, cancelled=check)
             return self._publish(job, action, path, series, color, language, None)
         finally:

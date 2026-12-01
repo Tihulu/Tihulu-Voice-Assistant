@@ -5,12 +5,16 @@ No model receives Jarvis-discovered paths, artifacts, or computed private summar
 all grants; a model cannot call these entry points.
 """
 import asyncio
+import hashlib
 import time
-from threading import Lock
+from itertools import islice
+from pathlib import Path
+from threading import Event, Lock
 from uuid import uuid4
 
 from . import analysis_controller as ac, analysis_export, analysis_intent, profiles
-from .selected_csv import selection_identity
+from .selected_csv import read_selected_csv, selection_identity
+from .temperature_engine import temperature_points
 from .voice import audio
 from .voice.m1 import Hold, SpeechRequest, speech_text
 
@@ -24,6 +28,7 @@ class AnalysisView:
         self.live_policy = None
         self.dialog = None
         self.handler = None
+        self.review_watch = None
         self.grants = set()
         self.lock = Lock()
         self.controller = ac.AnalysisController(self.authorized)
@@ -131,6 +136,8 @@ class AnalysisView:
                    and self.dialog is None and self.ui.owned_picker is None and policy is not None
                    and policy.mode == "LOCAL_ONLY")
         self.choose_button.set_sensitive(enabled)
+        if self.review_watch is not None:
+            self.dialog.set_response_sensitive(self.Gtk.ResponseType.ACCEPT, not self.ui.busy)
         self.result_actions.set_visible(self.last is not None)
         self.color.set_sensitive(enabled and self.last is not None)
         self.recolor_button.set_sensitive(enabled and self.last is not None)
@@ -138,6 +145,9 @@ class AnalysisView:
         self.export_format.set_sensitive(enabled and self.last is not None)
 
     def _drop_dialog(self):
+        if self.review_watch is not None:
+            self.GLib.source_remove(self.review_watch)
+            self.review_watch = None
         dialog = self.dialog
         if dialog is not None:
             self.dialog = None
@@ -181,7 +191,7 @@ class AnalysisView:
         dialog = Gtk.FileChooserNative.new(
             self.tr("Select CSV for local analysis", "Yerel analiz için CSV seç",
                     "CSV für lokale Analyse auswählen"), self.ui.win,
-            Gtk.FileChooserAction.OPEN, self.tr("Analyze", "Analiz et", "Analysieren"),
+            Gtk.FileChooserAction.OPEN, self.tr("Review file", "Dosyayı incele", "Datei prüfen"),
             self.tr("Cancel", "İptal", "Abbrechen"))
         dialog.set_modal(True)
         file_filter = Gtk.FileFilter()
@@ -212,15 +222,99 @@ class AnalysisView:
                 self._drop_dialog()
                 self.ui.refresh()
             if identity is not None:
-                self.start_selected(path, language=language, speak=speak, identity=identity)
+                self._preview_selected(context, path, identity, language, speak)
 
         self.handler = dialog.connect("response", response)
         dialog.show()
         self.refresh()
         self.ui.refresh()
 
-    def start_selected(self, path, *, language=None, speak=False, identity=None):
-        """Trusted picker accept path only; not a generic chat command."""
+    def _preview_selected(self, context, path, identity, language, speak):
+        live = self.live_policy
+        stop = Event()
+
+        def read_preview():
+            def allowed():
+                with self.lock:
+                    return self.context == context and self._read_allowed(live)
+            data = read_selected_csv(path, authorized=allowed, cancelled=stop.is_set,
+                                     expected_identity=identity).data
+            preview = tuple(islice(temperature_points(data, cancelled=stop.is_set), 5))
+            return preview, hashlib.sha256(data).hexdigest()
+
+        async def run(epoch):
+            self.ui.session.check(epoch)
+            self._matches(context)
+            worker = asyncio.create_task(asyncio.to_thread(read_preview))
+            try:
+                points, digest = await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                stop.set()
+                await asyncio.gather(worker, return_exceptions=True)
+                raise
+            self.ui.session.check(epoch)
+            self._matches(context)
+            self._review_file(context, epoch, path, identity, digest, points, language, speak)
+
+        self.ui.submit(run, label=self.tr("Review CSV columns", "CSV sütunlarını incele", "CSV-Spalten prüfen"))
+
+    def _review_file(self, context, epoch, path, identity, digest, points, language, speak):
+        from .temperature_table import sample_table
+
+        Gtk = self.Gtk
+        title = self.tr("Review file", "Dosyayı incele", "Datei prüfen")
+        dialog = Gtk.Dialog(title=title, transient_for=self.ui.win, modal=True)
+        dialog.add_button(self.tr("Cancel", "İptal", "Abbrechen"), Gtk.ResponseType.CANCEL)
+        dialog.add_button(self.tr("Analyze file", "Dosyayı analiz et", "Datei analysieren"),
+                          Gtk.ResponseType.ACCEPT)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        area = dialog.get_content_area()
+        name = "".join(c if c.isprintable() else "�" for c in Path(path).name)
+        area.append(Gtk.Label(label=name, wrap=True, xalign=0))
+        area.append(Gtk.Label(label=self.tr("First samples (up to 5). No analysis has started.",
+            "İlk ölçümler (en fazla 5). Analiz başlamadı.",
+            "Erste Messwerte (bis zu 5). Die Analyse wurde noch nicht gestartet."), wrap=True, xalign=0))
+        area.append(sample_table(points, title, ("time_s (s)", "temperature_c (°C)")))
+        self.dialog = dialog
+
+        def validate():
+            self.ui.session.check(epoch)
+            self._matches(context)
+
+        def check_live():
+            try:
+                validate()
+                return True
+            except Hold as exc:
+                self.review_watch = None
+                self._drop_dialog()
+                self.ui.set_state("ready", str(exc))
+                return False
+
+        def response(d, result):
+            if d is not self.dialog:
+                return
+            self._drop_dialog()
+            self.ui.refresh()
+            if result != Gtk.ResponseType.ACCEPT or self.ui.busy or self.ui.closing:
+                return
+            try:
+                validate()
+                if selection_identity(path, authorized=lambda: self._selection_allowed(context)) != identity:
+                    raise Hold("csv_selection_changed")
+            except Hold as exc:
+                self.ui.set_state("ready", str(exc))
+                return
+            self.start_selected(path, language=language, speak=speak, identity=identity,
+                                expected_sha256=digest)
+
+        self.handler = dialog.connect("response", response)
+        self.review_watch = self.GLib.timeout_add(500, check_live)
+        self.refresh()
+        dialog.present()
+
+    def start_selected(self, path, *, language=None, speak=False, identity=None, expected_sha256=None):
+        """Start an explicitly authorized local analysis of the selected input."""
         if self.ui.busy or self.controller.busy or self.dialog is not None:
             return
         try:
@@ -232,7 +326,7 @@ class AnalysisView:
             self._start(context, "selected_csv_analysis", path,
                         lambda color: self.controller.analyze_selected(
                             path, color=color, language=language or self.language,
-                            expected_identity=identity),
+                             expected_identity=identity, expected_sha256=expected_sha256),
                         speak=speak)
         except Hold as exc:
             self.ui.set_state("ready", str(exc))
@@ -558,7 +652,7 @@ class AnalysisView:
         name = self.tr("Temperature samples · view %d", "Sıcaklık ölçümleri · görünüm %d",
                        "Temperaturmesswerte · Ansicht %d") % (len(self.rows) + 1)
         box.append(Gtk.Label(label=name, xalign=0))
-        box.append(sample_table(series, name, (
+        box.append(sample_table(series.points, name, (
             self.tr("Time (s)", "Zaman (s)", "Zeit (s)"),
             self.tr("Temperature (°C)", "Sıcaklık (°C)", "Temperatur (°C)"),
         )))
