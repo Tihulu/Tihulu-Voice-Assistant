@@ -30,6 +30,7 @@ class AnalysisView:
         self.handler = None
         self.review_watch = None
         self.paper_lineage = ()
+        self.manuscript_lineage = ()
         self.grants = set()
         self.lock = Lock()
         self.controller = ac.AnalysisController(self.authorized)
@@ -217,6 +218,7 @@ class AnalysisView:
     def reset(self):
         self.pending = None
         self._drop_dialog()
+        self._clear_manuscript_evidence()
         with self.lock:
             self.context = None
             self.live_policy = None
@@ -230,12 +232,22 @@ class AnalysisView:
         self._clear_choices()
         self.refresh()
 
+    def _clear_manuscript_evidence(self):
+        if self.manuscript_lineage:
+            self.manuscript_lineage = ()
+            self.ui.manuscript.clear_evidence()
+
+    def _lineage_readable(self, lineage):
+        return all(self.authorized(self.context, "artifact_read", ident) for ident in lineage)
+
     def refresh_result_scope(self):
         if self.last is not None and not self._read_allowed(self.live_policy):
             self.reset()
             self.ui.refresh()
-        elif self.paper_lineage and not all(self.authorized(self.context, "artifact_read", ident)
-                                            for ident in self.paper_lineage):
+            return
+        if self.manuscript_lineage and not self._lineage_readable(self.manuscript_lineage):
+            self._clear_manuscript_evidence()
+        if self.paper_lineage and not self._lineage_readable(self.paper_lineage):
             self._drop_dialog()
             self.ui.set_state("ready", "analysis_not_authorized")
 
@@ -602,22 +614,46 @@ class AnalysisView:
 
         if self.ui.busy or self.dialog is not None or self.ui.owned_picker is not None or self.target is None:
             return
+        context, ident = self.context, self.target
+
+        def read_selected():
+            self._matches(context)
+            return self.controller.paper_evidence(ident)
+
         try:
-            self._matches(self.context)
-            evidence = self.controller.paper_evidence(self.target)
+            evidence = read_selected()
             numbers = {row.artifact_id: i for i, row in enumerate(self.rows, 1)}
-            dialog = evidence_dialog(self.ui.win, self.tr, evidence, numbers[evidence.selected.id],
+            number = numbers[ident]
+            dialog = evidence_dialog(self.ui.win, self.tr, evidence, number,
                                      numbers[evidence.original.id], self._texture(evidence.selected.svg))
         except Hold as exc:
             self.ui.set_state("ready", str(exc))
             return
         self.dialog = dialog
-        self.paper_lineage = evidence.lineage
+        lineage = evidence.lineage
+        self.paper_lineage = lineage
 
-        def closed(d, _result):
-            if d is self.dialog:
-                self._drop_dialog()
-                self.ui.refresh()
+        def check_scope():
+            self._matches(context)
+            if not self._lineage_readable(lineage):
+                raise Hold("analysis_not_authorized")
+
+        def closed(d, result):
+            if d is not self.dialog:
+                return
+            self._drop_dialog()
+            self.ui.refresh()
+            if result != self.Gtk.ResponseType.OK or self.ui.closing or self.ui.busy:
+                return
+            try:
+                check_scope()
+            except Hold as exc:
+                self.ui.set_state("ready", str(exc))
+                return
+            self.manuscript_lineage = lineage
+            self.ui.manuscript.select_evidence(read_selected, check_scope, number)
+            self.ui.stack.set_visible_child_name("paper")
+            self.ui.manuscript.source.grab_focus()
 
         self.handler = dialog.connect("response", closed)
         self.ui.refresh()

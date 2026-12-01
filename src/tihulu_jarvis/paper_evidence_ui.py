@@ -10,6 +10,8 @@ def evidence_dialog(parent, tr, evidence, selected_number, original_number, text
                "Ergebnis für das Manuskript prüfen")
     dialog = Gtk.Dialog(title=title, transient_for=parent, modal=True)
     dialog.add_button(tr("Close", "Kapat", "Schließen"), Gtk.ResponseType.CLOSE)
+    dialog.add_button(tr("Open in Paper Studio", "Makale Stüdyosu’nda aç",
+                         "Im Manuskriptstudio öffnen"), Gtk.ResponseType.OK)
     dialog.set_default_response(Gtk.ResponseType.CLOSE)
     dialog.set_default_size(540, 540)
     scroll = Gtk.ScrolledWindow(vexpand=True)
@@ -50,7 +52,8 @@ def evidence_dialog(parent, tr, evidence, selected_number, original_number, text
     details.set_child(records)
     content.append(details)
     content.append(Gtk.Label(label=tr(
-        "Preview only. No manuscript has been selected or edited.",
-        "Yalnızca önizleme. Bir makale seçilmedi veya düzenlenmedi.",
-        "Nur Vorschau. Kein Manuskript ausgewählt oder bearbeitet."), xalign=0, wrap=True))
+        "Review only. Opening Paper Studio leaves your manuscript unchanged.",
+        "Yalnızca inceleme. Makale Stüdyosu’nu açmak metninizi değiştirmez.",
+        "Nur zur Prüfung. Beim Öffnen des Manuskriptstudios bleibt Ihr Text unverändert."),
+        xalign=0, wrap=True))
     return dialog

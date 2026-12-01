@@ -5611,6 +5611,171 @@ class LocalAnalysisTests(DesktopFixture):
             save.assert_not_called()
             self.jan.assert_not_called()
 
+    def test_opening_paper_studio_rechecks_the_reviewed_chart(self):
+        ui, view = self.ui, self.ui.analysis
+        artifact = self.analyze()
+        self.click(view.paper_button)
+        dialog = view.dialog
+        with view.lock:
+            view.grants.remove(("artifact_read", artifact.id))
+        dialog.response(Gtk.ResponseType.OK)
+        self.assertIsNone(view.dialog)
+        self.assertEqual(ui.stack.get_visible_child_name(), "conversation")
+        self.assertFalse(ui.manuscript.preview_button.get_sensitive())
+        self.assertFalse(view.manuscript_lineage)
+        self.assertFalse(self.backend.requests)
+
+    def test_paper_studio_rechecks_read_permission_before_showing_staged_bytes(self):
+        from tihulu_jarvis import manuscript_preview
+
+        view, paper = self.ui.analysis, self.ui.manuscript
+        artifact = self.analyze()
+        self.click(view.paper_button)
+        view.dialog.response(Gtk.ResponseType.OK)
+        stage = manuscript_preview.make_table_preview
+
+        def revoke_after_staging(*args):
+            proposal = stage(*args)
+            with view.lock:
+                view.grants.remove(("artifact_read", artifact.id))
+            return proposal
+
+        with patch.object(manuscript_preview, "make_table_preview", side_effect=revoke_after_staging) as build:
+            self.click(paper.preview_button)
+        build.assert_called_once()
+        self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
+        self.assertNotIn("SHA-256", paper.note.get_text())
+        self.assertFalse(paper.preview_button.get_sensitive())
+
+    def test_paper_diff_keeps_a_unicode_paragraph_on_its_prefixed_review_line(self):
+        view, paper = self.ui.analysis, self.ui.manuscript
+        self.analyze()
+        self.click(view.paper_button)
+        view.dialog.response(Gtk.ResponseType.OK)
+        source = paper.source.get_buffer()
+        equation = "Result\u2029-E=mc²"
+        source.set_text(equation)
+        source.place_cursor(source.get_end_iter())
+        self.click(paper.preview_button)
+        diff = paper.diff.get_buffer()
+        lines = diff.get_text(*diff.get_bounds(), True).splitlines()
+        self.assertEqual([line for line in lines if "E=mc²" in line],
+                         ["-Result<U+2029>-E=mc²", "+Result<U+2029>-E=mc²"])
+        self.assertEqual(source.get_text(*source.get_bounds(), True), equation)
+        self.assertIn("original characters", paper.note.get_text())
+
+    def test_return_to_paper_rechecks_grant_and_expiry_before_the_next_timer(self):
+        ui, view, paper = self.ui, self.ui.analysis, self.ui.manuscript
+        source = paper.source.get_buffer()
+        source.set_text("Manually written TeX")
+        for reason in ("grant", "expiry"):
+            with self.subTest(reason=reason):
+                clock = [time.time()]
+                profile = Profile(id="paper-" + reason, name="Paper read",
+                    filesystem_rules=(Rule("filesystem_read", ("csv_analysis",), "allow",
+                                           "fixture", clock[0] + 60),))
+                ui.store.save(profile)
+                ui.activate_profile(profile.id)
+                ui.stack.set_visible_child_name("conversation")
+                with patch.object(profiles.time, "time", side_effect=lambda: clock[0]):
+                    artifact = self.analyze()
+                    self.click(view.paper_button)
+                    view.dialog.response(Gtk.ResponseType.OK)
+                    self.click(paper.preview_button)
+                    diff = paper.diff.get_buffer()
+                    self.assertGreater(diff.get_char_count(), 0)
+                    ui.stack.set_visible_child_name("models")
+                    ui.stack.set_visible_child_name("paper")
+                    self.assertGreater(diff.get_char_count(), 0)
+                    ui.stack.set_visible_child_name("models")
+                    if reason == "grant":
+                        with view.lock:
+                            view.grants.remove(("artifact_read", artifact.id))
+                    else:
+                        clock[0] += 120
+                    # Return synchronously, without pumping the 500 ms watchdog.
+                    ui.stack.set_visible_child_name("paper")
+                    self.assertEqual(diff.get_char_count(), 0)
+                    self.assertNotIn("SHA-256", paper.note.get_text())
+                    self.assertFalse(paper.preview_button.get_sensitive())
+                    self.assertEqual(source.get_text(*source.get_bounds(), True), "Manually written TeX")
+
+    def test_paper_source_diff_uses_pinned_data_and_expires_on_edit_or_revocation(self):
+        ui, view, paper = self.ui, self.ui.analysis, self.ui.manuscript
+
+        def contents(widget):
+            buf = widget.get_buffer()
+            return buf.get_text(*buf.get_bounds(), True)
+
+        ui.stack.set_visible_child_name("paper")
+        base = "\\documentclass{article}\n\\begin{document}\nÖlçüm (°C).\n\\end{document}\n"
+        buf = paper.source.get_buffer()
+        self.assertTrue(paper.source.get_editable())
+        self.assertFalse(paper.diff.get_editable())
+        self.assertFalse(paper.preview_button.get_sensitive())
+        ui.entry.set_text("Unsent chat draft")
+        ui.search_entry.set_text("prior conversation")
+        with patch.object(ui, "send_text") as send, patch.object(ui, "attach_file") as attach:
+            self.assertFalse(ui.run_send())
+            self.assertFalse(ui.run_attach())
+            self.assertFalse(ui.run_focus_search())
+            self.assertFalse(ui.run_cancel_turn())
+            send.assert_not_called()
+            attach.assert_not_called()
+        self.assertEqual(ui.stack.get_visible_child_name(), "paper")
+        self.assertEqual(ui.entry.get_text(), "Unsent chat draft")
+        self.assertEqual(ui.search_entry.get_text(), "prior conversation")
+        buf.set_text(base)
+        buf.place_cursor(buf.get_iter_at_offset(base.index("\\end{document}")))
+        revision = paper.revision
+
+        ui.stack.set_visible_child_name("conversation")
+        path = self.fixture()
+        a = self.analyze(path)
+        path.unlink()
+        ui.mute.set_active(True)
+        self.text("Make the plot purple.")
+        purple = view.controller.get(view.last)
+        self.text("Select view 2")
+        path.write_bytes(b"time_s,temperature_c\n0,50\n5,40\n")
+        b = self.analyze(path)
+        self.assertNotEqual(b.series.input_sha256, a.series.input_sha256)
+        self.click(view.paper_button)
+        view.view_selector.set_active_id("latest")
+        view.dialog.response(Gtk.ResponseType.OK)
+        self.assertEqual(ui.stack.get_visible_child_name(), "paper")
+        self.assertEqual(view.manuscript_lineage, (a.id, purple.id))
+        self.assertEqual(contents(paper.diff), "")
+        self.assertEqual(contents(paper.source), base)
+        with patch.object(view.controller, "analyze_selected") as compute, \
+                patch.object(view, "save_selected") as save:
+            self.click(paper.preview_button)
+            proposal = contents(paper.diff)
+            self.assertIn("tabular", proposal)
+            self.assertNotIn(r"\cite", proposal)
+            self.assertRegex(proposal, r"40(?:\.0)?\s*&\s*28(?:\.0)?")
+            self.assertNotRegex(proposal, r"\b0(?:\.0)?\s*&\s*50(?:\.0)?")
+            self.assertEqual(contents(paper.source), base)
+            self.assertEqual(paper.revision, revision)
+
+            buf.insert_at_cursor("% manual edit\n")
+            self.assertGreater(paper.revision, revision)
+            self.assertEqual(contents(paper.diff), "")
+            buf.set_text(base)
+            self.assertEqual(contents(paper.diff), "")
+            buf.place_cursor(buf.get_iter_at_offset(base.index("\\end{document}")))
+            self.click(paper.preview_button)
+            self.assertIn("tabular", contents(paper.diff))
+            with view.lock:
+                view.grants.remove(("artifact_read", a.id))
+            self.until(lambda: not paper.preview_button.get_sensitive())
+            self.assertEqual(contents(paper.diff), "")
+            self.assertEqual(contents(paper.source), base)
+            compute.assert_not_called()
+            save.assert_not_called()
+            self.jan.assert_not_called()
+            self.assertFalse(ui.session.history)
+
     def test_export_all_formats_from_verified_artifact(self):
         import csv
         import struct

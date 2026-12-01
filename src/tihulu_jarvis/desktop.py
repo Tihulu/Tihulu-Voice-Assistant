@@ -167,6 +167,7 @@ def create_window(app, loop, bridge=None):
     """
     _, GLib, Gtk = _gtk()
     from gi.repository import GObject, Pango
+    from .manuscript_ui import ManuscriptPage
     lang = (locale.getlocale()[0] or "en").split("_")[0]
     def tr(en, tur, de):
         return {"tr":tur, "de":de}.get(lang,en)
@@ -492,8 +493,13 @@ def create_window(app, loop, bridge=None):
                 self.transcribe_recording)
             self.chat_transcribe_note = Gtk.Label(xalign=0, wrap=True)
             toolbox.append(self.chat_transcribe_note)
+            self.manuscript = ManuscriptPage(tr)
+            self.stack.add_titled(self.manuscript.widget, "paper",
+                                  tr("Paper Studio", "Makale Stüdyosu", "Manuskriptstudio"))
             self.analysis = AnalysisView(self, toolbox, Gtk, GLib, tr, lang,
                                          result_parent=self.result_actions_slot)
+            # A hidden proposal may have expired since the last result-watch tick.
+            self.manuscript.widget.connect("map", lambda _page: self.analysis.refresh_result_scope())
             self.chat_files = ChatFiles(self, toolbox, self.result_actions_slot, Gtk, tr)
             self.bind_responsive_layout(nav_scroll, top, connection, (title, local), queue_controls, chat,
                                         (send_actions, entryrow, *self.analysis.action_rows))
@@ -632,12 +638,16 @@ def create_window(app, loop, bridge=None):
 
         def run_send(self, *_):
             """Send, but never while a turn is running or the field is empty."""
+            if self.stack.get_visible_child_name() == "paper":
+                return False
             if self.busy or not self.entry.get_text().strip():
                 return True
             self.send_text()
             return True
 
         def run_focus_search(self, *_):
+            if self.stack.get_visible_child_name() == "paper":
+                return False
             self.stack.set_visible_child_name("conversation")
             self.search_panel.set_expanded(True)
             self.search_entry.grab_focus()
@@ -646,6 +656,8 @@ def create_window(app, loop, bridge=None):
         def run_cancel_turn(self, *_):
             if self.busy or self.owned_picker is not None or (hasattr(self, "analysis") and self.analysis.dialog is not None):
                 self.interrupt(False)
+            elif self.stack.get_visible_child_name() == "paper":
+                return False
             elif self.search_entry.get_text().strip():
                 self.clear_search()
             return True
@@ -658,6 +670,8 @@ def create_window(app, loop, bridge=None):
             return True
 
         def run_attach(self, *_):
+            if self.stack.get_visible_child_name() == "paper":
+                return False
             if not self.busy:
                 self.attach_file()
             return True
