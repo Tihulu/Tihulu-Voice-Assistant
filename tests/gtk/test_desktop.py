@@ -3722,11 +3722,13 @@ class ReconnectTests(DesktopFixture):
                     elif change == "timeout":
                         raise asyncio.TimeoutError
                     elif change == "stop":
-                        self.click(ui.hard)
+                        self.click(ui.quick_stop)
                     raise ConnectionRefusedError
                 with patch.object(desktop, "Jan", Jan), patch.object(Jan, "_connect", side_effect=refuse) as opens:
                     self.text("  Merhaba! ")
                 opens.assert_awaited_once()
+                if change == "stop":
+                    self.assertEqual(ui.board.rows[-1].state, "cancelled")
                 self.assertEqual(ui.stack.get_visible_child_name(), "models")
                 self.assertEqual(ui.entry.get_text(), "")
                 self.assertEqual(self.bubbles(), ["You\nMerhaba!", "JARVIS\n"])
@@ -3848,7 +3850,7 @@ class ReconnectTests(DesktopFixture):
                         label.disconnect_by_func(changed)
                         observed.append(label.get_text())
                         if action == "stop":
-                            self.click(self.ui.hard)
+                            self.click(self.ui.quick_stop)
                         elif action == "replace text":
                             label.set_text("Newer notice")
                         else:
@@ -4504,7 +4506,7 @@ class ActivityBoardTests(DesktopTests):
             ui.entry.set_text("naber nasilsin")
             self.click(ui.send)
             self.until(lambda: self.backend.chat_entered)
-            self.click(ui.hard)
+            self.click(ui.quick_stop)
             self.until(lambda: self.backend.chat_cancelled)
             ui.hard_stop()
             self.assertTrue(ui.board.busy())
