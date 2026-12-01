@@ -89,6 +89,12 @@ Coordinator [draft #723](https://github.com/Tihulu/Tihulu-Voice-Assistant/pull/7
 
 ## Desktop producer identity before dispatch
 
-[Draft #724](https://github.com/Tihulu/Tihulu-Voice-Assistant/pull/724) at `03e1374c30acb1f160ba5934aa600bf526e134fc` reserves the producing job before thread-pool submission and binds the reviewed CSV or exact recolor parent. A queued callback whose submission failed cannot read or publish. The worker reports 92 passing focused checks; the normal packaged journey preserved distinct producers for two equal-output sibling views, five selected measurements and unchanged manuscript bytes. The executor interleavings were tested separately. [Revision CI](https://github.com/Tihulu/Tihulu-Voice-Assistant/actions/runs/46590458326).
+[Draft #724](https://github.com/Tihulu/Tihulu-Voice-Assistant/pull/724) at `03e1374c30acb1f160ba5934aa600bf526e134fc` reserves the producing job before thread-pool submission and binds the reviewed CSV or exact recolor parent. A queued callback whose submission failed cannot read or publish. The worker reports 92 passing focused checks; the normal packaged journey preserved distinct producers for two equal-output sibling views, five selected measurements and unchanged manuscript bytes. The executor interleavings were tested separately. [All five CI jobs passed on this revision](https://github.com/Tihulu/Tihulu-Voice-Assistant/actions/runs/46590458326).
 
 The native worker retains the runtime admission and accepted writer receipt work. Physical acceptance remains open. [Coordination handoff](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/79#issuecomment-7302902028).
+
+## Same-window delivery notice on a silent stream timeout
+
+[Draft #725](https://github.com/Tihulu/Tihulu-Voice-Assistant/pull/725), `d3fb211ff4c6d9ddf2986ad294a34953250f749d`, tracks whether each typed streaming request reached its write boundary. The packaged comparison used the 60-second deadline, one accepted POST, zero reply bytes and two model-list requests per revision. The notice appeared only on the corrected package and survived same-window model rediscovery. Review covered on-time HTTP 403 and complete replies observed by a late waiter, and the worker reported 52 passing focused checks. [Actions for this revision](https://github.com/Tihulu/Tihulu-Voice-Assistant/actions/runs/46590981283).
+
+Cold-launch conversation selection and typed retention remain owner decisions. Recovery of the original job after relaunch is still open. [Existing coordination handoff](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/79#issuecomment-7302960036).
