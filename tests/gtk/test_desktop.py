@@ -5625,6 +5625,32 @@ class LocalAnalysisTests(DesktopFixture):
         self.assertFalse(view.manuscript_lineage)
         self.assertFalse(self.backend.requests)
 
+    def test_paper_review_never_presents_a_dialog_that_lost_lineage_access_while_building(self):
+        from tihulu_jarvis import paper_evidence_ui
+
+        view = self.ui.analysis
+        root = self.analyze()
+        view.color.set_active_id("purple")
+        self.click(view.recolor_button)
+        self.until(lambda: not self.ui.busy)
+        build = paper_evidence_ui.evidence_dialog
+        presentations = []
+
+        def revoke_after_build(*args, **kwargs):
+            dialog = build(*args, **kwargs)
+            presentations.append(self.stack.enter_context(patch.object(dialog, "present", wraps=dialog.present)))
+            with view.lock:
+                view.grants.remove(("artifact_read", root.id))
+            return dialog
+
+        with patch.object(paper_evidence_ui, "evidence_dialog", side_effect=revoke_after_build):
+            self.click(view.paper_button)
+        self.assertEqual(len(presentations), 1)
+        presentations[0].assert_not_called()
+        self.assertIsNone(view.dialog)
+        self.assertFalse(view.paper_lineage)
+        self.assertFalse(self.ui.manuscript.preview_button.get_sensitive())
+
     def test_equal_recolors_do_not_substitute_for_the_reviewed_producer(self):
         from tihulu_jarvis import manuscript_preview
 

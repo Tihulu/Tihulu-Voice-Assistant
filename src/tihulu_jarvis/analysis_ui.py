@@ -671,6 +671,15 @@ class AnalysisView:
 
         self.handler = dialog.connect("response", closed)
         self.ui.refresh()
+        if self.dialog is not dialog:
+            return
+        try:
+            # Preparing the chart and table may outlast a display grant.
+            check_scope()
+        except Hold as exc:
+            self._drop_dialog()
+            self.ui.set_state("ready", str(exc))
+            return
         dialog.present()
 
     def choose_export(self):
