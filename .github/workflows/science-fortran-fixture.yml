@@ -1,7 +1,7 @@
 name: Disposable Fortran scientific reference
 on:
   pull_request:
-    branches: ['experiment/science-stellar-plasma-discovery-20261129', 'experiment/remote-compute-portable-workspace-20261129', 'experiment/orbit-endpoint-convergence-20261201', 'experiment/orbit-radius-two-force-law-20261201']
+    branches: ['experiment/science-stellar-plasma-discovery-20261129', 'experiment/remote-compute-portable-workspace-20261129', 'experiment/orbit-endpoint-convergence-20261201', 'experiment/orbit-radius-two-force-law-20261201', 'experiment/orbit-trajectory-samples']
     paths:
       - 'experiments/fortran/**'
       - '.github/workflows/science-fortran-fixture.yml'
@@ -30,4 +30,16 @@ jobs:
           trap 'rm -rf "$work"' EXIT
           gfortran -std=f2008 -Wall -Wextra -Werror -pedantic -fcheck=all -O0 experiments/fortran/orbit_reference.f90 -o "$work/orbit"
           timeout 10s "$work/orbit"
-          python3 experiments/fortran/check_trajectory.py "$work/orbit"
+          python3 experiments/fortran/check_trajectory.py "$work/orbit" "$RUNNER_TEMP/trajectory.csv"
+          cd "$RUNNER_TEMP"
+          sha256sum trajectory.csv | tee trajectory.sha256
+          sha256sum -c trajectory.sha256
+      - name: Retain the verified synthetic orbit and its checksum
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: orbit-trajectory-${{ github.event.pull_request.head.sha }}
+          path: |
+            ${{ runner.temp }}/trajectory.csv
+            ${{ runner.temp }}/trajectory.sha256
+          if-no-files-found: error
+          retention-days: 30

@@ -2,13 +2,14 @@
 """Check CSV samples from the compiled unit-radius orbit against its analytic solution."""
 import csv
 import math
+from pathlib import Path
 import subprocess
 import sys
 
 
-def main(binary):
-    output = subprocess.check_output([binary, "--trajectory"], text=True)
-    reader = csv.DictReader(output.splitlines())
+def main(binary, destination=None):
+    output = subprocess.check_output([binary, "--trajectory"])
+    reader = csv.DictReader(output.decode("ascii").splitlines())
     assert reader.fieldnames == ["step", "time", "x", "y"]
     rows = list(reader)
     steps = [*range(0, 6284, 100), 6283]
@@ -24,8 +25,10 @@ def main(binary):
     endpoint_error = math.hypot(float(last["x"]) - math.cos(time),
                                 float(last["y"]) - math.sin(time))
     assert math.isclose(endpoint_error, float(summary["endpoint_error_steps_6283"]), rel_tol=1e-7)
+    if destination is not None:
+        Path(destination).write_bytes(output)
     print(f'{len(rows)} samples verified; final row: {last}')
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(*sys.argv[1:])
