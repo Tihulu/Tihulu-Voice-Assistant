@@ -20,6 +20,21 @@ def trajectory_rows(output):
     return rows
 
 
+def check_endpoint_summary(last, summary):
+    time, x, y = (float(last[key]) for key in ("time", "x", "y"))
+    if float(summary["final_time"]) != time:
+        raise ValueError("final time differs from the last sample")
+    # The unit-radius orbit starts at (1, 0) and ends before 2*pi.
+    distances = {
+        "return_position_error": math.hypot(x - 1.0, y),
+        "endpoint_error_steps_6283": math.hypot(x - math.cos(time), y - math.sin(time)),
+    }
+    for field, measured in distances.items():
+        # The Fortran summary prints eight significant digits.
+        if not math.isclose(measured, float(summary[field]), rel_tol=1e-7):
+            raise ValueError(f"{field} differs from the last sample")
+
+
 def main(binary, destination=None):
     output = subprocess.check_output([binary, "--trajectory"])
     rows = trajectory_rows(output)
@@ -33,9 +48,7 @@ def main(binary, destination=None):
     summary = dict(line.split("=", 1) for line in
                    subprocess.check_output([binary], text=True).splitlines())
     last = rows[-1]
-    endpoint_error = math.hypot(float(last["x"]) - math.cos(time),
-                                float(last["y"]) - math.sin(time))
-    assert math.isclose(endpoint_error, float(summary["endpoint_error_steps_6283"]), rel_tol=1e-7)
+    check_endpoint_summary(last, summary)
     if destination is not None:
         Path(destination).write_bytes(output)
     print(f'{len(rows)} samples verified; final row: {last}')
