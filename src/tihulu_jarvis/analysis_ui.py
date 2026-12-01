@@ -58,7 +58,7 @@ async def _private_csv_turn(operation, fallback, epoch):
 
 
 class AnalysisView:
-    def __init__(self, desktop, parent, Gtk, GLib, tr, language, *, result_parent=None):
+    def __init__(self, desktop, parent, Gtk, GLib, tr, language, *, result_parent, choose_parent):
         self.ui, self.Gtk, self.GLib = desktop, Gtk, GLib
         self.tr = tr
         self.language = language if language in ac.LANGUAGES else "en"
@@ -77,12 +77,14 @@ class AnalysisView:
         self._orbit_candidate = None
         self.pending = None
         self.rows = []
-        row = Gtk.Box(spacing=6)
-        parent.append(row)
-        self.choose_button = desktop.button(row, tr("Analyze local CSV",
-            "Yerel CSV analiz et", "Lokale CSV analysieren"), self.choose)
+        self.choose_button = desktop.button(choose_parent, tr(
+            "Open CSV", "CSV aç", "CSV öffnen"), self.choose)
+        self.choose_button.set_tooltip_text(tr(
+            "Review a CSV for local analysis. No chat model required.",
+            "Yerel analiz için CSV dosyasını incele. Sohbet modeli gerekmez.",
+            "CSV für die lokale Analyse prüfen. Kein Chatmodell erforderlich."))
         self.result_actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        (result_parent if result_parent is not None else parent).append(self.result_actions)
+        result_parent.append(self.result_actions)
         self.view_selector = Gtk.ComboBoxText()
         view_label = Gtk.Label.new_with_mnemonic(tr("Result _view", "Sonuç _görünümü", "Ergebnis_ansicht"))
         view_label.set_xalign(0)

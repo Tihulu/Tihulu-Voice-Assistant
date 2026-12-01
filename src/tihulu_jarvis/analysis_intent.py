@@ -17,11 +17,13 @@ class Intent:
 # instructions must not be silently turned into side effects.
 ANALYZE = {
     "en": ("analyze this file", "analyze the csv", "analyze this csv",
-           "analyze this file and create a chart"),
+           "analyze this file and create a chart", "plot this csv"),
     "tr": ("bu dosyayi analiz et", "csv dosyasini analiz et",
-           "bu csv dosyasini analiz et", "bu dosyayi analiz et ve grafik olustur"),
+           "bu csv dosyasini analiz et", "bu dosyayi analiz et ve grafik olustur",
+           "bu csv'yi ciz", "bu csv’yi ciz", "bu csvyi ciz", "bu csv dosyasini ciz"),
     "de": ("analysiere diese datei", "analysiere die csv datei",
-           "analysiere diese csv datei", "analysiere diese datei und erstelle ein diagramm"),
+           "analysiere diese csv datei", "analysiere diese datei und erstelle ein diagramm",
+           "zeichne diese csv-datei"),
 }
 COLOR_NAMES = {
     "en": {"blue": "blue", "green": "green", "orange": "orange", "purple": "purple"},

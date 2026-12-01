@@ -297,10 +297,19 @@ class FreshStartTests(DesktopFixture):
         self.assertEqual(menu.get_label(), "Page: Chat & Voice")
         model = menu.get_menu_model()
         pages = [(page.get_title(), page.get_name()) for page in ui.stack.get_pages()]
-        items = [(model.get_item_attribute_value(i, "label", None).unpack(),
-                  model.get_item_attribute_value(i, "target", None).unpack())
-                 for i in range(model.get_n_items())]
-        self.assertEqual(items, pages)
+        def targets(model):
+            for i in range(model.get_n_items()):
+                value = model.get_item_attribute_value(i, "target", None)
+                if value:
+                    yield (model.get_item_attribute_value(i, "label", None).unpack(), value.unpack())
+                for key in ("section", "submenu"):
+                    child = model.get_item_link(i, key)
+                    if child:
+                        yield from targets(child)
+        self.assertCountEqual(targets(model), pages)
+        quick = model.get_item_link(0, "section")
+        self.assertEqual(quick.get_item_attribute_value(0, "action", None).unpack(), "win.new-conversation")
+        self.assertEqual([name for _, name in targets(quick)], ["conversation", "files", "paper"])
         self.assertTrue(menu.activate_action("win.page", GLib.Variant("s", "settings")))
         self.assertEqual(ui.stack.get_visible_child_name(), "settings")
         self.assertEqual(menu.get_label(), "Page: Settings")
@@ -323,7 +332,7 @@ class FreshStartTests(DesktopFixture):
     def test_idle_composer_does_not_show_inactive_turn_actions(self):
         self.assertTrue(self.ui.quick_stop.get_visible())
         self.assertTrue(self.ui.talk.get_visible())
-        for control in (self.ui.finish_btn, self.ui.stop, self.ui.cancel, self.ui.hard):
+        for control in (self.ui.finish_btn, self.ui.stop, self.ui.cancel):
             self.assertFalse(control.get_visible())
         self.assertFalse(self.ui.tool_panel.get_expanded())
 
@@ -581,7 +590,7 @@ class DesktopTests(DesktopFixture):
             self.until(lambda: self.ui.stage == "transcribing")
         self.click(self.ui.cancel)
         self.until(lambda: self.backend.capture_cleaning)
-        self.click(self.ui.hard)
+        self.click(self.ui.quick_stop)
         self.click(self.ui.cancel)
         self.assertTrue(self.ui.busy)
         self.assertFalse(self.ui.session.active.done())
@@ -611,7 +620,7 @@ class DesktopTests(DesktopFixture):
         self.until(lambda: self.backend.chat_entered)
         self.click(self.ui.end)
         self.until(lambda: self.backend.chat_cancelled)
-        self.click(self.ui.hard)
+        self.click(self.ui.quick_stop)
         self.assertEqual(self.bubbles(), [])
         self.backend.chat_release.set()
         self.until(lambda: not self.ui.busy)
@@ -625,7 +634,7 @@ class DesktopTests(DesktopFixture):
         self.begin_playback()
         self.click(self.ui.stop)
         self.until(lambda: self.backend.playback_cleaning)
-        self.click(self.ui.hard)
+        self.click(self.ui.quick_stop)
         self.click(self.ui.end)
         self.assertTrue(self.ui.busy)
         self.assertFalse(self.ui.playback.done())
@@ -2456,7 +2465,7 @@ class TranscribeFileUITests(DownloadFixture):
         self.ui.run_transcribe(str(clip))
         self.until(lambda: bool(reached))
         self.assertTrue(self.ui.busy)
-        self.assertTrue(self.ui.hard.get_sensitive())
+        self.assertTrue(self.ui.quick_stop.get_sensitive())
         self.ui.hard_stop()
         self.until(lambda: not self.ui.busy)
         self.assertEqual(reached[-1], "drained")
@@ -2791,7 +2800,7 @@ class StateLabelTests(DisclosureUITests):
 
     def test_controls_carry_names_a_screen_reader_can_read(self):
         self.connect_model()
-        for widget in (self.ui.talk, self.ui.stop, self.ui.cancel, self.ui.end, self.ui.hard):
+        for widget in (self.ui.talk, self.ui.stop, self.ui.cancel, self.ui.end, self.ui.quick_stop):
             probe = desktop.accessible_name(widget, "probe")
             self.assertIn(probe, ("probe", None), "unexpected naming result: %r" % (probe,))
 
@@ -3221,7 +3230,7 @@ class StreamingReplyTests(DesktopTests):
         self.ui.entry.set_text("naber nasilsin")
         self.click(self.ui.send)
         self.until(lambda: self.backend.chat_entered)
-        self.click(self.ui.hard)
+        self.click(self.ui.quick_stop)
         # The server sends pieces only now, after the turn was invalidated.
         self.pieces[:] = ["geç", " kaldı"]
         self.backend.chat_release.set()
@@ -4318,8 +4327,8 @@ class QuickStopTests(DesktopTests):
 
     def test_the_topbar_stop_is_idle_when_nothing_runs(self):
         self.connect_model()
+        self.assertTrue(self.ui.quick_stop.get_visible())
         self.assertFalse(self.ui.quick_stop.get_sensitive())
-        self.assertFalse(self.ui.hard.get_sensitive())
 
     def test_clicking_the_topbar_stop_cancels_the_turn(self):
         self.connect_model()
@@ -4347,7 +4356,7 @@ class QuickStopTests(DesktopTests):
         self.ui.win.set_default_size(640, 900)
         self.until(lambda: self.ui.win.get_width() == 640)
         header = self.ui.win.get_child().get_first_child()
-        note = self.ui.topbar_note
+        note = self.ui.connection_button
         stop = self.ui.quick_stop
         _, note_y = note.translate_coordinates(header, 0, 0)
         stop_x, stop_y = stop.translate_coordinates(header, 0, 0)
@@ -4360,16 +4369,16 @@ class QuickStopTests(DesktopTests):
         self.backend.chat_release.set()
         self.until(lambda: not self.ui.busy)
 
-    def test_both_stops_share_one_state(self):
+    def test_header_stop_tracks_provider_work(self):
         self.connect_model()
         self.backend.hold_chat = True
         self.ui.entry.set_text("naber nasilsin")
         self.click(self.ui.send)
         self.until(lambda: self.backend.chat_entered)
-        self.assertEqual(self.ui.quick_stop.get_sensitive(), self.ui.hard.get_sensitive())
+        self.assertTrue(self.ui.quick_stop.get_sensitive())
         self.backend.chat_release.set()
         self.until(lambda: not self.ui.busy)
-        self.assertEqual(self.ui.quick_stop.get_sensitive(), self.ui.hard.get_sensitive())
+        self.assertFalse(self.ui.quick_stop.get_sensitive())
 
 
 class QueueSummaryTests(ActivityBoardTests):
@@ -4387,7 +4396,7 @@ class QueueSummaryTests(ActivityBoardTests):
         def queue_on_first_line():
             return queue.translate_coordinates(header, 0, 0)[1] < ui.quick_stop.get_height()
 
-        self.assertTrue(queue_on_first_line())
+        self.assertFalse(queue.get_visible())
         self.connect_model()
         self.begin_voice()
         self.until(lambda: "microphone" in queue.get_text())
@@ -4395,7 +4404,7 @@ class QueueSummaryTests(ActivityBoardTests):
         # GTK can clamp the whole window to another active widget's minimum.
         # Wait for the header itself to receive its narrow allocation.
         self.until(lambda: header.get_orientation() == Gtk.Orientation.VERTICAL
-                   and ui.topbar_note.translate_coordinates(header, 0, 0)[1]
+                   and ui.connection_button.translate_coordinates(header, 0, 0)[1]
                    >= ui.quick_stop.get_height())
         self.assertLessEqual(ui.win.get_width(), 640)
         self.assertLessEqual(header.measure(Gtk.Orientation.HORIZONTAL, -1).minimum, 280)
@@ -4411,7 +4420,7 @@ class QueueSummaryTests(ActivityBoardTests):
         self.until(lambda: "Queue: idle" in queue.get_text())
         ui.win.set_default_size(1200, 900)
         self.until(lambda: ui.win.get_width() == 1200)
-        self.assertTrue(queue_on_first_line())
+        self.assertFalse(queue.get_visible())
         self.assertEqual(header.get_orientation(), Gtk.Orientation.HORIZONTAL)
 
     def test_a_running_turn_is_counted_with_its_lease(self):
@@ -5219,11 +5228,14 @@ class LocalAnalysisTests(DesktopFixture):
                       f"header minimum={header.measure(horizontal, -1).minimum}")
         self.assertLessEqual(ui.win.get_height(), 1000)
         self.assertEqual(header.get_orientation(), Gtk.Orientation.VERTICAL)
-        for label in (ui.queue_note, ui.topbar_note):
-            self.assertTrue(label.get_mapped())
-            text_width, text_height = label.get_layout().get_pixel_size()
-            self.assertLessEqual(text_width, label.get_width())
-            self.assertLessEqual(text_height, label.get_height())
+        self.assertFalse(ui.queue_note.get_mapped())
+        self.assertTrue(ui.connection_button.get_mapped())
+        self.assertFalse(ui.topbar_note.get_mapped())
+        ui.connection_button.popup()
+        self.until(lambda: ui.topbar_note.get_mapped())
+        self.assertTrue(ui.state_row.get_mapped())
+        self.assertIn("·", ui.connection_summary.get_text())
+        ui.connection_button.popdown()
         page = ui.stack.get_visible_child()
         horizontal = page.get_hadjustment()
         self.assertLessEqual(horizontal.get_upper(), horizontal.get_page_size() + 1)

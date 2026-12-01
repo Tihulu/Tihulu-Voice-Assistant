@@ -67,13 +67,14 @@ class OrbitCardTests(DesktopFixture):
         self.assert_no_failed_turn()
         a = view.orbit_card
         self.assertIs(a.get_parent(), ui.log)
-        self.assertEqual(a.get_first_child().get_text(), "Selected CSV · origin unverified")
+        self.assertEqual(a.get_first_child().get_text(), "Normalized trajectory")
+        self.assertIn("Selected CSV · origin unverified", [w.get_text() for w in a if isinstance(w, Gtk.Label)])
         source, rows = self.details(a)
         self.assertIn(a.selection_id, source)
         self.assertIn(hashlib.sha256(FIRST).hexdigest(), source)
         self.assertEqual(rows, [(0, 0, 1, 0), (6200, Decimal("6.2"), -2, 7),
                                 (6283, Decimal("6.283"), .25, -3)])
-        picture, = [child for child in a if isinstance(child, Gtk.Picture)]
+        picture = a.picture
         self.assertIsNotNone(picture.get_paintable())
         self.assertIn("normalized y position (up)", picture.get_alternative_text())
         self.assertFalse(view.result_actions.get_visible())
@@ -103,6 +104,32 @@ class OrbitCardTests(DesktopFixture):
         self.assertFalse(self.backend.speeches)
         self.assertFalse(ui.session.history)
         self.jan.assert_not_called()
+
+    def test_chart_enlarges_in_place_and_revocation_clears_the_open_detail(self):
+        view = self.ui.analysis
+        self.confirm(self.review(self.file("trajectory.csv", FIRST)))
+        card = view.orbit_card
+        zoom, = [child for child in card if isinstance(child, Gtk.ToggleButton)]
+        chart, = [child for child in card if isinstance(child, Gtk.ScrolledWindow)]
+        regular_height = chart.get_min_content_height()
+        texture = card.picture.get_paintable()
+        self.assertIn("Samples: 3", card.get_first_child().get_next_sibling().get_text())
+        self.click(zoom)
+        self.assertTrue(zoom.get_active())
+        self.assertEqual(zoom.get_label(), "Reduce chart")
+        self.assertGreater(chart.get_min_content_height(), regular_height)
+        self.assertIs(card.picture.get_paintable(), texture)
+        self.click(zoom)
+        self.assertEqual(chart.get_min_content_height(), regular_height)
+        self.click(zoom)
+        self.details(card)
+        with view.lock:
+            view.grants.remove(("artifact_read", card.selection_id))
+        view.refresh_result_scope()
+        self.assertIsNone(card.get_parent())
+        self.assertIsNone(card.picture.get_paintable())
+        self.assertIsNone(card.sample_view.get_model())
+        self.assertFalse(any(label.get_text() for label in card.selection_labels))
 
     def test_only_the_picker_and_confirmed_input_workers_read_payload_bytes(self):
         threads = []

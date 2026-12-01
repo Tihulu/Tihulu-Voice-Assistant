@@ -93,7 +93,7 @@ def trajectory_svg(samples, *, cancelled=lambda: False):
         x, y = position.split(",")
         marks.append(f'<circle cx="{x}" cy="{y}" r="2.5" fill="#2563eb"/>')
     return (
-        '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="280" viewBox="0 0 300 280">'
+        '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="840" viewBox="0 0 300 280">'
         '<rect width="300" height="280" fill="white"/>'
         '<path d="M136 256h40l-7-4m7 4-7 4 M32 152v-40l-4 7m4-7 4 7" fill="none" stroke="#374151"/>'
         '<g font-family="sans-serif" font-size="14" fill="#111827">'
