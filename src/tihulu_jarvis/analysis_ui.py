@@ -519,7 +519,7 @@ class AnalysisView:
                 samples, svg = await self._read_snapshot(path, identity, allowed, prepare)
                 card = orbit_card(self.tr, name, ident, digest, samples, self._texture(svg),
                                   replacing=previous is not None)
-                self._replace_orbit(card, previous, epoch, context, path, identity, digest, allowed)
+                self._replace_orbit(card, previous, epoch, context, path, identity, allowed)
                 self.ui.watch_local_results()
                 self.GLib.idle_add(self.ui.bottom)
             finally:
@@ -530,7 +530,7 @@ class AnalysisView:
                        label=self.tr("View normalized orbit", "Normalize yörüngeyi göster",
                                      "Normierte Bahn anzeigen"))
 
-    def _replace_orbit(self, card, previous, epoch, context, path, identity, digest, allowed):
+    def _replace_orbit(self, card, previous, epoch, context, path, identity, allowed):
         """Parent notifications, focus and mapping can all reenter the desktop."""
         from .orbit_card import changing_card, release_focus
 
@@ -538,18 +538,14 @@ class AnalysisView:
         display_grant = ("artifact_read", card.selection_id)
         detached = False
 
-        def check(*, bytes_too=False):
+        def check(*, check_selection=False):
             self.ui.session.check(epoch)
             self._matches(context)
             if self.orbit_card is not previous or self._orbit_candidate is not card:
                 raise Hold("analysis_context_changed")
             if not self.authorized(context, *display_grant) or not allowed():
                 raise Hold("analysis_not_authorized")
-            if bytes_too:
-                snapshot = read_selected_csv(path, authorized=allowed, expected_identity=identity)
-                if hashlib.sha256(snapshot.data).hexdigest() != digest:
-                    raise Hold("csv_selection_changed")
-            if selection_identity(path, authorized=allowed) != identity:
+            if check_selection and selection_identity(path, authorized=allowed) != identity:
                 raise Hold("csv_selection_changed")
 
         try:
@@ -573,23 +569,21 @@ class AnalysisView:
                 detached = True
                 with changing_card(previous):
                     log.remove(previous)
-            check(bytes_too=True)
+            check(check_selection=True)
             if card.get_parent() is not log:
                 raise Hold("analysis_context_changed")
             with changing_card(card):
                 card.set_visible(True)
-            # Confirm bytes as well as metadata after *all* signal-emitting
-            # transitions. From here to the ownership transfer there is no GTK
-            # mutation or yield. A same-size edit need not change coarse stamps.
-            check(bytes_too=True)
+            # The worker verified the exact snapshot shown by both views.
+            # Recheck the selected object's metadata after GTK notifications;
+            # reopening its contents here could block Stop on a slow volume.
+            check(check_selection=True)
             if (card.get_parent() is not log or not card.get_visible()
                     or (previous is not None and previous.get_parent() is log)):
                 raise Hold("analysis_context_changed")
             self._orbit_candidate = None
             self.orbit_card = card
-            if previous is not None:
-                with self.lock:
-                    self.grants.discard(("artifact_read", previous.selection_id))
+            self._discard_orbit(previous)
         finally:
             if self.orbit_card is not card:
                 if self._orbit_candidate is card:

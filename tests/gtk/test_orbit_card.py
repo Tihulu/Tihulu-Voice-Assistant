@@ -7,6 +7,7 @@ import time
 import weakref
 from decimal import Decimal
 from pathlib import Path
+from threading import get_ident
 from unittest.mock import patch
 
 from test_desktop import DesktopFixture, Gio, Gtk
@@ -94,12 +95,29 @@ class OrbitCardTests(DesktopFixture):
         self.assertNotEqual(a.selection_id, b.selection_id)
         self.assertNotIn(("artifact_read", a.selection_id), view.grants)
         self.assertIn("Replaces the previous trajectory card.", [item.get_text() for item in b if isinstance(item, Gtk.Label)])
-        self.assertEqual(self.details(a)[1], rows)
+        self.assertIsNone(a.sample_view.get_model())
+        self.assertIsNone(a.picture.get_paintable())
+        self.assertFalse(any(label.get_text() for label in a.selection_labels))
         self.assertEqual(self.details(b)[1], [(0, 0, 8, 2), (100, Decimal(".1"), 4, 0)])
         self.assertEqual((view.target, [row.artifact_id for row in view.rows]), (ident, [ident]))
         self.assertFalse(self.backend.speeches)
         self.assertFalse(ui.session.history)
         self.jan.assert_not_called()
+
+    def test_only_the_picker_and_confirmed_input_workers_read_payload_bytes(self):
+        threads = []
+        main_thread = get_ident()
+        read = analysis_ui.read_selected_csv
+
+        def observed_read(*args, **kwargs):
+            threads.append(get_ident())
+            return read(*args, **kwargs)
+
+        with patch.object(analysis_ui, "read_selected_csv", new=observed_read):
+            self.confirm(self.review(self.file("selected.csv", FIRST)))
+        self.assert_no_failed_turn()
+        self.assertNotIn(main_thread, threads)
+        self.assertEqual(len(threads), 2)
 
     def test_changed_selection_or_bytes_do_not_replace_a_displayed_card(self):
         view = self.ui.analysis

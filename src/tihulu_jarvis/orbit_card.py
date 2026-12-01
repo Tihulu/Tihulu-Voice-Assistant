@@ -14,13 +14,15 @@ def orbit_card(tr, name, selection_id, digest, samples, texture, *, replacing):
     card.orbit_transition = False
 
     def label(text):
-        card.append(Gtk.Label(label=text, xalign=0, wrap=True, selectable=True,
-                              wrap_mode=Pango.WrapMode.WORD_CHAR))
+        item = Gtk.Label(label=text, xalign=0, wrap=True, selectable=True,
+                         wrap_mode=Pango.WrapMode.WORD_CHAR)
+        card.append(item)
+        return item
 
     label(tr("Selected CSV · origin unverified", "Seçilen CSV · kaynak doğrulanmadı",
              "Gewählte CSV · Herkunft nicht verifiziert"))
-    label(tr("Normalized trajectory: %s", "Normalize yörünge: %s",
-             "Normierte Bahn: %s") % name)
+    caption = label(tr("Normalized trajectory: %s", "Normalize yörünge: %s",
+                       "Normierte Bahn: %s") % name)
     if replacing:
         label(tr("Replaces the previous trajectory card.", "Önceki yörünge kartının yerini alır.",
                  "Ersetzt die vorherige Bahnkarte."))
@@ -39,8 +41,10 @@ def orbit_card(tr, name, selection_id, digest, samples, texture, *, replacing):
     details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     source = tr("Selection ID: %s\nSource CSV · SHA-256: %s", "Seçim kimliği: %s\nKaynak CSV · SHA-256: %s",
                 "Auswahl-ID: %s\nQuell-CSV · SHA-256: %s") % (selection_id, digest)
-    details.append(Gtk.Label(label=source, xalign=0, selectable=True, wrap=True,
-                             wrap_mode=Pango.WrapMode.WORD_CHAR))
+    source_label = Gtk.Label(label=source, xalign=0, selectable=True, wrap=True,
+                             wrap_mode=Pango.WrapMode.WORD_CHAR)
+    details.append(source_label)
+    card.selection_labels = (caption, source_label)
     table = sample_table(samples, methods.get_label(), (
         tr("Step", "Adım", "Schritt"), tr("Time (normalized)", "Zaman (normalize)", "Zeit (normiert)"),
         "x", "y"))
@@ -79,6 +83,9 @@ def discard_card(window, log, card):
         card.sample_view.set_model(None)
     if card.picture.get_paintable() is not None:
         card.picture.set_paintable(None)
+    for label in card.selection_labels:
+        if label.get_text():
+            label.set_text("")
     if not card.orbit_transition and card.get_parent() is log:
         with changing_card(card):
             log.remove(card)
