@@ -3,8 +3,8 @@
 import asyncio
 import json
 import unittest
-from unittest.mock import patch
-from tihulu_jarvis.voice.jan import Jan
+from unittest.mock import Mock, patch
+from tihulu_jarvis.voice.jan import Jan, UnconfirmedReply
 from tihulu_jarvis.voice.m1 import Hold, Message
 
 
@@ -58,7 +58,7 @@ class JanEffectDeadlineTests(unittest.IsolatedAsyncioTestCase):
             return reader, Writer()
         def publish(piece):
             deltas.append(piece)
-            if late == "callback":
+            if late == "callback" or (late == "last_delta" and piece == " second"):
                 expire()
         client = Jan("http://127.0.0.1:1", "fixture", timeout=10,
                      checkpoint=checkpoint)
@@ -70,8 +70,10 @@ class JanEffectDeadlineTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(loop, "time", side_effect=lambda: original_time() + offset), \
              patch.object(client, "_connect", side_effect=connect):
             if late:
-                with self.assertRaisesRegex(Hold, "fixture_revoked" if revoke else "jan_timeout"):
+                with self.assertRaisesRegex(Hold, "fixture_revoked" if revoke else "jan_timeout") as failure:
                     await request()
+                uncertain = mode == "stream" and late != "connect" and not revoke
+                self.assertIs(type(failure.exception), UnconfirmedReply if uncertain else Hold)
             else:
                 result = await request()
                 self.assertEqual(result, ("fixture",) if mode == "models" else "First second")
@@ -95,11 +97,109 @@ class JanEffectDeadlineTests(unittest.IsolatedAsyncioTestCase):
     async def test_stream_late_drain_no_delta(self):
         await self.exercise("stream", "drain")
 
+    async def test_concurrent_timeouts_in_drain_and_connect_are_distinct(self):
+        draining = asyncio.Event()
+        writer = Mock(spec=asyncio.StreamWriter)
+
+        async def drain():
+            draining.set()
+            await asyncio.Future()
+
+        async def connect():
+            if draining.is_set():
+                await asyncio.Future()
+            return asyncio.StreamReader(), writer
+
+        writer.drain.side_effect = drain
+        client = Jan("http://127.0.0.1:1", "fixture", timeout=.25)
+        messages = (Message("user", "synthetic"),)
+        with patch.object(client, "_connect", side_effect=connect) as opens:
+            written = asyncio.create_task(client.chat(messages, on_delta=self.fail))
+            await asyncio.wait_for(draining.wait(), 1)
+            after, before = await asyncio.gather(written, client.chat(messages, on_delta=self.fail),
+                                                 return_exceptions=True)
+        self.assertIs(type(after), UnconfirmedReply)
+        self.assertIs(type(before), Hold)
+        self.assertEqual((str(after), str(before)), ("jan_timeout", "jan_timeout"))
+        self.assertEqual(opens.await_count, 2)
+        writer.write.assert_called_once()
+        writer.close.assert_called_once()
+
+    async def test_reset_during_drain_is_unconfirmed_but_http_refusal_is_specific(self):
+        client = Jan("http://127.0.0.1:1", "fixture")
+        for reset, kind, reason in ((True, UnconfirmedReply, "jan_unavailable"),
+                                    (False, Hold, "jan_http_403")):
+            with self.subTest(reason=reason):
+                writer = Mock(spec=asyncio.StreamWriter)
+                reader = asyncio.StreamReader()
+                if reset:
+                    writer.drain.side_effect = ConnectionResetError
+                else:
+                    reader.feed_data(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+                    reader.feed_eof()
+                with patch.object(client, "_connect", return_value=(reader, writer)):
+                    with self.assertRaisesRegex(Hold, reason) as failure:
+                        await client.chat((Message("user", "synthetic"),), on_delta=self.fail)
+                self.assertIs(type(failure.exception), kind)
+                writer.write.assert_called_once()
+                writer.close.assert_called_once()
+
     async def test_stream_late_read_no_delta(self):
         await self.exercise("stream", "read")
 
     async def test_stream_callback_crosses_deadline_no_next_delta(self):
         await self.exercise("stream", "callback")
+
+    async def test_deadline_after_last_delta_rejects_late_completion(self):
+        await self.exercise("stream", "last_delta")
+
+    async def delayed_handoff(self, *, refused=False, revoke=False, cancel=False):
+        loop = asyncio.get_running_loop()
+        original_time = loop.time
+        late = False
+
+        def after_close():
+            nonlocal late
+            late = True
+            if cancel:
+                task.cancel()
+
+        def checkpoint():
+            if late and revoke:
+                raise Hold("fixture_revoked")
+
+        reader = asyncio.StreamReader()
+        reader.feed_data(b"HTTP/1.1 403 Forbidden\r\n\r\n" if refused else
+                         b'HTTP/1.1 200 OK\r\n\r\ndata: {"choices":[{"delta":{"content":"Ready"}}]}\n\n'
+                         b'data: [DONE]\n\n')
+        reader.feed_eof()
+        writer = Mock(spec=asyncio.StreamWriter)
+        writer.close.side_effect = lambda: loop.call_soon(after_close)
+        client = Jan("http://127.0.0.1:1", "fixture", timeout=10, checkpoint=checkpoint)
+        deltas = []
+        with patch.object(loop, "time", side_effect=lambda: original_time() + (20 if late else 0)), \
+             patch.object(client, "_connect", return_value=(reader, writer)):
+            task = asyncio.create_task(client.chat((Message("user", "synthetic"),), on_delta=deltas.append))
+            try:
+                return await task
+            finally:
+                self.assertTrue(late)
+                self.assertEqual(deltas, [] if refused else ["Ready"])
+
+    async def test_late_waiter_preserves_on_time_reply_and_http_refusal(self):
+        self.assertEqual(await self.delayed_handoff(), "Ready")
+        with self.assertRaisesRegex(Hold, "jan_http_403") as failure:
+            await self.delayed_handoff(refused=True)
+        self.assertIs(type(failure.exception), Hold)
+
+    async def test_revocation_and_cancellation_override_on_time_outcome(self):
+        for refused in (False, True):
+            with self.subTest(refused=refused):
+                with self.assertRaisesRegex(Hold, "fixture_revoked") as failure:
+                    await self.delayed_handoff(refused=refused, revoke=True)
+                self.assertIs(type(failure.exception), Hold)
+                with self.assertRaises(asyncio.CancelledError):
+                    await self.delayed_handoff(refused=refused, cancel=True)
 
     async def test_revocation_priority_no_write(self):
         await self.exercise("full", "connect", revoke=True)

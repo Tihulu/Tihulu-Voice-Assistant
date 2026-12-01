@@ -7,6 +7,7 @@ import json
 import math
 import re
 import socket
+from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from .m1 import Hold
@@ -22,6 +23,13 @@ AUTH_POLL = .25
 
 class UnconfirmedReply(Hold):
     """The chat request was written, but a complete reply could not be read."""
+
+
+@dataclass(slots=True, repr=False)
+class _StreamAttempt:
+    """Only this streaming call's write boundary and on-time outcome."""
+    written: bool = False
+    outcome: str | Hold | None = None
 
 
 def endpoint(raw):
@@ -303,18 +311,32 @@ class Jan:
         payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
         if len(payload) > LIMIT:
             raise Hold("jan_request_too_large")
+        attempt = _StreamAttempt()
         try:
             deadline = OperationDeadline(self.timeout, self._checkpoint)
-            return await await_with_deadline(lambda: self._stream(payload, on_delta, deadline),
-                                             deadline, interval=AUTH_POLL)
+            await await_with_deadline(lambda: self._stream(payload, on_delta, deadline, attempt),
+                                      deadline, interval=AUTH_POLL)
         except asyncio.TimeoutError:
-            raise Hold("jan_timeout") from None
+            # The waiter can wake late even when the stream finished on time.
+            pass
         except OSError:
             raise Hold("jan_unavailable") from None
         except (ValueError, EOFError, UnicodeError, RecursionError):
             raise Hold("jan_invalid_response") from None
 
-    async def _stream(self, payload, on_delta, deadline):
+        self._checkpoint()
+        if attempt.outcome is None:
+            error = UnconfirmedReply if attempt.written else Hold
+            raise error("jan_timeout") from None
+        if isinstance(attempt.outcome, Hold):
+            raise attempt.outcome
+        return attempt.outcome
+
+    async def _stream(self, payload, on_delta, deadline, attempt):
+        def guarded_delta(piece):
+            deadline.check()
+            on_delta(piece)
+
         deadline.check()
         async with self._slots:
             deadline.check()
@@ -329,12 +351,10 @@ class Jan:
                 wire = hdr.encode("ascii") + payload
                 deadline.check()
                 w.write(wire)
-                await w.drain()
-                deadline.check()
-                def guarded_delta(piece):
-                    deadline.check()
-                    on_delta(piece)
+                attempt.written = True
                 try:
+                    await w.drain()
+                    deadline.check()
                     text = await self._stream_body(r, guarded_delta)
                 except Hold as exc:
                     if str(exc) not in ("jan_invalid_http", "jan_invalid_response"):
@@ -344,11 +364,15 @@ class Jan:
                     raise UnconfirmedReply("jan_invalid_response") from None
                 except ConnectionError:
                     raise UnconfirmedReply("jan_unavailable") from None
-                deadline.check()
                 # The joined text is validated exactly like a whole answer.
                 if not text.strip() or len(text) > MAX_TEXT:
                     raise Hold("jan_invalid_response")
-                return text
+                deadline.check()
+                attempt.outcome = text
+            except Hold as exc:
+                if deadline.remaining() <= 0:
+                    raise
+                attempt.outcome = exc
             finally:
                 w.close()
 
