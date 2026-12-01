@@ -206,19 +206,25 @@ def create_window(app, loop, bridge=None):
             self.win.set_child(root)
             top = Gtk.Box(spacing=14)
             root.append(top)
+            connection = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE,
+                                     min_children_per_line=1, max_children_per_line=3,
+                                     column_spacing=14, row_spacing=4, hexpand=True)
+            connection.set_can_focus(False)
+            top.append(connection)
             title = Gtk.Label(label="TIHULU JARVIS",xalign=0)
             title.add_css_class("hero")
-            top.append(title)
+            connection.append(title)
             local = Gtk.Label(label=tr("LOCAL CONNECTION","YEREL BAĞLANTI","LOKALE VERBINDUNG"))
             local.add_css_class("badge")
-            top.append(local)
+            connection.append(local)
             # The topbar states the active mode, profile, model and privacy
             # boundary in words, so a glance never has to guess them.
-            self.topbar_note = Gtk.Label(xalign=0, wrap=True, hexpand=True)
-            top.append(self.topbar_note)
+            self.topbar_note = Gtk.Label(xalign=0, wrap=True, hexpand=True, max_width_chars=32)
+            connection.append(self.topbar_note)
             # A hard stop in the topbar: the same cancellation path as the
             # composer's, reachable without looking for it.
             self.quick_stop = Gtk.Button(label=tr("Hard stop","Tümünü durdur","Alles stoppen"))
+            self.quick_stop.set_valign(Gtk.Align.START)
             self.quick_stop.add_css_class("badge")
             self.quick_stop.connect("clicked", lambda *_: self.hard_stop())
             self.quick_stop.set_sensitive(False)
