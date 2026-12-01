@@ -144,8 +144,9 @@ for a default, and the style provider is replaced rather than stacked.
 Keyboard navigation is a stated table, not a surprise. Five bindings are
 declared in `keys` — Ctrl+Return sends a written message, Ctrl+F focuses the
 conversation search, Escape cancels a running turn or clears a saved search,
-Ctrl+Escape stops everything, Ctrl+O opens the attachment chooser — and the
-client records which of them it actually bound, so a test can assert the table
+Ctrl+Escape stops everything, and Ctrl+O opens the text attachment chooser for
+a connected model or the local CSV review picker in Local Only mode without a
+connected model. The client records which shortcuts it bound, so a test can assert the table
 without simulating a keyboard. Escape never does two things at once: it
 cancels a turn when one is running and clears a saved search otherwise. The
 conversation search rows and the market cards are activatable, so Enter and

@@ -8,8 +8,9 @@ from .temperature_table import sample_table
 
 
 def orbit_card(tr, name, selection_id, digest, samples, texture, *, replacing):
-    card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     card.add_css_class("message")
+    card.add_css_class("result-card")
     card.selection_id = selection_id
     card.orbit_transition = False
 
@@ -19,10 +20,11 @@ def orbit_card(tr, name, selection_id, digest, samples, texture, *, replacing):
         card.append(item)
         return item
 
-    label(tr("Selected CSV · origin unverified", "Seçilen CSV · kaynak doğrulanmadı",
-             "Gewählte CSV · Herkunft nicht verifiziert"))
-    caption = label(tr("Normalized trajectory: %s", "Normalize yörünge: %s",
-                       "Normierte Bahn: %s") % name)
+    title = label(tr("Normalized trajectory", "Normalize yörünge", "Normierte Bahn"))
+    title.add_css_class("result-title")
+    caption = label(tr("%s · Samples: %d", "%s · Örnek sayısı: %d", "%s · Stichproben: %d")
+                    % (name, len(samples)))
+    caption.add_css_class("result-meta")
     if replacing:
         label(tr("Replaces the previous trajectory card.", "Önceki yörünge kartının yerini alır.",
                  "Ersetzt die vorherige Bahnkarte."))
@@ -31,18 +33,39 @@ def orbit_card(tr, name, selection_id, digest, samples, texture, *, replacing):
               "Normierte x-Position (rechts) · normierte y-Position (oben) · gleicher Maßstab. Pfeile zeigen nur Richtungen; kein Nullpunkt ist markiert.")
     picture = Gtk.Picture.new_for_paintable(texture)
     picture.set_content_fit(Gtk.ContentFit.CONTAIN)
-    picture.set_size_request(-1, 180)
+    picture.set_can_shrink(True)
     picture.set_alternative_text(axes)
-    card.append(picture)
-    label(axes)
-    label(tr("Lines connect consecutive supplied samples.", "Çizgiler verilen ardışık örnekleri birleştirir.",
-             "Linien verbinden aufeinanderfolgende gelieferte Punkte."))
+    chart = Gtk.ScrolledWindow(min_content_height=260)
+    chart.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.EXTERNAL)
+    chart.set_child(picture)
+    card.append(chart)
+
+    enlarge = tr("Enlarge chart", "Grafiği büyüt", "Diagramm vergrößern")
+    reduce = tr("Reduce chart", "Grafiği küçült", "Diagramm verkleinern")
+    zoom = Gtk.ToggleButton(label=enlarge, halign=Gtk.Align.START)
+
+    def resize(button):
+        expanded = button.get_active()
+        # At narrow widths the enlarged plot pans within this card. Keep the
+        # same texture and selected rows so zoom never reopens the source.
+        picture.set_size_request(540 if expanded else -1, -1)
+        chart.set_min_content_height(504 if expanded else 260)
+        button.set_label(reduce if expanded else enlarge)
+
+    zoom.connect("toggled", resize)
+    card.append(zoom)
+    provenance = label(tr("Selected CSV · origin unverified", "Seçilen CSV · kaynak doğrulanmadı",
+                          "Gewählte CSV · Herkunft nicht verifiziert"))
+    provenance.add_css_class("result-meta")
     methods = Gtk.Expander(label=tr("Methods and samples", "Yöntem ve örnekler", "Methoden und Stichproben"))
     details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     source = tr("Selection ID: %s\nSource CSV · SHA-256: %s", "Seçim kimliği: %s\nKaynak CSV · SHA-256: %s",
                 "Auswahl-ID: %s\nQuell-CSV · SHA-256: %s") % (selection_id, digest)
-    source_label = Gtk.Label(label=source, xalign=0, selectable=True, wrap=True,
-                             wrap_mode=Pango.WrapMode.WORD_CHAR)
+    line_method = tr("Lines connect consecutive supplied samples.",
+                     "Çizgiler verilen ardışık örnekleri birleştirir.",
+                     "Linien verbinden aufeinanderfolgende gelieferte Punkte.")
+    source_label = Gtk.Label(label="\n".join((source, axes, line_method)), xalign=0,
+                             selectable=True, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
     details.append(source_label)
     card.selection_labels = (caption, source_label)
     table = sample_table(samples, methods.get_label(), (

@@ -56,6 +56,10 @@ def accessible_name(widget, text):
 
 LOOK = (".workspace {padding:20px;} .hero {font-size:24px;font-weight:bold;}"
         " .workspace.narrow {padding:8px;}"
+        " .workspace-nav {padding:10px; border-radius:12px; background:alpha(currentColor,.045);}"
+        " .workspace-nav button {padding:7px 10px;} .workspace-nav button:checked {font-weight:bold;}"
+        " .result-title {font-size:1.2em; font-weight:bold;} .result-meta {font-size:.92em;}"
+        " .result-card {padding:14px; border:1px solid alpha(currentColor,.13);}"
         " .receipt {padding:6px 10px;border-radius:8px;background:alpha(currentColor,.05);}"
         " .badge {color:#40ae96;font-weight:bold;} .message {padding:10px 14px;"
         "border-radius:12px;background:alpha(currentColor,.07);}"
@@ -177,6 +181,7 @@ def create_window(app, loop, bridge=None):
             self.loop = loop
             self.bridge = bridge
             self.confirmations = []
+            self.new_chat_dialog = None
             self.owned_picker = None
             self.owned_picker_handler = None
             self.attachment_context = None
@@ -208,27 +213,30 @@ def create_window(app, loop, bridge=None):
             self.win.set_child(root)
             top = Gtk.Box(spacing=14)
             root.append(top)
-            connection = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE,
-                                     min_children_per_line=1, max_children_per_line=3,
-                                     column_spacing=14, row_spacing=4, hexpand=True)
-            connection.set_can_focus(False)
+            connection = Gtk.Box(spacing=10, hexpand=True)
             top.append(connection)
-            title = Gtk.Label(label="TIHULU JARVIS", xalign=0, ellipsize=Pango.EllipsizeMode.END)
+            title = Gtk.Label(xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END)
             title.add_css_class("hero")
             connection.append(title)
-            local = Gtk.Label(label=tr("LOCAL CONNECTION","YEREL BAĞLANTI","LOKALE VERBINDUNG"), wrap=True)
-            local.add_css_class("badge")
-            connection.append(local)
-            # The topbar states the active mode, profile, model and privacy
-            # boundary in words, so a glance never has to guess them.
-            self.topbar_note = Gtk.Label(xalign=0, wrap=True, hexpand=True, max_width_chars=32)
-            connection.append(self.topbar_note)
-            # A hard stop in the topbar: the same cancellation path as the
-            # composer's, reachable without looking for it.
+            self.connection_button = Gtk.MenuButton(valign=Gtk.Align.CENTER)
+            if hasattr(self.connection_button, "set_can_shrink"):
+                self.connection_button.set_can_shrink(True)
+            self.connection_summary = Gtk.Label(ellipsize=Pango.EllipsizeMode.END, max_width_chars=28)
+            self.connection_button.set_child(self.connection_summary)
+            self.connection_button.set_always_show_arrow(True)
+            self.connection_button.set_tooltip_text(tr("Model and privacy details", "Model ve gizlilik ayrıntıları",
+                                                       "Modell und Datenschutzdetails"))
+            connection.append(self.connection_button)
+            details = Gtk.Popover()
+            self.connection_details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            details.set_child(self.connection_details)
+            self.connection_button.set_popover(details)
+            self.topbar_note = Gtk.Label(xalign=0, wrap=True, max_width_chars=32)
+            self.connection_details.append(self.topbar_note)
             self.quick_stop = Gtk.Button(label=tr("Hard stop","Tümünü durdur","Alles stoppen"))
             self.quick_stop.set_halign(Gtk.Align.START)
             self.quick_stop.set_valign(Gtk.Align.START)
-            self.quick_stop.add_css_class("badge")
+            self.quick_stop.add_css_class("flat")
             self.quick_stop.connect("clicked", lambda *_: self.hard_stop())
             self.quick_stop.set_sensitive(False)
             accessible_name(self.quick_stop, tr("Stop everything now",
@@ -242,11 +250,13 @@ def create_window(app, loop, bridge=None):
             self.queue_note = Gtk.Label(xalign=0, wrap=True)
             queue_controls.append(self.queue_note)
             self.status = Gtk.Label(xalign=0, wrap=True)
+            self.status.connect("notify::label", lambda label, *_: label.set_visible(
+                bool(label.get_text()) and label.get_text() != "Ready"))
             root.append(self.status)
             # The state is stated in words, never in colour alone: a person who
             # cannot see the accent colour reads the same condition here.
             self.state_row = Gtk.Label(xalign=0, wrap=True)
-            root.append(self.state_row)
+            self.connection_details.append(self.state_row)
             self.stack = Gtk.Stack(vexpand=True)
             self.page_menu = Gtk.MenuButton(halign=Gtk.Align.START, visible=False)
             if hasattr(self.page_menu, "set_can_shrink"):
@@ -254,7 +264,8 @@ def create_window(app, loop, bridge=None):
             root.append(self.page_menu)
             workspace = Gtk.Box(spacing=12, vexpand=True)
             root.append(workspace)
-            self.navigation = Gtk.StackSidebar(stack=self.stack)
+            self.navigation = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            self.navigation.add_css_class("workspace-nav")
             nav_scroll = Gtk.ScrolledWindow(vexpand=True, propagate_natural_width=True)
             nav_scroll.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.AUTOMATIC)
             nav_scroll.set_child(self.navigation)
@@ -325,13 +336,24 @@ def create_window(app, loop, bridge=None):
             send_actions = Gtk.Box(spacing=8)
             entryrow.append(send_actions)
             self.disclosure_note = Gtk.Label(xalign=0, wrap=True)
-            chat.append(self.disclosure_note)
+            self.connection_details.append(self.disclosure_note)
             self.send = self.button(send_actions,tr("Send","Gönder","Senden"),self.send_text)
-            self.attach = self.button(send_actions,tr("Attach a file","Dosya ekle","Datei anhängen"),self.attach_file)
             self.entry.connect("activate",lambda *_:self.send_text())
             self.entry.connect("changed", lambda *_: self.refresh_send())
             self.attachment_note = Gtk.Label(xalign=0, wrap=True)
             self.talk = self.button(send_actions, tr("Talk", "Konuş", "Sprechen"), self.voice)
+            self.chat_options = Gtk.MenuButton(icon_name="view-more-symbolic")
+            options_name = tr("Conversation options", "Sohbet seçenekleri", "Unterhaltungsoptionen")
+            self.chat_options.set_tooltip_text(options_name)
+            accessible_name(self.chat_options, options_name)
+            options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            popover = Gtk.Popover()
+            popover.set_child(options)
+            self.chat_options.set_popover(popover)
+            send_actions.append(self.chat_options)
+            self.attach = self.button(options, tr("Attach text to message", "Mesaja metin dosyası ekle",
+                                                  "Textdatei an Nachricht anhängen"), self.attach_file)
+            self.attach.connect("clicked", lambda *_: popover.popdown())
             chat.append(entryrow)
             chat.append(self.attachment_note)
             self.attachment = None
@@ -340,6 +362,7 @@ def create_window(app, loop, bridge=None):
                 "Remove attachment", "Eki kaldır", "Anhang entfernen"), self.remove_attachment)
             self.remove_attachment_button.set_visible(False)
             controls = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6,row_spacing=4)
+            self.turn_controls = controls
             chat.append(controls)
             self.finish_btn = self.button(controls,tr("Finish recording","Kaydı bitir","Aufnahme beenden"),lambda:self.finish.set() if self.finish else None)
             self.stop = self.button(controls,tr("Stop speaking","Sesi durdur","Wiedergabe stoppen"),self.stop_speaking)
@@ -347,12 +370,12 @@ def create_window(app, loop, bridge=None):
             # still shown, and the microphone still works.
             self.mute = Gtk.ToggleButton(label=tr("Mute","Sessiz","Stumm"))
             self.mute.connect("toggled", self.toggle_mute)
-            controls.append(self.mute)
+            options.append(self.mute)
             accessible_name(self.mute, tr("Mute audio output", "Ses çıkışını sessize al",
                                           "Audioausgabe stummschalten"))
             self.cancel = self.button(controls,tr("Cancel turn","Turu iptal et","Antwort abbrechen"),lambda:self.interrupt(False))
-            self.end = self.button(controls,tr("End conversation","Sohbeti bitir","Gespräch beenden"),lambda:self.interrupt(True))
-            self.hard = self.button(controls,tr("Hard stop","Tümünü durdur","Alles stoppen"),self.hard_stop)
+            self.end = self.button(options,tr("End conversation","Sohbeti bitir","Gespräch beenden"),lambda:self.interrupt(True))
+            self.end.connect("clicked", lambda *_: popover.popdown())
             for widget, caption in ((self.talk, tr("Start listening on the microphone",
                                                    "Mikrofonda dinlemeyi başlat",
                                                    "Zuhören mit dem Mikrofon starten")),
@@ -367,10 +390,7 @@ def create_window(app, loop, bridge=None):
                                                      "Aktuelle Runde abbrechen")),
                                     (self.end, tr("End this conversation",
                                                   "Bu sohbeti bitir",
-                                                  "Dieses Gespräch beenden")),
-                                    (self.hard, tr("Stop everything now",
-                                                   "Her şeyi şimdi durdur",
-                                                   "Alles sofort stoppen"))):
+                                                  "Dieses Gespräch beenden"))):
                 accessible_name(widget, caption)
             models = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=8)
             view = Gtk.ScrolledWindow(vexpand=True)
@@ -472,7 +492,7 @@ def create_window(app, loop, bridge=None):
             except Hold as exc:
                 read_error = (read_error + " " if read_error else "") + str(exc)
             self.win.connect("close-request",self.close)
-            self.set_state("ready",read_error or tr("Open Installed models to connect.","Bağlantı için Kurulu modeller’i aç.","Zum Verbinden Installierte Modelle öffnen."))
+            self.set_state("ready", read_error)
             self.bind_keys()
             self.board = tasks.Board()
             self.apply_resource_profile()
@@ -497,29 +517,77 @@ def create_window(app, loop, bridge=None):
             self.stack.add_titled(self.manuscript.widget, "paper",
                                   tr("Paper Studio", "Makale Stüdyosu", "Manuskriptstudio"))
             self.analysis = AnalysisView(self, toolbox, Gtk, GLib, tr, lang,
-                                         result_parent=self.result_actions_slot)
+                                         result_parent=self.result_actions_slot, choose_parent=send_actions)
+            send_actions.reorder_child_after(self.analysis.choose_button, self.send)
             # A hidden proposal may have expired since the last result-watch tick.
             self.manuscript.widget.connect("map", lambda _page: self.analysis.refresh_result_scope())
             self.chat_files = ChatFiles(self, toolbox, self.result_actions_slot, Gtk, tr)
-            self.bind_responsive_layout(nav_scroll, top, connection, (title, local), queue_controls, chat,
+            self.bind_responsive_layout(nav_scroll, top, connection, title, queue_controls, chat,
                                         (send_actions, entryrow, *self.analysis.action_rows))
             self.refresh()
             self.win.present()
 
-        def bind_responsive_layout(self, nav_scroll, header, connection, badges, queue_controls, chat, chat_rows):
+        def bind_responsive_layout(self, nav_scroll, header, connection, heading, queue_controls, chat, chat_rows):
             from gi.repository import Gio
 
             stack, menu = self.stack, self.page_menu
             self.win.add_action(Gio.PropertyAction.new("page", stack, "visible-child-name"))
-            pages = Gio.Menu()
-            for page in stack.get_pages():
-                item = Gio.MenuItem.new(page.get_title(), None)
-                item.set_action_and_target_value("win.page", GLib.Variant("s", page.get_name()))
-                pages.append_item(item)
-            menu.set_menu_model(pages)
+            new = Gio.SimpleAction.new("new-conversation", None)
+            new.connect("activate", lambda *_: self.new_conversation())
+            self.win.add_action(new)
+            new_title = tr("New conversation", "Yeni sohbet", "Neues Gespräch")
+            new_button = Gtk.Button(label=new_title, action_name="win.new-conversation")
+            new_button.add_css_class("suggested-action")
+            self.navigation.append(new_button)
+            primary = Gio.Menu()
+            primary.append(new_title, "win.new-conversation")
+            primary_names = ("conversation", "files", "paper")
+            groups = (
+                (tr("Models and tools", "Modeller ve araçlar", "Modelle und Werkzeuge"),
+                 ("models", "agents", "catalog", "market", "downloads")),
+                (tr("Activity and resources", "Etkinlik ve kaynaklar", "Aktivität und Ressourcen"),
+                 ("activity", "resources")),
+                (tr("Settings and permissions", "Ayarlar ve izinler", "Einstellungen und Berechtigungen"),
+                 ("settings", "profiles", "web", "sources")),
+            )
+            all_pages = {page.get_name(): page for page in stack.get_pages()}
+
+            def page_item(name):
+                target = GLib.Variant("s", name)
+                item = Gio.MenuItem.new(all_pages[name].get_title(), None)
+                item.set_action_and_target_value("win.page", target)
+                return item
+
+            for name in primary_names:
+                page_title = all_pages[name].get_title()
+                primary.append_item(page_item(name))
+                button = Gtk.ToggleButton(action_target=GLib.Variant("s", name), action_name="win.page")
+                button.set_child(Gtk.Label(label=page_title, xalign=0, wrap=True))
+                button.add_css_class("flat")
+                self.navigation.append(button)
+            more = Gio.Menu()
+            for group_title, names in groups:
+                section = Gio.Menu()
+                for name in names:
+                    if name in all_pages:
+                        section.append_item(page_item(name))
+                more.append_section(group_title, section)
+            # New registered pages remain reachable without adding another permanent button.
+            grouped = set(primary_names).union(*(names for _, names in groups))
+            for name in all_pages:
+                if name not in grouped:
+                    more.append_item(page_item(name))
+            tools_title = tr("Tools and settings", "Araçlar ve ayarlar", "Werkzeuge und Einstellungen")
+            self.workspace_tools = Gtk.MenuButton(label=tools_title, menu_model=more)
+            self.navigation.append(self.workspace_tools)
+            compact_menu = Gio.Menu()
+            compact_menu.append_section(None, primary)
+            compact_menu.append_submenu(tools_title, more)
+            menu.set_menu_model(compact_menu)
 
             def label(*_):
                 title = stack.get_page(stack.get_visible_child()).get_title()
+                heading.set_text(title)
                 menu.set_label(tr("Page: %s", "Sayfa: %s", "Seite: %s") % title)
 
             label()
@@ -532,37 +600,26 @@ def create_window(app, loop, bridge=None):
                 horizontal = Gtk.Orientation.HORIZONTAL
                 sidebar_width = self.navigation.measure(horizontal, -1).minimum
                 root = self.win.get_child()
-                title, local = badges
-                title_width = title.measure(horizontal, -1).natural
-                stop_width = self.quick_stop.measure(horizontal, -1).natural
-                tight = width < title_width + stop_width + header.get_spacing()
-                if tight:
+                compact_header = width < 680
+                if width < 480:
                     root.add_css_class("narrow")
                 else:
                     root.remove_css_class("narrow")
                 padding = root.get_style_context().get_padding()
                 content_width = width - padding.left - padding.right
-                # The window already carries the app name. If the two badges
-                # cannot share a line, reserve their space for the actual
-                # connection and privacy state rather than a repeated title.
-                badge_width = title_width + local.measure(horizontal, -1).natural
-                titles_fit = not tight or content_width >= badge_width + connection.get_column_spacing()
-                title.get_parent().set_visible(titles_fit)
-                # Stack the queue and stop above the connection details before
-                # the wide header reaches its minimum. Keep the same button
-                # so an active turn can be stopped throughout a resize.
-                queue_controls.set_orientation(Gtk.Orientation.VERTICAL if tight else horizontal)
-                header_min = (max(title_width, connection.measure(horizontal, -1).minimum)
-                              + queue_controls.measure(horizontal, -1).minimum
-                              + header.get_spacing())
-                narrow_header = content_width < header_min + self.quick_stop.measure(horizontal, -1).minimum
+                narrow_header = compact_header or content_width < (
+                    connection.measure(horizontal, -1).natural
+                    + queue_controls.measure(horizontal, -1).natural + header.get_spacing())
                 orientation = Gtk.Orientation.VERTICAL if narrow_header else horizontal
                 if header.get_orientation() != orientation:
                     header.set_orientation(orientation)
                     header.reorder_child_after(queue_controls, None if narrow_header else connection)
+                # The compact menu already identifies the current page; leave
+                # room for the connection status and keyboard-accessible stop.
+                heading.set_visible(not compact_header)
                 available = content_width - stack.get_parent().get_spacing()
                 page_width = max(stack.measure(horizontal, -1).minimum, chat.measure(horizontal, -1).minimum)
-                compact = available < page_width + 2 * sidebar_width
+                compact = width < 680 or available < page_width + 2 * sidebar_width
                 chat_width = content_width if compact else available - sidebar_width
                 # Stack controls before the entry loses its usable typing
                 # space. Keep the same widgets in their original tab order.
@@ -577,7 +634,9 @@ def create_window(app, loop, bridge=None):
                 focus = self.win.get_focus()
                 leaving = nav_scroll if compact else menu
                 transfer = focus is not None and (focus == leaving or focus.is_ancestor(leaving))
-                if not compact:
+                if compact:
+                    self.workspace_tools.popdown()
+                else:
                     menu.popdown()
                 nav_scroll.set_visible(not compact)
                 menu.set_visible(compact)
@@ -673,7 +732,10 @@ def create_window(app, loop, bridge=None):
             if self.stack.get_visible_child_name() == "paper":
                 return False
             if not self.busy:
-                self.attach_file()
+                if self.cfg["llm"] not in self.inventory and self.analysis.choose_button.get_sensitive():
+                    self.analysis.choose()
+                else:
+                    self.attach_file()
             return True
 
         @staticmethod
@@ -691,6 +753,7 @@ def create_window(app, loop, bridge=None):
                     "Bağlantı veya profil değişti. Devam etmek için sohbeti sonlandırın veya önceki bağlantıya dönün.",
                     "Verbindung oder Profil geändert. Beenden Sie das Gespräch oder stellen Sie die vorherige Verbindung wieder her.")
             self.status.set_text(detail or state.replace("_"," ").capitalize())
+            self.status.set_visible(bool(detail) or state != "ready")
             self.refresh()
 
         def build_profiles_page(self):
@@ -1426,9 +1489,16 @@ def create_window(app, loop, bridge=None):
                 data = disclosure.facts(profile, self.url.get_text().strip(), self.store.policy_now())
                 grants = data["grants"]
             except Hold:
+                self.connection_summary.set_text(tr("No active profile", "Etkin profil yok", "Kein aktives Profil"))
                 self.state_row.set_text("")
                 self.topbar_note.set_text(self.topbar_text())
                 return
+            model = (self.cfg["llm"] if self.cfg["llm"] in self.inventory else
+                     tr("No chat model", "Sohbet modeli yok", "Kein Chatmodell"))
+            boundary = (tr("Local profile", "Yerel profil", "Lokales Profil")
+                        if data["boundary"] == disclosure.STAYS_LOCAL else
+                        tr("Cloud permitted", "Buluta izinli", "Cloud erlaubt"))
+            self.connection_summary.set_text(f"{boundary} · {model}")
             words = states.tokens(data, self.stage, grants,
                                   bool(self.confirmations),
                                   self.cfg["llm"] in self.inventory,
@@ -1522,14 +1592,14 @@ def create_window(app, loop, bridge=None):
             self.setup_connect.set_sensitive(not self.busy)
             if not self.url.get_text().strip():
                 self.setup_note.set_text(tr(
-                    "Start with your local model. Open Jan, enter its local API URL, discover models and choose one. No download is needed.",
-                    "Yerel modelinle başla. Jan'ı aç, yerel API adresini gir, modelleri bul ve birini seç. İndirme gerekmez.",
-                    "Mit dem lokalen Modell starten. Jan öffnen, lokale API-Adresse eingeben, Modelle suchen und eines wählen. Kein Download nötig."))
+                    "Connect a model for AI replies.",
+                    "Sohbet yanıtları için bir model bağla.",
+                    "Für KI-Antworten ein Modell verbinden."))
             else:
                 self.setup_note.set_text(tr(
-                    "Discover and select a model to start chatting. Voice setup is optional for text chat.",
-                    "Sohbet için model bul ve seç. Yazılı sohbet için ses ayarları isteğe bağlıdır.",
-                    "Zum Chatten ein Modell suchen und auswählen. Spracheinrichtung ist für Textchat optional."))
+                    "Select a local model for AI replies.",
+                    "Sohbet yanıtları için yerel model seç.",
+                    "Für KI-Antworten ein lokales Modell auswählen."))
             # Whether the audio tools exist is asked once per refresh, and the
             # answer is what the readiness row states.
             self.tools_available = audio.tools_ready("arecord", "whisper-cli",
@@ -1594,24 +1664,18 @@ def create_window(app, loop, bridge=None):
                                            "Nicht eingerichtete Stimmen: ") + ", ".join(absent)
             self.voice_setup_note.set_text(voice_note)
             self.talk.set_sensitive(not self.busy and connected and voice_ready)
+            self.talk.set_tooltip_text(voice_note if connected else tr(
+                "Connect a model to use voice chat.", "Sesli sohbet için model bağla.",
+                "Für den Sprachchat ein Modell verbinden."))
             self.stop.set_sensitive(self.stage in ("synthesizing","speaking") and self.playback is not None)
             # Muting is available while a turn is idle or while output plays.
             self.mute.set_sensitive(not self.busy or self.playback is not None)
             self.finish_btn.set_sensitive(self.stage=="listening" and self.finish is not None)
             self.cancel.set_sensitive(self.busy)
-            self.hard.set_sensitive(self.busy)
-            # The topbar stop is the composer stop, so its state matches.
-            self.quick_stop.set_sensitive(self.busy or self.owned_picker is not None)
             if hasattr(self, "analysis"):
                 self.analysis.refresh()
-                analysis_live = bool(self.analysis.dialog is not None or self.analysis.has_results or self.owned_picker is not None)
-                self.hard.set_sensitive(self.busy or analysis_live)
-                self.quick_stop.set_sensitive(self.busy or analysis_live)
             if hasattr(self, "chat_files"):
                 self.chat_files.refresh()
-                if self.chat_files.folder is not None:
-                    self.hard.set_sensitive(True)
-                    self.quick_stop.set_sensitive(True)
             self.refresh_local_stop()
             self.watch_local_results()
             # Keep turn-specific actions visible only while they can be used.
@@ -1619,7 +1683,7 @@ def create_window(app, loop, bridge=None):
             self.finish_btn.set_visible(self.finish_btn.get_sensitive())
             self.stop.set_visible(self.stop.get_sensitive())
             self.cancel.set_visible(self.cancel.get_sensitive())
-            self.hard.set_visible(self.hard.get_sensitive())
+            self.turn_controls.set_visible(self.busy)
             for w in (self.reload,self.url,self.models,*self.pickers,self.test_chat_button,
                       self.transcribe_button,*self.previews):
                 w.set_sensitive(not self.busy)
@@ -1831,7 +1895,9 @@ def create_window(app, loop, bridge=None):
                        "cancel_turn": tr("Cancel the current turn", "Geçerli turu iptal et",
                                          "Aktuelle Runde abbrechen"),
                        "hard_stop": tr("Stop everything", "Her şeyi durdur", "Alles stoppen"),
-                       "attach": tr("Attach a file", "Dosya ekle", "Datei anhängen")}
+                       "attach": tr("Attach a file, or open a local CSV without a model",
+                                    "Dosya ekle veya model bağlı değilken yerel CSV aç",
+                                    "Datei anhängen oder ohne Modell eine lokale CSV öffnen")}
             target = {"entry": tr("in the message field", "mesaj alanında", "im Nachrichtenfeld"),
                       "search": tr("in the search field", "arama alanında", "im Suchfeld"),
                       "window": tr("anywhere in the window", "pencerenin her yerinde",
@@ -2357,6 +2423,7 @@ def create_window(app, loop, bridge=None):
         def refresh_queue_note(self):
             """State the running tasks as a count, from the board itself."""
             busy = self.board.busy()
+            self.queue_note.set_visible(bool(busy))
             if not busy:
                 self.queue_note.set_text(tr("Queue: idle", "Kuyruk: boşta",
                                             "Warteschlange: untätig"))
@@ -2517,9 +2584,7 @@ def create_window(app, loop, bridge=None):
                       or (hasattr(self, "chat_files") and self.chat_files.folder is not None)
                       or (hasattr(self, "analysis") and
                            (self.analysis.dialog is not None or self.analysis.has_results)))
-            self.hard.set_sensitive(bool(active))
             self.quick_stop.set_sensitive(bool(active))
-            self.hard.set_visible(bool(active))
 
         def watch_local_results(self):
             # No polling when there is no retained private result. This checks
@@ -4088,6 +4153,49 @@ def create_window(app, loop, bridge=None):
             if hasattr(self, "analysis"):
                 self.analysis.reset()
             self.interrupt(False)
+
+        def new_conversation(self):
+            if self.busy or self.closing:
+                return
+            self.stack.set_visible_child_name("conversation")
+            if self.new_chat_dialog is not None:
+                self.new_chat_dialog.present()
+                return
+            if (self.log.get_first_child() is None and not self.session.history
+                    and not self.entry.get_text() and self.attachment is None
+                    and not self.attachment_invalidated):
+                self.entry.grab_focus()
+                return
+            dialog = Gtk.MessageDialog(transient_for=self.win, modal=True, destroy_with_parent=True,
+                                       text=tr("Start a new conversation?", "Yeni sohbet başlatılsın mı?",
+                                               "Neues Gespräch beginnen?"))
+            dialog.set_property("secondary-text", tr(
+                "This clears the current conversation, its results and any unsent message from this window.",
+                "Bu penceredeki sohbet, sonuçları ve varsa gönderilmemiş mesaj temizlenecek.",
+                "Das aktuelle Gespräch, seine Ergebnisse und der ungesendete Entwurf werden aus diesem Fenster entfernt."))
+            dialog.add_button(tr("Keep conversation", "Sohbete dön", "Gespräch behalten"), Gtk.ResponseType.CANCEL)
+            dialog.add_button(tr("Start new conversation", "Yeni sohbet başlat", "Neues Gespräch beginnen"),
+                              Gtk.ResponseType.ACCEPT)
+            dialog.set_default_response(Gtk.ResponseType.CANCEL)
+            self.new_chat_dialog = dialog
+
+            def respond(current, response):
+                if current is not self.new_chat_dialog:
+                    return
+                self.new_chat_dialog = None
+                current.destroy()
+                if response == Gtk.ResponseType.ACCEPT and not self.busy and not self.closing:
+                    self.interrupt(True)
+                    self.entry.set_text("")
+                    self.clear_attachment()
+                    self.clear_search()
+                    self.growing.clear()
+                    self.refresh()
+                self.entry.grab_focus()
+
+            dialog.connect("response", respond)
+            dialog.present()
+            return dialog
 
         def interrupt(self, clear):
             self.dismiss_picker()

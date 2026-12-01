@@ -14,7 +14,7 @@ SEND = ("send", "Send the message", "entry", "<ctrl>Return", ())
 FOCUS_SEARCH = ("focus_search", "Focus the conversation search", "search", "<ctrl>f", ())
 CANCEL_TURN = ("cancel_turn", "Cancel the current turn", "window", "Escape", ())
 HARD_STOP = ("hard_stop", "Stop everything", "window", "<ctrl>Escape", ())
-ATTACH = ("attach", "Attach a file", "window", "<ctrl>o", ())
+ATTACH = ("attach", "Attach a file, or open a local CSV without a model", "window", "<ctrl>o", ())
 
 BINDINGS = (SEND, FOCUS_SEARCH, CANCEL_TURN, HARD_STOP, ATTACH)
 

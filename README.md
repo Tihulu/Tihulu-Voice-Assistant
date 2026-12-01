@@ -18,6 +18,19 @@ has scoped independent test evidence; physical owner acceptance and
 release gates remain separate. Do not use an experimental branch as a
 stable installer.
 
+## Conversation workspace design preview
+
+The desktop draft opens in Chat & Voice. Choose **Open CSV** to review a local analysis
+file, or connect a model for a conversation. An orbit card shows its source file and
+sample count and offers a larger plot and a numerical table. **Tools and settings**
+groups model, agent, activity and permission pages. **New conversation** asks before
+clearing work from the current window.
+
+The [workspace design](docs/CONVERSATION_WORKSPACE_DESIGN.md) covers the intended
+project and conversation navigation, scientific workflows, voice, compute and Paper
+Studio. Persistent chat selection and the complete research-to-paper workflow have
+separate implementation and acceptance records in [the UX tracker](https://github.com/Tihulu/Tihulu-Voice-Assistant/issues/667).
+
 ## Development areas
 
 | Area | Design / tracking |

@@ -8,6 +8,11 @@ class IntentTests(unittest.TestCase):
     def test_direct_multilingual(self):
         cases = {
             "Bu dosyayı analiz et.": Intent("analyze", "tr"),
+            "Bu CSV’yi çiz": Intent("analyze", "tr"),
+            "Bu CSV'yi çiz.": Intent("analyze", "tr"),
+            "Bu CSVyi çiz": Intent("analyze", "tr"),
+            "Plot this CSV": Intent("analyze", "en"),
+            "Zeichne diese CSV-Datei": Intent("analyze", "de"),
             "Analyze this file and create a chart": Intent("analyze", "en"),
             "Analysiere diese CSV Datei": Intent("analyze", "de"),
             "Grafiği yeşil yap": Intent("recolor", "tr", "green"),
@@ -27,6 +32,7 @@ class IntentTests(unittest.TestCase):
 
     def test_not_accidental_chat_or_compound_commands(self):
         for text in ('"Analyze this file"', "Analyze this file?",
+                     "Bu CSV’yi çiz?", "Bu CSV’yi çiz ve gönder", '“Bu CSV’yi çiz”',
                      "Explain 'analyze this file'", "Analyze this file and delete it",
                      "Grafiği yeşil yap sonra sil", "Analyze /private/example.csv",
                      "Select view 17", "Select view 0", "Select view 1 and export it"):
