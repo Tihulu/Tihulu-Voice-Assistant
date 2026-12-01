@@ -1604,7 +1604,7 @@ def create_window(app, loop, bridge=None):
             self.quick_stop.set_sensitive(self.busy or self.owned_picker is not None)
             if hasattr(self, "analysis"):
                 self.analysis.refresh()
-                analysis_live = bool(self.analysis.dialog is not None or self.analysis.last or self.owned_picker is not None)
+                analysis_live = bool(self.analysis.dialog is not None or self.analysis.has_results or self.owned_picker is not None)
                 self.hard.set_sensitive(self.busy or analysis_live)
                 self.quick_stop.set_sensitive(self.busy or analysis_live)
             if hasattr(self, "chat_files"):
@@ -2516,7 +2516,7 @@ def create_window(app, loop, bridge=None):
                       or self.research_folder is not None or self.model_scan_result is not None
                       or (hasattr(self, "chat_files") and self.chat_files.folder is not None)
                       or (hasattr(self, "analysis") and
-                          (self.analysis.dialog is not None or self.analysis.last is not None)))
+                           (self.analysis.dialog is not None or self.analysis.has_results)))
             self.hard.set_sensitive(bool(active))
             self.quick_stop.set_sensitive(bool(active))
             self.hard.set_visible(bool(active))
@@ -2530,7 +2530,7 @@ def create_window(app, loop, bridge=None):
                 return (self.attachment is not None or self.research_folder is not None
                         or self.model_scan_result is not None
                         or (hasattr(self, "chat_files") and self.chat_files.folder is not None)
-                        or (hasattr(self, "analysis") and self.analysis.last is not None))
+                        or (hasattr(self, "analysis") and self.analysis.has_results))
             if not retained():
                 return
             def tick():
@@ -4109,7 +4109,10 @@ def create_window(app, loop, bridge=None):
                 child=self.log.get_first_child()
                 while child is not None:
                     nxt=child.get_next_sibling()
-                    self.log.remove(child)
+                    # The orbit publisher unlinks its invalidated widget as
+                    # soon as GTK finishes the in-progress parent/map change.
+                    if not getattr(child, "orbit_transition", False):
+                        self.log.remove(child)
                     child=nxt
             self.set_state("stopping" if self.busy else "ready")
 
