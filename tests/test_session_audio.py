@@ -6,15 +6,51 @@ import tempfile
 import unittest
 import wave
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from tihulu_jarvis import settings
 from tihulu_jarvis.voice import audio
 from tihulu_jarvis.voice.audio import has_signal, voice_for
-from tihulu_jarvis.voice.m1 import Hold
+from tihulu_jarvis.voice.jan import Jan, StreamNotWritten
+from tihulu_jarvis.voice.m1 import Hold, Message
 from tihulu_jarvis.voice.session import Session
 
 
 class SessionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_foreign_unwritten_error_from_delta_has_no_proof_for_this_post(self):
+        session = Session()
+        client = Jan("http://127.0.0.1:1", "fixture")
+        with patch.object(client, "_connect", side_effect=ConnectionRefusedError):
+            with self.assertRaises(StreamNotWritten) as refused:
+                await client.chat((Message("user", "earlier"),), on_delta=self.fail)
+        def observer(_piece):
+            raise refused.exception
+        reader, writer = asyncio.StreamReader(), Mock(spec=asyncio.StreamWriter)
+        reader.feed_data(b'HTTP/1.1 200 OK\r\n\r\ndata: {"choices":[{"delta":{"content":"Hello"}}]}\n\n')
+        turn_key = object()
+        with patch.object(client, "_connect", return_value=(reader, writer)):
+            with self.assertRaises(StreamNotWritten) as caught:
+                await session.reply("Hello", client, session.epoch, on_delta=observer, _turn_key=turn_key)
+        writer.write.assert_called_once()
+        self.assertIs(caught.exception, refused.exception)
+        self.assertFalse(caught.exception.belongs_to(turn_key))
+        self.assertEqual(session.history, ())
+
+    async def test_authorize_invalidating_epoch_before_commit_cannot_resurrect_history(self):
+        session = Session()
+        answered = False
+        async def chat(_messages):
+            nonlocal answered
+            answered = True
+            return "Merhaba!"
+        def authorize():
+            if answered:
+                session.invalidate(clear=True)
+            return True
+        with self.assertRaisesRegex(Hold, "turn_cancelled"):
+            await session.reply("Merhaba!", chat, session.epoch, authorize=authorize)
+        self.assertEqual(session.history, ())
+
     async def test_stale_uncancellable_backend_does_not_write_history(self):
         session=Session()
         began, release=asyncio.Event(), asyncio.Event()

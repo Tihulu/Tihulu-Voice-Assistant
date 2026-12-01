@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import wave
+import weakref
 import unittest
 from collections import deque
 from contextlib import ExitStack
@@ -3223,7 +3224,7 @@ class ReconnectTests(DesktopFixture):
             with self.subTest(action=action):
                 self.connect_model()
                 seen = []
-                async def chat(_messages, on_delta):
+                def refuse_connection():
                     answer = ui.log.get_last_child()
                     user = answer.get_prev_sibling()
                     def changed(widget, *_):
@@ -3257,10 +3258,10 @@ class ReconnectTests(DesktopFixture):
                         ui.models.connect("changed", changed)
                     else:
                         ui.model_discovery_note.connect("notify::label", changed)
-                    raise StreamNotWritten("jan_unavailable", disconnected=True)
+                    raise ConnectionRefusedError()
 
-                self.backend.chat = chat
-                self.text(draft)
+                with patch.object(desktop, "Jan", Jan), patch.object(Jan, "_connect", side_effect=refuse_connection):
+                    self.text(draft)
                 self.assertEqual(seen, [action])
                 self.assertEqual(ui.entry.get_text(), "")
                 self.assertEqual(ui.session.history, ())
@@ -3280,6 +3281,151 @@ class ReconnectTests(DesktopFixture):
                     self.until(lambda: not self.app.get_windows())
                 else:
                     ui.interrupt(True)
+
+    def test_end_or_stop_during_initial_clear_or_publication_stops_old_send(self):
+        ui = self.ui
+        self.connect_model()
+        path = Path(self.profile_home) / "fixture.txt"
+        path.write_text("synthetic private attachment", encoding="utf-8")
+        for stage in ("entry clear", "attachment clear", "user row", "thinking", "reply row"):
+            for end in (False, True):
+                with self.subTest(stage=stage, end=end):
+                    self.assertIsNotNone(ui.read_attachment(str(path)))
+                    ui.entry.set_text("Merhaba!")
+                    rows_at_stop = []
+                    children = ui.log.observe_children()
+                    def stop(*_):
+                        if stage == "thinking" and ui.stage != "thinking":
+                            return
+                        if stage == "reply row" and children.get_n_items() != 2:
+                            return
+                        target.disconnect(handler)
+                        ui.interrupt(end)
+                        rows_at_stop.append(self.bubbles())
+                    target, signal = {
+                        "entry clear": (ui.entry, "changed"),
+                        "attachment clear": (ui.attachment_note, "notify::label"),
+                        "user row": (children, "items-changed"),
+                        "thinking": (ui.status, "notify::label"),
+                        "reply row": (children, "items-changed"),
+                    }[stage]
+                    handler = target.connect(signal, stop)
+                    with patch.object(desktop, "Jan", Jan), patch.object(Jan, "_connect") as opens:
+                        self.click(ui.send)
+                        self.until(lambda: not ui.busy)
+                    opens.assert_not_awaited()
+                    self.assertEqual(len(rows_at_stop), 1)
+                    if end:
+                        self.assertEqual(self.bubbles(), [])
+                        self.assertFalse(ui.growing)
+                    else:
+                        self.assertEqual(self.bubbles(), rows_at_stop[0])
+                    self.assertEqual(ui.session.history, ())
+                    ui.interrupt(True)
+
+    def test_unwritten_recovery_requires_original_editor_view_and_inventory_store(self):
+        ui = self.ui
+        self.connect_model()
+        for change in ("models page", "read only", "new entry", "new buffer", "same model in new store"):
+            with self.subTest(change=change):
+                entry, buffer, store = ui.entry, ui.entry.get_buffer(), ui.models.get_model()
+                original_inventory = ui.inventory
+                def refuse_connection():
+                    if change == "models page":
+                        ui.stack.set_visible_child_name("models")
+                    elif change == "read only":
+                        entry.set_editable(False)
+                    elif change == "new entry":
+                        ui.entry = Gtk.Entry()
+                        ui.entry.set_text("New draft")
+                    elif change == "new buffer":
+                        entry.set_buffer(Gtk.EntryBuffer.new("New draft", -1))
+                    else:
+                        replacement = Gtk.ListStore(str, str)
+                        replacement.append(["fixture-chat", None])
+                        ui.models.set_model(replacement)
+                        ui.models.set_active(0)
+                    raise ConnectionRefusedError()
+                try:
+                    with patch.object(desktop, "Jan", Jan), patch.object(Jan, "_connect", side_effect=refuse_connection):
+                        self.text("  Merhaba! ")
+                    self.assertEqual(ui.entry.get_text(), "New draft" if change in ("new entry", "new buffer") else "")
+                    self.assertEqual(self.bubbles(), ["You\nMerhaba!", "JARVIS\n"])
+                    if change == "same model in new store":
+                        self.assertIs(ui.inventory, original_inventory)
+                        self.assertEqual(ui.models.get_active_text(), "fixture-chat")
+                finally:
+                    ui.entry = entry
+                    entry.set_buffer(buffer)
+                    entry.set_editable(True)
+                    ui.stack.set_visible_child_name("conversation")
+                    ui.models.set_model(store)
+                    ui.interrupt(True)
+                    self.connect_model()
+
+    def test_finished_task_does_not_hold_attachment_or_request_frames_after_end(self):
+        ui = self.ui
+        self.connect_model()
+        path = Path(self.profile_home) / "fixture.txt"
+        path.write_text("synthetic private attachment", encoding="utf-8")
+        attachment = weakref.ref(ui.read_attachment(str(path)))
+        with patch.object(desktop, "Jan", Jan), patch.object(Jan, "_connect", side_effect=ConnectionRefusedError):
+            self.text("Merhaba!")
+        task = ui.session.active
+        self.click(ui.end)
+        gc.collect()
+        self.assertIsNone(attachment())
+        failure = task.exception()
+        self.assertIsNone(failure.__context__)
+        self.assertIsNone(failure.__cause__)
+        frames = []
+        trace = failure.__traceback__
+        while trace:
+            frames.append(trace.tb_frame)
+            trace = trace.tb_next
+        for frame in frames:
+            self.assertFalse({"request", "payload", "draft", "item", "work"} & frame.f_locals.keys())
+
+    def test_restoration_setter_cannot_erase_identical_text_in_replacement_entry(self):
+        ui = self.ui
+        self.connect_model()
+        draft = "  Merhaba! "
+        original, replacement = ui.entry, Gtk.Entry()
+        original.set_text(draft)
+        replacement.set_text(draft)
+        def changed(entry):
+            if entry.get_text() == draft:
+                entry.disconnect_by_func(changed)
+                ui.entry = replacement
+        original.connect("changed", changed)
+        try:
+            with patch.object(desktop, "Jan", Jan), patch.object(Jan, "_connect", side_effect=ConnectionRefusedError):
+                self.click(ui.send)
+                self.until(lambda: not ui.busy)
+            self.assertIs(ui.entry, replacement)
+            self.assertEqual(replacement.get_text(), draft)
+            self.assertEqual(original.get_text(), "")
+        finally:
+            ui.entry = original
+
+    def test_written_post_does_not_recover_a_foreign_unsent_turn_from_its_observer(self):
+        ui = self.ui
+        self.connect_model()
+        with patch.object(desktop, "Jan", Jan), patch.object(Jan, "_connect", side_effect=ConnectionRefusedError):
+            self.text("Merhaba!")
+        previous = ui.session.active.exception()
+        self.assertIsInstance(previous, UnsentTurn)
+        self.connect_model()
+        writes = []
+        reply = self.connection(b'data: {"choices":[{"delta":{"content":"Hello"}}]}\n\ndata: [DONE]\n\n', writes)
+        with patch.object(desktop, "Jan", Jan), patch.object(Jan, "_connect", return_value=reply), \
+                patch.object(ui, "extend", side_effect=previous):
+            self.text("  Hello!  ")
+        self.assertIs(ui.session.active.exception(), previous)
+        self.assertEqual([wire.splitlines()[0] for wire in writes], [b"POST /v1/chat/completions HTTP/1.1"])
+        self.assertEqual(ui.entry.get_text(), "")
+        self.assertEqual(ui.inventory, ("fixture-chat",))
+        self.assertEqual(self.bubbles(), ["You\nHello!", "JARVIS\n"])
 
     def test_delivery_notice_is_announced_once_without_replaying_on_discovery(self):
         self.connect_model()

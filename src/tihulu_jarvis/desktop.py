@@ -70,6 +70,42 @@ BUSY_TICK_MS = 12
 IDLE_TICK_MS = 40
 
 
+class _TypedComposer:
+    """The actual widgets and selection for one Send, before any GTK notification."""
+    def __init__(self, ui):
+        self.entry, self.log, self.stack = ui.entry, ui.log, ui.stack
+        self.buffer = self.entry.get_buffer()
+        self.page = self.stack.get_visible_child()
+        self.conversation = self.stack.get_child_by_name("conversation")
+        self.models = ui.models
+        self.store = self.models.get_model()
+        self.inventory, self.model = ui.inventory, self.models.get_active_text()
+        self.epoch, self.revision = ui.session.epoch, ui.entry_revision
+
+    def same_view(self, ui):
+        return (ui.entry is self.entry and self.entry.get_buffer() == self.buffer
+                and ui.log is self.log and ui.stack is self.stack
+                and self.stack.get_visible_child() == self.page
+                and self.stack.get_child_by_name("conversation") == self.conversation
+                and self.entry.is_ancestor(self.conversation) and self.log.is_ancestor(self.conversation)
+                and self.entry.get_editable())
+
+    def selected(self, ui, inventory, model):
+        return (ui.models is self.models and self.models.get_model() == self.store
+                and ui.inventory is inventory and self.models.get_active_text() == model)
+
+
+async def _run_typed(work, epoch):
+    """Leave a bounded error on the finished task, without its request frames."""
+    try:
+        return await work(epoch)
+    except (Exception, asyncio.CancelledError) as exc:
+        failure = exc.with_traceback(None)
+        failure.__context__ = failure.__cause__ = None
+    del work
+    raise failure
+
+
 class Bridge:
     """The asyncio slices on the GTK thread, and how often it wakes.
 
@@ -188,6 +224,7 @@ def create_window(app, loop, bridge=None):
             self.leases = locks.Leases()
             self.search_matches = ()
             self.growing = {}
+            self.ended_rows = None
             self.transcribe_runner = None
             self.result_watch = None
             self.research_folder = self.research_context = None
@@ -3933,16 +3970,16 @@ def create_window(app, loop, bridge=None):
             self.refresh_activity()
             def finished(t):
                 message=""
-                try:
-                    t.result()
-                except asyncio.CancelledError:
+                if t.cancelled():
                     message="Stopped"
-                except Hold as e:
-                    message=str(e)
-                except asyncio.TimeoutError:
-                    message="Operation timed out"
-                except Exception:
-                    message="Local operation failed"
+                else:
+                    error = t.exception()
+                    if isinstance(error, Hold):
+                        message = str(error)
+                    elif isinstance(error, asyncio.TimeoutError):
+                        message = "Operation timed out"
+                    elif error is not None:
+                        message = "Local operation failed"
                 self.busy=False
                 self.finish=self.playback=None
                 stopped = self.stopping_task is t
@@ -4008,7 +4045,8 @@ def create_window(app, loop, bridge=None):
             label.add_css_class("message")
             label.add_css_class("receipt")
             label.receipt = True
-            self.log.append(label)
+            with self.changing_log():
+                self.log.append(label)
             GLib.idle_add(self.bottom)
             return label
 
@@ -4033,8 +4071,31 @@ def create_window(app, loop, bridge=None):
             label.add_css_class("message")
             label.add_css_class("receipt")
             label.spoken = True
-            self.log.append(label)
+            with self.changing_log():
+                self.log.append(label)
             GLib.idle_add(self.bottom)
+
+        @contextmanager
+        def changing_log(self):
+            """End can invalidate immediately inside GtkBox child notifications.
+
+            Unparent its captured rows once GTK's current append/remove returns;
+            removing them inside that native operation corrupts the child list.
+            """
+            if self.ended_rows is not None:
+                yield
+                return
+            rows = self.ended_rows = set()
+            try:
+                yield
+            finally:
+                try:
+                    while rows:
+                        log, label = rows.pop()
+                        if label.get_parent() == log:
+                            log.remove(label)
+                finally:
+                    self.ended_rows = None
 
         def bubble(self,speaker,text):
             label=Gtk.Label(label=speaker+"\n"+text,xalign=0,selectable=True,wrap=True)
@@ -4042,7 +4103,8 @@ def create_window(app, loop, bridge=None):
             self.growing[label]=text
             label.add_css_class("message")
             label.add_css_class("user" if speaker=="You" else "assistant")
-            self.log.append(label)
+            with self.changing_log():
+                self.log.append(label)
             def bottom():
                 adj=self.scroll.get_vadjustment()
                 adj.set_value(max(0,adj.get_upper()-adj.get_page_size()))
@@ -4122,11 +4184,14 @@ def create_window(app, loop, bridge=None):
                 self.stopping_task = requested
             if clear:
                 self.history_attachment_live = None
-                child=self.log.get_first_child()
-                while child is not None:
-                    nxt=child.get_next_sibling()
-                    self.log.remove(child)
-                    child=nxt
+                with self.changing_log():
+                    # Includes a bubble that GTK has not finished parenting.
+                    self.ended_rows.update((self.log, label) for label in self.growing)
+                    self.growing.clear()
+                    child = self.log.get_first_child()
+                    while child is not None:
+                        self.ended_rows.add((self.log, child))
+                        child = child.get_next_sibling()
             self.set_state("stopping" if self.stopping_task is not None else "ready")
 
         def attachment_policy(self):
@@ -4264,11 +4329,12 @@ def create_window(app, loop, bridge=None):
                     "Devam etmek için dosya veya klasör seç. Henüz işlem yapılmadı.",
                     "Zum Fortfahren Datei oder Ordner wählen. Noch nichts ausgeführt."))
 
-        def recover_unwritten_stream(self, failure, *, live, inventory, model, draft, revision, user_label, answer):
-            store = self.models.get_model()
+        def recover_unwritten_stream(self, failure, composer, *, live, draft, user_label, answer):
+            entry, log = composer.entry, composer.log
+            inventory, model = composer.inventory, composer.model
+            revision = composer.revision + 1
             def current():
-                return (live() and self.inventory is inventory and self.models.get_model() == store
-                        and self.models.get_active_text() == model)
+                return live() and composer.same_view(self) and composer.selected(self, inventory, model)
 
             if not current():
                 return
@@ -4277,47 +4343,51 @@ def create_window(app, loop, bridge=None):
                 if not current():
                     return
                 self.inventory = inventory = ()
-                selected = self.models.get_active()
+                selected = composer.models.get_active()
                 # remove_all() would also delete rows appended by a synchronous
                 # changed handler. Stop at the first replacement or route change.
-                for index in reversed(range(len(store))):
+                for index in reversed(range(len(composer.store))):
                     if index == selected:
                         model = None
-                    self.models.remove(index)
-                    if not current() or len(store) != index:
+                    composer.models.remove(index)
+                    if not current() or len(composer.store) != index:
                         return
                 self.refresh()
             if draft is None or not isinstance(failure, UnsentTurn) or answer is None:
                 return
 
             def same_composer():
-                return current() and self.attachment is None and not self.attachment_invalidated
+                return (current() and composer.page == composer.conversation
+                        and entry.get_mapped() and self.attachment is None and not self.attachment_invalidated)
 
             def empty_composer():
-                return same_composer() and self.entry_revision == revision and not self.entry.get_text()
+                return same_composer() and self.entry_revision == revision and not entry.get_text()
 
             def owns_user():
-                return (user_label.get_parent() == self.log and user_label.get_text() == "You\n" + draft.strip()
+                return (user_label.get_parent() == log and user_label.get_text() == "You\n" + draft.strip()
                         and self.growing.get(user_label) == draft.strip())
 
-            if (not empty_composer() or not owns_user() or answer.get_parent() != self.log
+            if (not empty_composer() or not owns_user() or answer.get_parent() != log
                     or answer.get_text() != "JARVIS\n" or answer in self.growing):
                 return
-            self.log.remove(answer)
+            with self.changing_log():
+                log.remove(answer)
             if answer.get_parent() is not None or not empty_composer() or not owns_user():
                 return
             self.growing.pop(user_label)
-            self.log.remove(user_label)
+            with self.changing_log():
+                log.remove(user_label)
             if user_label.get_parent() is None and answer.get_parent() is None and empty_composer():
-                self.entry.set_text(draft)
+                entry.set_text(draft)
                 # A changed handler can end this turn during restoration. Retract
                 # only our own insertion, never text written by that handler.
-                if self.entry_revision == revision + 1 and self.entry.get_text() == draft and not same_composer():
-                    self.entry.set_text("")
+                if (self.entry_revision == revision + 1 and entry.get_buffer() == composer.buffer
+                        and entry.get_text() == draft and (not same_composer()
+                        or user_label.get_parent() is not None or answer.get_parent() is not None)):
+                    entry.set_text("")
 
         def send_text(self):
             draft = self.entry.get_text()
-            revision = self.entry_revision
             text = draft.strip()
             if self.busy or not text:
                 return
@@ -4349,10 +4419,25 @@ def create_window(app, loop, bridge=None):
                     "Mesaj göndermeden önce yerel model bağla ve seç.",
                     "Vor dem Senden ein lokales Modell verbinden und auswählen."))
                 return
-            self.record_disclosure()
+            composer = _TypedComposer(self)
+            try:
+                submitted_route = self.attachment_route()
+            except Hold as exc:
+                self.set_state("ready", str(exc))
+                return
             item = self.attachment
             selected_route = self.attachment_context
             selected_live = self.attachment_live
+            def same_input(revision, expected_item):
+                return (composer.same_view(self) and composer.selected(self, composer.inventory, composer.model)
+                        and self.entry_revision == revision and self.attachment is expected_item
+                        and not self.attachment_invalidated)
+            def still_selected():
+                return (self.session.epoch == composer.epoch and self.route_current(submitted_route)
+                        and same_input(composer.revision, item))
+            self.record_disclosure()
+            if not still_selected():
+                return
             def allowed():
                 if item is None:
                     return True
@@ -4363,36 +4448,52 @@ def create_window(app, loop, bridge=None):
                 except Hold:
                     return False
             if item is not None and (not allowed() or self.require_attachment() is None):
-                self.clear_attachment(unresolved=True)
-                self.set_state("ready", "attachment_context_changed")
+                if still_selected():
+                    self.clear_attachment(unresolved=True)
+                    self.set_state("ready", "attachment_context_changed")
                 return
             # Validate language and total wire size before consuming the draft.
             # The file is data, never a source of host language instructions.
             try:
-                submitted_route = self.attachment_route()
-                _, message = self.session.prepare_text(text, attachment=item, model=self.cfg["llm"])
+                self.session.prepare_text(text, attachment=item, model=submitted_route[4])
             except Hold as exc:
                 self.set_state("ready", str(exc))
                 return
+            if not still_selected():
+                return
             self.turn_note = text[:80]
-            inventory = self.inventory
             async def run(epoch):
-                self.session.check(epoch)
-                backend, route = self.conversation_backend(extra=allowed)
                 def permitted():
-                    return allowed() and self.conversation_authorized(route)
-                if (not permitted() or route != submitted_route or self.inventory is not inventory
-                        or self.attachment is not item or self.attachment_invalidated):
-                    raise Hold("attachment_context_changed")
-                self.session.prepare_text(text, attachment=item, model=self.cfg["llm"])
-                if revision != self.entry_revision:
+                    return allowed() and self.conversation_authorized(submitted_route)
+                def check_input(revision, expected_item):
+                    self.session.check(epoch)
+                    if not permitted() or not same_input(revision, expected_item):
+                        raise Hold("attachment_context_changed")
+                    self.session.check(epoch)
+                self.session.check(epoch)
+                if epoch != composer.epoch + 1:
                     raise Hold("turn_cancelled")
-                self.entry.set_text("")
+                if not self.route_current(submitted_route) or not same_input(composer.revision, item):
+                    raise Hold("attachment_context_changed")
+                backend, route = self.conversation_backend(extra=allowed)
+                if route != submitted_route:
+                    raise Hold("attachment_context_changed")
+                _, message = self.session.prepare_text(text, attachment=item, model=route[4])
+                check_input(composer.revision, item)
+                revision = composer.revision + 1
+                composer.entry.set_text("")
+                check_input(revision, item)
                 if item is not None:
                     self.clear_attachment()
+                    check_input(revision, None)
                 user_label = self.bubble("You",message.content)
+                del message
+                check_input(revision, None)
                 self.set_state("thinking")
+                check_input(revision, None)
                 answer=self.bubble("JARVIS","")
+                check_input(revision, None)
+                turn_key = object()
                 receiving_deltas = True
                 def grow(piece):
                     if receiving_deltas and epoch == self.session.epoch:
@@ -4402,7 +4503,7 @@ def create_window(app, loop, bridge=None):
                         result,_=await self.session.reply(text,backend,
                                                           epoch,on_delta=grow,route=route,
                                                           attachment=item,model=self.cfg["llm"],
-                                                          authorize=permitted)
+                                                          authorize=permitted, _turn_key=turn_key)
                     finally:
                         # A synchronous label notification can flush a buffered
                         # delta while a rejected turn is clearing its reply.
@@ -4422,7 +4523,8 @@ def create_window(app, loop, bridge=None):
                             answer.set_text(placeholder)
                         return True
 
-                    if isinstance(exc, UnsentTurn):
+                    unwritten = isinstance(exc, StreamNotWritten) and exc.belongs_to(turn_key)
+                    if unwritten and isinstance(exc, UnsentTurn):
                         # The first stream supplied no deltas. A nonempty or
                         # replaced label here belongs to another UI update.
                         cleared = (answer.get_parent() == self.log and answer.get_text() == placeholder
@@ -4431,11 +4533,11 @@ def create_window(app, loop, bridge=None):
                             del self.growing[answer]
                     else:
                         cleared = discard_partial()
-                    if isinstance(exc, StreamNotWritten):
+                    if unwritten:
                         self.recover_unwritten_stream(
-                            exc, live=lambda: epoch == self.session.epoch and permitted(),
-                            inventory=inventory, model=route[4], draft=draft if item is None else None,
-                            revision=revision + 1, user_label=user_label, answer=answer if cleared else None)
+                            exc, composer, live=lambda: permitted() and epoch == self.session.epoch,
+                            draft=draft if item is None else None, user_label=user_label,
+                            answer=answer if cleared else None)
                     elif cleared:
                         def owns_answer(expected_text):
                             return (epoch == self.session.epoch and answer.get_parent() == self.log
@@ -4472,7 +4574,7 @@ def create_window(app, loop, bridge=None):
                 if item is not None and self.history_attachment_live is None:
                     self.history_attachment_live = selected_live
                 self.extend(answer,"JARVIS",result,replace=True)
-            self.submit(run)
+            self.submit(lambda epoch: _run_typed(run, epoch))
 
         def voice(self):
             if self.attachment is not None or self.attachment_invalidated:

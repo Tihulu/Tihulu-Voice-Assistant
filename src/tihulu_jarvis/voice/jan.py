@@ -30,9 +30,13 @@ _PARAMETER = re.compile(rb"[ \t]*;[ \t]*" + _TOKEN + rb"[ \t]*=[ \t]*(?:" + _TOK
 class StreamNotWritten(Hold):
     """This individual streaming POST never entered write()."""
 
-    def __init__(self, reason, *, disconnected=False):
+    def __init__(self, reason, *, disconnected=False, _origin=None):
         super().__init__(reason)
         self.disconnected = disconnected
+        self._origin = _origin
+
+    def belongs_to(self, origin):
+        return origin is not None and self._origin is origin
 
 
 class UnconfirmedReply(Hold):
@@ -46,6 +50,7 @@ class AcceptedWithoutReply(Hold):
 @dataclass(slots=True, repr=False)
 class _StreamAttempt:
     """Only this streaming call's write boundary and on-time outcome."""
+    origin: object
     write_started: bool = False
     # Transport failures carry no exception chain. Caller-supplied authority
     # holds keep their original type and arguments.
@@ -368,7 +373,7 @@ class Jan:
         except (ValueError, EOFError, UnicodeError, RecursionError):
             raise Hold("jan_invalid_response") from None
 
-    async def chat(self, messages, on_delta=None):
+    async def chat(self, messages, on_delta=None, *, _attempt_key=None):
         """The chat completion, with an optional progressive callback.
 
         ``on_delta`` receives the pieces the server actually sent, in order.
@@ -395,7 +400,7 @@ class Jan:
         payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
         if len(payload) > LIMIT:
             raise Hold("jan_request_too_large")
-        attempt = _StreamAttempt()
+        attempt = _StreamAttempt(_attempt_key)
         try:
             deadline = OperationDeadline(self.timeout, self._checkpoint)
             await await_with_deadline(lambda: self._stream(payload, on_delta, deadline, attempt),
@@ -410,8 +415,9 @@ class Jan:
 
         self._checkpoint()
         if attempt.outcome is None:
-            error = UnconfirmedReply if attempt.write_started else StreamNotWritten
-            raise error("jan_timeout") from None
+            if attempt.write_started:
+                raise UnconfirmedReply("jan_timeout") from None
+            raise StreamNotWritten("jan_timeout", _origin=_attempt_key)
         if isinstance(attempt.outcome, Hold):
             raise attempt.outcome
         if isinstance(attempt.outcome, tuple):
@@ -440,7 +446,7 @@ class Jan:
             except OSError as exc:
                 if deadline.remaining() > 0:
                     attempt.outcome = StreamNotWritten(
-                        "jan_unavailable", disconnected=isinstance(exc, ConnectionError))
+                        "jan_unavailable", disconnected=isinstance(exc, ConnectionError), _origin=attempt.origin)
                 return
             try:
                 deadline.check()
@@ -478,7 +484,9 @@ class Jan:
                         outcome = text if text.strip() and len(text) <= MAX_TEXT else (Hold, "jan_invalid_response")
                 except EOFError:
                     outcome = UnconfirmedReply, "jan_invalid_response"
-                except ConnectionError:
+                except asyncio.TimeoutError:
+                    raise
+                except OSError:
                     outcome = UnconfirmedReply, "jan_unavailable"
                 if isinstance(outcome, str):
                     deadline.check()
@@ -490,7 +498,12 @@ class Jan:
                     raise
                 attempt.outcome = exc
             finally:
-                w.close()
+                try:
+                    w.close()
+                except OSError:
+                    # Socket teardown cannot change an observed head, a failed
+                    # response or the cancellation already unwinding this task.
+                    pass
 
     async def _stream_body(self, r, on_delta):
         length, chunked = await response_head(r, streaming_chat=True)

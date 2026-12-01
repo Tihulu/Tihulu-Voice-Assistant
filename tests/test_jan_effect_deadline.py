@@ -171,6 +171,41 @@ class JanEffectDeadlineTests(unittest.IsolatedAsyncioTestCase):
                 writer.drain.assert_not_awaited()
                 opens.assert_awaited_once()
 
+    async def test_plain_drain_oserror_is_uncertain(self):
+        client = Jan("http://127.0.0.1:1", "fixture")
+        writer = Mock(spec=asyncio.StreamWriter)
+        writer.drain.side_effect = OSError("private drain details")
+        with patch.object(client, "_connect", return_value=(asyncio.StreamReader(), writer)):
+            with self.assertRaisesRegex(UnconfirmedReply, "^jan_unavailable$") as caught:
+                await client.chat((Message("user", "fixture"),), on_delta=self.fail)
+        self.assertIsNone(caught.exception.__context__)
+        writer.write.assert_called_once()
+
+    async def test_close_oserror_never_replaces_observed_head_or_cancellation(self):
+        client = Jan("http://127.0.0.1:1", "fixture")
+        for head, kind, reason in ((b"HTTP/1.1 202 Accepted\r\n\r\n", AcceptedWithoutReply, "jan_http_202"),
+                                   (b"HTTP/1.1 202 Accepted\r\nLocation: /private", UnconfirmedReply, "jan_invalid_http"),
+                                   (None, asyncio.CancelledError, None)):
+            with self.subTest(kind=kind):
+                reader, writer = asyncio.StreamReader(), Mock(spec=asyncio.StreamWriter)
+                writing = asyncio.Event()
+                writer.write.side_effect = lambda _: writing.set()
+                writer.close.side_effect = OSError("private cleanup details")
+                if head is not None:
+                    reader.feed_data(head)
+                    reader.feed_eof()
+                with patch.object(client, "_connect", return_value=(reader, writer)):
+                    task = asyncio.create_task(client.chat((Message("user", "fixture"),), on_delta=self.fail))
+                    await writing.wait()
+                    if head is None:
+                        task.cancel()
+                    with self.assertRaises(kind) as caught:
+                        await task
+                if reason:
+                    self.assertEqual(caught.exception.args, (reason,))
+                    self.assertIsNone(caught.exception.__context__)
+                writer.close.assert_called_once()
+
     async def test_only_a_complete_valid_202_head_acknowledges_the_streaming_post(self):
         status = b"HTTP/1.1 202 Accepted\r\n"
         client = Jan("http://127.0.0.1:1", "fixture", timeout=1)
