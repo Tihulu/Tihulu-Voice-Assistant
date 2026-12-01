@@ -283,6 +283,9 @@ def create_window(app, loop, bridge=None):
     stopped_text = tr("Task stopped in this window.", "Bu penceredeki görev durduruldu.",
                       "Aufgabe in diesem Fenster gestoppt.")
 
+    export_title = tr("Export completed exchanges", "Tamamlanan konuşma turlarını dışa aktar",
+                      "Abgeschlossene Gesprächswechsel exportieren")
+
     class Desktop:
         def __init__(self, app, loop=None, bridge=None):
             self.loop = loop
@@ -410,6 +413,7 @@ def create_window(app, loop, bridge=None):
                                                          "Sohbeti dışa aktar",
                                                          "Gespräch exportieren"),
                                            self.export_conversation)
+            self.export_chat.set_tooltip_text(export_title)
             searchbox.append(searchrow)
             self.search_results = Gtk.ListBox()
             searchbox.append(self.search_results)
@@ -1453,8 +1457,9 @@ def create_window(app, loop, bridge=None):
                                            "Henüz aktarılacak bir şey yok.",
                                            "Noch nichts zu exportieren."))
                 return None
-            dialog = Gtk.FileChooserNative.new("Export this conversation", self.win,
-                                               Gtk.FileChooserAction.SAVE, "Export", "Cancel")
+            dialog = Gtk.FileChooserNative.new(
+                export_title, self.win, Gtk.FileChooserAction.SAVE,
+                tr("Export", "Dışa aktar", "Exportieren"), tr("Cancel", "İptal", "Abbrechen"))
             dialog.set_current_name("tihulu-jarvis-conversation.txt")
 
             def response(d, res):

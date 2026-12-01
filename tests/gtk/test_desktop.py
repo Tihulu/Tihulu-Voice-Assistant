@@ -5380,6 +5380,22 @@ class TranscriptExportTests(DesktopTests):
         self.backend.answers.append("Güle güle.")
         self.text("Merhaba! Benim kelimem mavi.")
 
+    def test_export_scope_is_visible_before_saving(self):
+        titles = {
+            "en": "Export completed exchanges",
+            "tr": "Tamamlanan konuşma turlarını dışa aktar",
+            "de": "Abgeschlossene Gesprächswechsel exportieren",
+        }
+        language = (desktop.locale.getlocale()[0] or "en").split("_")[0]
+        expected = titles.get(language, titles["en"])
+        self.assertEqual(self.ui.export_chat.get_tooltip_text(), expected)
+        self.turn()
+        self.click(self.ui.export_chat)
+        dialog = self.ui.owned_picker
+        self.assertEqual(dialog.get_title(), expected)
+        dialog.emit("response", Gtk.ResponseType.CANCEL)
+        self.assertIsNone(self.ui.owned_picker)
+
     def test_an_imported_conversation_is_written_with_its_speakers(self):
         self.turn()
         path = str(self.tmp / "conversation.txt")
