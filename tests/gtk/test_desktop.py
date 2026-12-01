@@ -5886,12 +5886,17 @@ class LocalAnalysisTests(DesktopFixture):
             filesystem_rules=(Rule("filesystem_read", ("csv_analysis",), "allow", "fixture", clock[0]+60),))
         ui.store.save(profile)
         ui.activate_profile(profile.id)
-        source, diff = paper.source.get_buffer(), paper.diff.get_buffer()
+        source = paper.source.get_buffer()
         observed = []
+        blocked_deletions = []
 
         def capture(message, priority):
-            observed.append((message, priority, diff.get_char_count() > 0,
+            observed.append((message, priority, paper.diff.get_buffer().get_char_count() > 0,
                              "SHA-256" in paper.note.get_text(), paper.preview_button.get_sensitive()))
+
+        def stop_old_deletion(old, _start, _end):
+            blocked_deletions.append((paper.diff.get_buffer() is old, paper.diff.get_buffer().get_char_count()))
+            old.stop_emission_by_name("delete-range")
 
         with patch.object(profiles.time, "time", side_effect=lambda: clock[0]), \
                 patch.object(paper.note, "announce", create=True, side_effect=capture):
@@ -5903,6 +5908,7 @@ class LocalAnalysisTests(DesktopFixture):
             paper.preview_button.grab_focus()
             self.click(paper.preview_button)
             self.assertIs(ui.win.get_focus(), paper.preview_button)
+            paper.diff.get_buffer().connect("delete-range", stop_old_deletion)
             clock[0] += 120
             self.until(lambda: not paper.preview_button.get_sensitive())
             view.refresh_result_scope()
@@ -5915,8 +5921,69 @@ class LocalAnalysisTests(DesktopFixture):
         else:
             self.assertEqual(observed, [])
         self.assertEqual(paper.revision, revision)
+        self.assertEqual(blocked_deletions, [(False, 0)])
+        self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
+        self.assertFalse(paper.diff.get_buffer().get_enable_undo())
         self.assertEqual(source.get_text(*source.get_bounds(), True), "Private TeX")
         self.jan.assert_not_called()
+
+    def test_paper_pre_default_insertion_never_publishes_stale_rows(self):
+        from tihulu_jarvis import manuscript_ui
+
+        view, paper = self.ui.analysis, self.ui.manuscript
+        first = self.analyze()
+        other_file = self.fixture().with_name("other.csv")
+        other_file.write_bytes(b"time_s,temperature_c\n0,50\n5,40\n")
+        second = self.analyze(other_file)
+        source = paper.source.get_buffer()
+        new_buffer = manuscript_ui._new_preview_buffer
+
+        def select(artifact):
+            view.view_selector.set_active_id(artifact.id)
+            self.click(view.paper_button)
+            view.dialog.response(Gtk.ResponseType.OK)
+
+        for action in ("stop", "edit", "select", "withdraw"):
+            with self.subTest(action=action), patch.object(paper.note, "announce", create=True) as announce:
+                select(first)
+                inserted = []
+
+                def before_insert(staged, _position, text, _length):
+                    inserted.append((staged is paper.diff.get_buffer(), text))
+                    if action == "stop":
+                        staged.stop_emission_by_name("insert-text")
+                    elif action == "edit":
+                        source.insert_at_cursor("Manual edit")
+                    elif action == "select":
+                        select(second)
+                        self.click(paper.preview_button)
+                    else:
+                        with view.lock:
+                            view.grants.remove(("artifact_read", first.id))
+                        view.refresh_result_scope()
+
+                def hook_first_staging_buffer():
+                    staged = new_buffer()
+                    if not inserted:
+                        staged.connect("insert-text", before_insert)
+                    return staged
+
+                with patch.object(manuscript_ui, "_new_preview_buffer", side_effect=hook_first_staging_buffer):
+                    self.click(paper.preview_button)
+                self.assertEqual(len(inserted), 1)
+                self.assertFalse(inserted[0][0])
+                self.assertIn("40.0 & 28.0", inserted[0][1])
+                active = paper.diff.get_buffer()
+                visible = active.get_text(*active.get_bounds(), True)
+                self.assertNotIn("40.0 & 28.0", visible)
+                if action == "select":
+                    self.assertIn("0.0 & 50.0", visible)
+                    self.assertIn("View 2 · source revision", paper.note.get_text())
+                    self.assertEqual(announce.call_count, int(hasattr(Gtk.Accessible, "announce")))
+                else:
+                    self.assertEqual(visible, "")
+                    self.assertNotIn("SHA-256", paper.note.get_text())
+                    announce.assert_not_called()
 
     def test_paper_edit_during_publication_and_manual_reset_do_not_announce_loss(self):
         view, paper = self.ui.analysis, self.ui.manuscript
@@ -5937,7 +6004,9 @@ class LocalAnalysisTests(DesktopFixture):
                 paper.note.disconnect(handler)
             self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
             self.assertNotIn("SHA-256", paper.note.get_text())
+            empty_projection = paper.diff.get_buffer()
             source.undo()
+            self.assertIs(paper.diff.get_buffer(), empty_projection)
             announce.assert_not_called()
             self.click(paper.preview_button)
             announce.reset_mock()
@@ -5981,12 +6050,11 @@ class LocalAnalysisTests(DesktopFixture):
                     self.click(view.paper_button)
                     view.dialog.response(Gtk.ResponseType.OK)
                     self.click(paper.preview_button)
-                    diff = paper.diff.get_buffer()
-                    self.assertGreater(diff.get_char_count(), 0)
+                    self.assertGreater(paper.diff.get_buffer().get_char_count(), 0)
                     announce.reset_mock()
                     ui.stack.set_visible_child_name("models")
                     ui.stack.set_visible_child_name("paper")
-                    self.assertGreater(diff.get_char_count(), 0)
+                    self.assertGreater(paper.diff.get_buffer().get_char_count(), 0)
                     announce.assert_not_called()
                     ui.stack.set_visible_child_name("models")
                     if reason == "grant":
@@ -5996,7 +6064,7 @@ class LocalAnalysisTests(DesktopFixture):
                         clock[0] += 120
                     # Return synchronously, without pumping the 500 ms watchdog.
                     ui.stack.set_visible_child_name("paper")
-                    self.assertEqual(diff.get_char_count(), 0)
+                    self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
                     self.assertNotIn("SHA-256", paper.note.get_text())
                     self.assertFalse(paper.preview_button.get_sensitive())
                     self.assertEqual(source.get_text(*source.get_bounds(), True), "Manually written TeX")
