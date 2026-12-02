@@ -60,6 +60,27 @@ class FolderFitsReviewTests(DesktopFixture):
 
     @unittest.skipUnless(importlib.util.find_spec("astropy") and importlib.util.find_spec("numpy"),
                          "optional FITS runtime unavailable")
+    def test_missing_unit_notice_names_the_selected_image_keyword(self):
+        from astropy.io import fits
+
+        with fits.open(self.write_images(), mode="update") as images:
+            del images["SCI", 2].header["BUNIT"]
+        self._choose_fits_row()
+        self.text("Measure SCI,2 in the selected file")
+        review = self.view.fits_review_host.get_first_child().get_first_child()
+        self.click(review.get_next_sibling())
+        self.until(lambda: not self.ui.busy)
+        row = self.ui.board.rows[-1]
+        self.assertEqual((row.state, row.reason), ("failed", "fits_missing_unit"))
+        notice = self.ui.status.get_text()
+        self.assertIn("BUNIT", notice)
+        self.assertIn(self.view.tr("No new measurement", "Yeni bir ölçüm", "kein neues Messergebnis"), notice)
+        self.assertTrue(self.ui.activity_list.get_first_child().get_child().get_text().endswith(notice))
+        self.assertIsNone(self.view.fits_output.get_first_child())
+        self.assertFalse(self.ui.analysis.grants)
+
+    @unittest.skipUnless(importlib.util.find_spec("astropy") and importlib.util.find_spec("numpy"),
+                         "optional FITS runtime unavailable")
     def test_confirmed_fits_uses_its_own_scope_and_observed_receipt(self):
         path = self.write_images()
         self.select(profiles.Rule("filesystem_read", ("csv_analysis",), profiles.DENY))

@@ -188,6 +188,14 @@ def create_window(app, loop, bridge=None):
                 "Benzersiz bir EXTNAME, EXTVER çifti veya başka bir dosya seçin.",
                 "Name und Version der FITS-Erweiterung sind nicht eindeutig. Es wurde kein neues Ergebnis erzeugt. "
                 "Wählen Sie eine eindeutige Kombination aus EXTNAME und EXTVER oder eine andere Datei.")
+        if reason == "fits_missing_unit":
+            return tr(
+                "The selected FITS image has no BUNIT keyword. No new measurement was produced. "
+                "Choose an image extension that declares its pixel unit.",
+                "Seçilen FITS görüntüsünde BUNIT anahtar sözcüğü yok. Yeni bir ölçüm yapılmadı. "
+                "Piksel birimi belirtilmiş bir görüntü uzantısı seçin.",
+                "Im ausgewählten FITS-Bild fehlt das Schlüsselwort BUNIT. Es liegt kein neues Messergebnis vor. "
+                "Wählen Sie eine Bilderweiterung, in der die Pixeleinheit angegeben ist.")
         if reason == "orbit_engine_unavailable":
             return tr(
                 "The local orbit solver could not load NumPy or SciPy. No new orbit was calculated. "

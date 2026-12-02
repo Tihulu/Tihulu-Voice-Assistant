@@ -23,7 +23,7 @@ def _matches_extension(hdu, name, version):
 
 def _pixel_summary(hdu, units, np):
     header = hdu.header
-    for key in ("BITPIX", "NAXIS", "NAXIS1", "NAXIS2", "BUNIT"):
+    for key in ("BITPIX", "NAXIS", "NAXIS1", "NAXIS2"):
         if key not in header or header.count(key) != 1:
             raise Hold("fits_invalid_image")
     bitpix = header["BITPIX"]
@@ -32,8 +32,10 @@ def _pixel_summary(hdu, units, np):
     width, height = header["NAXIS1"], header["NAXIS2"]
     if not all(type(n) is int and 1 <= n <= 64 for n in (width, height)):
         raise Hold("fits_unsupported_image")
+    if "BUNIT" not in header:
+        raise Hold("fits_missing_unit")
     unit = header["BUNIT"]
-    if not isinstance(unit, str) or not unit.strip():
+    if header.count("BUNIT") != 1 or not isinstance(unit, str) or not unit.strip():
         raise Hold("fits_invalid_image")
     units.Unit(unit, format="fits", parse_strict="raise")
     for key in ("BSCALE", "BZERO", "BLANK"):

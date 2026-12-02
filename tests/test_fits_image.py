@@ -26,7 +26,7 @@ def header(cards):
 def exposure(*, version="2", bitpix=16, blank=-32768, unit="Jy", extra=(),
              pixels=(0, 4, -32768, 8, 10, 2), offset="100"):
     blocks = [header([("SIMPLE", "T"), ("BITPIX", "8"), ("NAXIS", "0"), ("EXTEND", "T")])]
-    for ver, samples in (("1", (1000,) * 6), (version, pixels)):
+    for ver, samples, image_unit in (("1", (1000,) * 6, "Jy"), (version, pixels, unit)):
         cards = [
             ("XTENSION", "'IMAGE   '"), ("BITPIX", str(bitpix)), ("NAXIS", "2"),
             ("NAXIS1", "3"), ("NAXIS2", "2"), ("PCOUNT", "0"), ("GCOUNT", "1"),
@@ -34,8 +34,8 @@ def exposure(*, version="2", bitpix=16, blank=-32768, unit="Jy", extra=(),
         ]
         if blank is not None:
             cards.append(("BLANK", str(blank)))
-        if unit is not None:
-            cards.append(("BUNIT", f"'{unit}'"))
+        if image_unit is not None:
+            cards.append(("BUNIT", f"'{image_unit}'"))
         cards.extend(extra)
         fmt = ">6h" if bitpix == 16 else ">6f"
         blocks.extend((header(cards), struct.pack(fmt, *samples).ljust(2880, b"\0")))
@@ -108,7 +108,11 @@ class FitsMeasurementTests(unittest.TestCase):
         self.assertEqual(measure(exposure(offset="1E+308", pixels=(0,) * 6))["median"], 1e308)
 
     def test_no_invented_units_calibration_or_empty_statistics(self):
-        for data in (exposure(unit=None), exposure(unit="unrecognized_unit"),
+        missing_unit = exposure(unit=None)
+        self.assertEqual(measure(missing_unit, ("SCI", 1))["unit"], "Jy")
+        with self.assertRaisesRegex(Hold, "fits_missing_unit"):
+            measure(missing_unit, ("SCI", 2))
+        for data in (exposure(unit=""), exposure(unit="unrecognized_unit"),
                      exposure(extra=(("BUNIT", "'K'"),)), exposure(extra=(("BSCALE", "1"),))):
             with self.assertRaisesRegex(Hold, "fits_invalid_image"):
                 measure(data)
