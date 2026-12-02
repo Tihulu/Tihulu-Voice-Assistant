@@ -783,7 +783,7 @@ class FolderFitsReviewTests(DesktopFixture):
                 for value in (digest, job, artifact, "File matches the supplied SHA-256.", "N = 257",
                               "SciPy", "NumPy", *(str(v) for state in last[1:] for v in state)):
                     self.assertIn(value, text)
-                scale = self.view.orbit_controls.get_first_child().get_last_child()
+                scale = self.view._sample_control.scale
                 if previous_scale is not None:
                     previous_scale.set_value(3)
                     self.assertEqual(self.view.preview.get_text(), text)
@@ -792,6 +792,7 @@ class FolderFitsReviewTests(DesktopFixture):
                 if previous_scale is None:
                     self._check_sample_widths(scale, rows, digest, job, artifact)
                 self._inspect_saved_samples(scale, rows, digest, job, artifact)
+                self._check_sample_playback(rows, digest, job, artifact, ("24", "60")[index])
                 scale.set_value(129)
                 with patch.object(files, "read_reviewed_bytes") as reread:
                     self.text(explain)
@@ -823,7 +824,10 @@ class FolderFitsReviewTests(DesktopFixture):
                 self.assertIn("131/257", old_picture.get_alternative_text())
                 self._check_methods_proposal(path, expires)
                 previous_scale = scale
+                playback = self.view._sample_control.playback
+                self.click(playback.button)
                 self.view.entries.set_active_id(str(1 - index))
+                self.assertIsNone(playback.tick_id)
                 self.assertIsNone(old_picture.get_paintable())
                 self.assertFalse(old_picture.get_alternative_text())
                 self.assertFalse(self.ui.manuscript.preview_button.get_sensitive())
@@ -870,10 +874,15 @@ class FolderFitsReviewTests(DesktopFixture):
             finally:
                 self.view.preview.disconnect(handler)
             self.text(request)
-            scale = self.view.orbit_controls.get_first_child().get_last_child()
+            scale = self.view._sample_control.scale
             picture = scale.get_parent().get_first_child()
+            playback = self.view._sample_control.playback
+            self.click(playback.button)
+            at_revocation = scale.get_value()
             with patch.object(self.ui.store._clock, "now", return_value=expires + 1):
-                scale.emit("move-slider", Gtk.ScrollType.START)
+                self.until(lambda: self.view._sample_control is None)
+                self.assertEqual(scale.get_value(), at_revocation)
+                self.assertIsNone(playback.tick_id)
                 self.assertIsNone(picture.get_paintable())
                 self.assertFalse(picture.get_alternative_text())
                 self.assertIsNone(self.view.orbit_controls.get_first_child())
@@ -884,7 +893,7 @@ class FolderFitsReviewTests(DesktopFixture):
                 self.assertTrue(self.view.current("file"))
             self.view.entries.set_active_id("0")
             self.text(request)
-            scale = self.view.orbit_controls.get_first_child().get_last_child()
+            scale = self.view._sample_control.scale
             first = destination / "result-1.json"
             replacement = first.with_suffix(".tmp")
             replacement.write_bytes(first.read_bytes())
@@ -911,6 +920,55 @@ class FolderFitsReviewTests(DesktopFixture):
             engine.assert_not_called()
             write.assert_not_called()
             self.jan.assert_not_called()
+
+    def _check_sample_playback(self, rows, digest, job, artifact, rate):
+        control = self.view._sample_control
+        scale, playback = control.scale, control.playback
+        button = playback.button
+        settings = scale.get_settings()
+        original_motion = settings.get_property("gtk-enable-animations")
+        try:
+            settings.set_property("gtk-enable-animations", True)
+            self.assertIsNone(playback.tick_id)
+            self.assertEqual(scale.get_value(), len(rows))
+            playback.rate.set_active_id(rate)
+            self.assertTrue(scale.grab_focus())
+            self.assertIs(self.ui.win.get_focus(), scale)
+            with patch.object(button, "add_tick_callback", wraps=button.add_tick_callback) as add:
+                self.assertTrue(playback.keys.get_item(0).get_action().activate(
+                    Gtk.ShortcutActionFlags.EXCLUSIVE, scale, None))
+                old_frame, = add.call_args.args
+            self.assertEqual(scale.get_value(), 1)
+            self.until(lambda: scale.get_value() >= 3)
+            self.click(button)
+            index = int(scale.get_value()) - 1
+            self.assertFalse(old_frame(button, button.get_frame_clock()))
+            self.assertEqual(int(scale.get_value()), index + 1)
+            for value in (digest, job, artifact, f"t = {rows[index][0]} · {index + 1}/{len(rows)}"):
+                self.assertIn(value, control.picture.get_alternative_text())
+            for body, state in enumerate(rows[index][1:], 1):
+                self.assertIn(f"Body {body} (x, y, vx, vy): " + ", ".join(map(str, state)), self.view.preview.get_text())
+            scale.set_value(len(rows) - 1)
+            self.click(button)
+            self.until(lambda: scale.get_value() == len(rows) and playback.tick_id is None)
+            self.click(button)
+            settings.set_property("gtk-enable-animations", False)
+            self.assertIsNone(playback.tick_id)
+            self.assertFalse(button.get_sensitive())
+            self.assertTrue(scale.get_sensitive())
+            scale.emit("move-slider", Gtk.ScrollType.STEP_FORWARD)
+            self.assertEqual(scale.get_value(), 2)
+            settings.set_property("gtk-enable-animations", True)
+            self.assertIsNone(playback.tick_id)
+            self.click(button)
+            self.assertFalse(old_frame(button, button.get_frame_clock()))
+            self.ui.stack.set_visible_child_name("models")
+            self.assertIsNone(playback.tick_id)
+            self.ui.stack.set_visible_child_name("conversation")
+            self.assertEqual(scale.get_value(), 2)
+            self.assertIsNone(playback.tick_id)
+        finally:
+            settings.set_property("gtk-enable-animations", original_motion)
 
     def _check_methods_proposal(self, path, expires):
         paper = self.ui.manuscript

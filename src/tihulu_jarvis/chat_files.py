@@ -22,6 +22,125 @@ _FILE_READ = ("folder", "file")
 _SAVED_ORBIT_READ = (*ORBIT_READ_SCOPES, ("orbit_result",), ("folder", "file", "orbit_model", "orbit_result"))
 
 
+class _SamplePlayback:
+    """Advance the existing authorized slider at most once per display frame."""
+
+    def __init__(self, view, scale):
+        Gtk, tr = view.Gtk, view.tr
+        self.view, self.scale = view, scale
+        self.tick_id = None
+        self.settings = scale.get_settings()
+        self.stack = view.ui.stack
+        self.row = Gtk.Box(spacing=6)
+        self.play = tr("Play samples", "Örnekleri oynat", "Stützstellen abspielen")
+        self.pause_label = tr("Pause", "Duraklat", "Pause")
+        self.motion_off = tr("Motion off", "Hareket kapalı", "Bewegung aus")
+        self.button = Gtk.Button(label=self.play)
+        self.button.set_tooltip_text(tr("At the last sample, Play starts from the beginning. "
+            "When animations are off, use the sample slider.",
+            "Son örnekte oynatma baştan başlar. Animasyon kapalıyken örnek kaydırıcısını kullanın.",
+            "An der letzten Stützstelle beginnt die Wiedergabe von vorn. Ohne Animation den Regler verwenden."))
+        self.row.append(self.button)
+        self.rate = Gtk.ComboBoxText()
+        for fps in (24, 60):
+            self.rate.append(str(fps), tr("%d samples/s", "%d örnek/sn", "%d Stützstellen/s") % fps)
+        self.rate.set_active_id("24")
+        self.rate.update_property([Gtk.AccessibleProperty.LABEL],
+                                  [tr("Target playback rate", "Hedef oynatma hızı", "Zielrate der Wiedergabe")])
+        self.row.append(self.rate)
+        self.click_handler = self.button.connect("clicked", self._toggle)
+        self.unmap_handler = self.row.connect("unmap", self.pause)
+        self.keys = Gtk.ShortcutController()
+        self.keys.add_shortcut(Gtk.Shortcut.new(Gtk.ShortcutTrigger.parse_string("space"),
+                                               Gtk.CallbackAction.new(self._space)))
+        scale.add_controller(self.keys)
+        self.seek_handler = scale.connect("change-value", self.pause)
+        self.motion_handler = self.settings.connect("notify::gtk-enable-animations", self.refresh)
+        self.page_handler = self.stack.connect("notify::visible-child", self.pause)
+        self.refresh()
+
+    def refresh(self, *_):
+        motion = self.settings.get_property("gtk-enable-animations")
+        enabled = self.scale.get_sensitive() and motion
+        if not enabled:
+            self.pause()
+        self.button.set_sensitive(enabled)
+        self.rate.set_sensitive(enabled and self.tick_id is None)
+        if self.tick_id is None:
+            label = self.play if motion else self.motion_off
+            if self.button.get_label() != label:
+                self.button.set_label(label)
+
+    def pause(self, *_):
+        tick, self.tick_id = self.tick_id, None
+        if tick is not None:
+            self.button.remove_tick_callback(tick)
+            self.button.set_label(self.play)
+            self.rate.set_sensitive(self.button.get_sensitive())
+        return False  # A manual range change must still reach GTK's default handler.
+
+    def close(self):
+        self.pause()
+        self.scale.remove_controller(self.keys)
+        self.button.disconnect(self.click_handler)
+        self.row.disconnect(self.unmap_handler)
+        self.settings.disconnect(self.motion_handler)
+        self.stack.disconnect(self.page_handler)
+        self.scale.disconnect(self.seek_handler)
+
+    def _space(self, *_):
+        if not self.button.is_sensitive():
+            return False
+        self._toggle(self.button)
+        return True
+
+    def _move(self, value):
+        current = self.view._sample_control
+        if current is None or current.scale is not self.scale:
+            return False
+        try:
+            current.read_record()  # Refuse even a slider change after the file/grant is lost.
+        except Hold as exc:
+            self.view._drop_saved_samples(read_access_lost=True)
+            self.view.ui.set_state("ready", str(exc))
+            return False
+        self.scale.set_value(value)
+        return self.view._sample_control is current
+
+    def _toggle(self, button):
+        if self.tick_id is not None:
+            self.pause()
+            return
+        if not button.get_mapped() or not button.is_sensitive() or self.stack.get_visible_child_name() != "conversation":
+            return
+        end = int(self.scale.get_adjustment().get_upper())
+        period = 1_000_000 / int(self.rate.get_active_id())
+        due = button.get_frame_clock().get_frame_time() + period
+
+        def advance(_button, clock):
+            nonlocal due
+            if self.tick_id != tick:
+                return False
+            now = clock.get_frame_time()
+            if now >= due:
+                # Never skip stored samples or catch up in a burst after a stall.
+                due += period
+                if due <= now:
+                    due = now + period
+                moved = self._move(min(end, int(self.scale.get_value()) + 1))
+                if self.tick_id == tick and (not moved or self.scale.get_value() >= end):
+                    self.pause()
+            return self.tick_id == tick
+
+        tick = self.tick_id = button.add_tick_callback(advance)
+        self.rate.set_sensitive(False)
+        button.set_label(self.pause_label)
+        if self.tick_id == tick:
+            start = int(self.scale.get_value())
+            if not self._move(1 if start == end else start):
+                self.pause()
+
+
 class _SampleControl(NamedTuple):
     scale: object
     box: object
@@ -29,6 +148,7 @@ class _SampleControl(NamedTuple):
     legend: object
     handler: int
     map_handler: int
+    playback: _SamplePlayback
     explain: Callable[[], bool]
     read_record: Callable[[], SavedOrbit]
 
@@ -487,6 +607,7 @@ class ChatFiles:
                 self._drop_saved_samples(read_access_lost=not ui.closing)
             else:
                 self._sample_control.scale.set_sensitive(idle)
+                self._sample_control.playback.refresh()
                 self.methods_button.set_sensitive(idle)
         if self._orbit_approval is not None:
             reserve, execute, review, epoch, _ = self._orbit_approval
@@ -694,6 +815,7 @@ class ChatFiles:
     def _drop_saved_samples(self, *, read_access_lost=False):
         control, self._sample_control = self._sample_control, None
         if control is not None:
+            control.playback.close()
             control.scale.disconnect(control.handler)
             control.picture.disconnect(control.map_handler)
             control.picture.set_paintable(None)
@@ -713,6 +835,7 @@ class ChatFiles:
             raise Hold(self.tr("Reopen a saved orbit result and select a sample first.",
                                "Önce kaydedilmiş bir yörünge sonucunu yeniden açıp bir örnek seçin.",
                                "Zuerst ein gespeichertes Bahnergebnis öffnen und eine Stützstelle auswählen."))
+        control.playback.pause()
         return control.explain()
 
     def review_saved_methods(self):
@@ -751,7 +874,8 @@ class ChatFiles:
         box.append(picture)
         box.append(legend)
         caption = self.tr("_Sample", "_Örnek", "_Stützstelle")
-        label = Gtk.Label(xalign=0, wrap=True, use_underline=True, label=f"{caption} (1–{count})")
+        shortcut = self.tr("Space: play/pause", "Boşluk: oynat/duraklat", "Leertaste: Wiedergabe/Pause")
+        label = Gtk.Label(xalign=0, wrap=True, use_underline=True, label=f"{caption} (1–{count}) · {shortcut}")
         scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, count, 1)
         scale.set_digits(0)
         scale.set_round_digits(0)
@@ -760,6 +884,8 @@ class ChatFiles:
         label.set_mnemonic_widget(scale)
         box.append(label)
         box.append(scale)
+        playback = _SamplePlayback(self, scale)
+        box.append(playback.row)
 
         def read_record():
             if self._sample_control is None or self._sample_control.scale is not scale:
@@ -819,7 +945,7 @@ class ChatFiles:
             return True
 
         control = self._sample_control = _SampleControl(
-            scale, box, picture, legend, scale.connect("value-changed", select), map_handler,
+            scale, box, picture, legend, scale.connect("value-changed", select), map_handler, playback,
             lambda: select(scale, explain=True), read_record)
         self.preview_scroll.set_min_content_height(self.preview_scroll.get_max_content_height())
         self.orbit_controls.append(box)
