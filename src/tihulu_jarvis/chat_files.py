@@ -1123,9 +1123,14 @@ class ChatFiles:
     def orbit_saved(self, ident, digest):
         if self._orbit_result == ident:
             line = self.tr("Saved file SHA-256", "Kaydedilen dosyanın SHA-256 değeri", "SHA-256 der gespeicherten Datei")
-            hint = self.tr("To reopen and compare, select the saved file and enter:",
-                           "Yeniden açıp karşılaştırmak için kaydedilen dosyayı seçip şunu yazın:",
-                           "Zum Öffnen und Vergleichen die gespeicherte Datei auswählen und eingeben:")
+            hint = self.tr(
+                "Copy the command below. Use “%s” to open the folder where you saved the file. "
+                "This clears the current folder results from view. Select the saved file, then enter the command:",
+                "Aşağıdaki komutu kopyalayın. “%s” ile dosyayı kaydettiğiniz klasörü açın. "
+                "Mevcut klasörün sonuçları ekrandan kaldırılır. Kaydedilen dosyayı seçip komutu girin:",
+                "Den folgenden Befehl kopieren. Über „%s“ den Ordner öffnen, in dem die Datei gespeichert wurde. "
+                "Dabei werden die bisherigen Ordnerergebnisse ausgeblendet. Die gespeicherte Datei wählen "
+                "und den Befehl eingeben:") % self.choose_button.get_label()
             command = self.tr(*local_actions.COMMANDS["reopen_orbit_result"])
             line = f"\n{line}: {digest}\n{hint}\n{command} SHA-256: {digest}"
             text = self.preview.get_text()

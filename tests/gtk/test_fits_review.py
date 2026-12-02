@@ -612,6 +612,116 @@ class FolderFitsReviewTests(DesktopFixture):
         self.assertEqual(self.ui.session.history, ())
         self.jan.assert_not_called()
 
+    @unittest.skipUnless(all(importlib.util.find_spec(m) for m in ("astropy", "numpy", "scipy")),
+                         "optional scientific runtime unavailable")
+    def test_fits_measurement_to_saved_orbit_methods_in_one_conversation(self):
+        from gi.repository import GLib
+
+        fits_file = self.write_images()
+        fits_digest = hashlib.sha256(fits_file.read_bytes()).hexdigest()
+        (self.root / "c.json").write_bytes(ORBIT_INPUT)
+        model_digest = hashlib.sha256(ORBIT_INPUT).hexdigest()
+        target = self.root / "saved-orbit.json"
+        session, analysis = self.ui.session, self.ui.analysis
+        ctrl, paper = analysis.controller, self.ui.manuscript
+        self._choose_fits_row()
+        with (patch.object(ctrl, "_job_scope", wraps=ctrl._job_scope) as jobs,
+              patch.object(ctrl, "_commit_result", wraps=ctrl._commit_result) as commits):
+            def assert_jobs(*actions):
+                self.assertEqual([call.args[0] for call in jobs.call_args_list], list(actions))
+                self.assertEqual(commits.call_count, len(actions))
+
+            self.text("What is the median pixel value of SCI,2 in the selected file?")
+            review = self.view.fits_review_host.get_first_child().get_first_child()
+            self.assertIn(fits_digest, review.get_text())
+            assert_jobs()
+            self.click(review.get_next_sibling())
+            self.until(lambda: not self.ui.busy)
+            self.assert_no_failed_turn()
+            assert_jobs("selected_fits_analysis")
+            measured = commits.call_args.args[1]
+            observed = self.view.fits_output.get_first_child()
+            receipt = observed.get_text()
+            for value in ("EXTNAME=SCI · EXTVER=2", "Median pixel value: 110.0 Jy", "Finite pixels: 5 · Missing: 1",
+                          fits_digest, measured.task_id, measured.id):
+                self.assertIn(value, receipt)
+
+            self.view.entries.set_active_id("2")
+            _, run = self.orbit_buttons()
+            self.assertIn(model_digest, self.view.preview.get_text())
+            assert_jobs("selected_fits_analysis")
+            self.click(run)
+            self.until(lambda: not self.ui.busy)
+            self.assert_no_failed_turn()
+            assert_jobs("selected_fits_analysis", "run_orbit")
+            simulated = commits.call_args.args[1]
+            self.assertNotEqual(simulated.task_id, measured.task_id)
+            self.save_orbit_file(self.view._orbit_save, target)
+            data = target.read_bytes()
+            digest = hashlib.sha256(data).hexdigest()
+            saved = json.loads(data)["payload"]
+            self.assertEqual((saved["job_id"], saved["artifact_id"], saved["source_sha256"]),
+                             (simulated.task_id, simulated.id, model_digest))
+            hint = self.view.preview.get_text()
+            command = hint.splitlines()[-1]
+            self.assertEqual(command, f"Reopen the selected orbit result SHA-256: {digest}")
+            self.assertIn(self.view.choose_button.get_label(), hint)
+            self.assertIn("clears the current folder results from view", hint)
+            self.assertNotIn(target.name, self.view.listing.get_text())
+            self.assertTrue(observed.get_mapped())
+            self.assertEqual(observed.get_text(), receipt)
+            self.assertIs(ctrl.get(measured.id), measured)
+
+            # Opening the chooser is reversible. Accepting a new snapshot retires the old read grant.
+            self.text("Explore a local folder")
+            self.ui.owned_picker.emit("response", Gtk.ResponseType.CANCEL)
+            self.assertEqual(observed.get_text(), receipt)
+            self._choose_fits_row()
+            self.assertEqual(observed.get_text(), "")
+            self.assertIsNone(self.view.fits_output.get_first_child())
+            with self.assertRaisesRegex(Hold, "analysis_not_authorized"):
+                ctrl.get(measured.id)
+            self.view.entries.set_active_id("3")
+            self.assertEqual(self.view.entries.get_active_text(), target.name)
+            self.text(f"Reopen the selected orbit result SHA-256: {fits_digest}")
+            self.assertIn("does not match", self.ui.status.get_text())
+            self.assertIsNone(self.view._sample_control)
+            self.text(command)
+            control = self.view._sample_control
+            self.assertEqual(control.scale.get_value(), 257)
+            time, *states = saved["samples"][-1]
+            self.assertEqual((time, len(saved["samples"])), (51, 257))
+            replay = self.view.preview.get_text()
+            for value in (digest, simulated.task_id, simulated.id, "Sample 257/257"):
+                self.assertIn(value, replay)
+            for body, state in enumerate(states, 1):
+                self.assertIn(f"t = {time} · Body {body} (x, y, vx, vy): " + ", ".join(map(str, state)), replay)
+
+            self.click(self.view.methods_button)
+            source = paper.source.get_buffer()
+            draft = "Results.\r\nMethods follow.\r\n"
+            source.set_text(draft)
+            offset = draft.index("Methods")
+            source.place_cursor(source.get_iter_at_offset(offset))
+            revision = paper.revision
+            self.click(paper.preview_button)
+            buf = paper.diff.get_buffer()
+            diff = buf.get_text(*buf.get_bounds(), True)
+            for value in (simulated.task_id, simulated.id, digest, model_digest, "time 0 to 51", "257 shared output times"):
+                self.assertIn(value, diff)
+            self.assertNotIn(measured.task_id, diff)
+            self.assertNotIn(fits_digest, diff)
+            self.assertEqual((source.get_text(*source.get_bounds(), True), paper.revision), (draft, revision))
+            self.ui.win.lookup_action("page").activate(GLib.Variant("s", "conversation"))
+            self.assertTrue(self.view.preview.get_mapped())
+            self.assertEqual(self.view.preview.get_text(), replay)
+            self.assertIs(self.view._sample_control, control)
+            self.assertIsNone(control.playback.tick_id)
+            self.assertIsNone(self.view.fits_output.get_first_child())
+            assert_jobs("selected_fits_analysis", "run_orbit")
+            self.assertIs(self.ui.session, session)
+            self.jan.assert_not_called()
+
     def test_expired_solver_scope_and_replaced_model_never_start_the_engine(self):
         path = self.root / "c.json"
         path.write_bytes(ORBIT_INPUT)
