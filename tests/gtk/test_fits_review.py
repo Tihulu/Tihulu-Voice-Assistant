@@ -397,6 +397,13 @@ class FolderFitsReviewTests(DesktopFixture):
 
     @unittest.skipUnless(all(importlib.util.find_spec(m) for m in ("astropy", "numpy")),
                          "optional FITS runtime unavailable")
+    def test_queued_fits_preview_after_grant_loss_explains_the_empty_focused_table(self):
+        self.ui.win.set_default_size(360, 850)
+        self._check_observed_fits_table(self.write_images(), "Jy", ((2, 5, 1, 110.0),),
+                                        retry_before_refresh=True)
+
+    @unittest.skipUnless(all(importlib.util.find_spec(m) for m in ("astropy", "numpy")),
+                         "optional FITS runtime unavailable")
     def test_signed_fits_scale_and_stored_blanks_reach_the_observed_table(self):
         import numpy as np
         from astropy.io import fits
@@ -422,7 +429,7 @@ class FolderFitsReviewTests(DesktopFixture):
         self.assertIn(digest, paper.note.get_text())
         return buf, block, digest
 
-    def _check_observed_fits_table(self, path, unit, expected):
+    def _check_observed_fits_table(self, path, unit, expected, *, retry_before_refresh=False):
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         self._choose_fits_row()
         paper, analysis = self.ui.manuscript, self.ui.analysis
@@ -474,9 +481,29 @@ class FolderFitsReviewTests(DesktopFixture):
                 jobs.assert_not_called()
                 write.assert_not_called()
             if version == 2:
+                self.assertTrue(paper.diff.grab_focus())
+                buf.select_range(*buf.get_bounds())
+                self.assertTrue(buf.get_has_selection())
                 with analysis.lock:
                     analysis.grants.remove(grant)
-                self.until(lambda: not paper.preview_button.get_sensitive())
+                if retry_before_refresh:
+                    paper.preview_button.emit("clicked")
+                self.until(lambda: not paper.preview_button.get_sensitive() and label.get_parent() is None)
+                self.assertEqual(label.get_text(), "")
+                self.assertFalse(buf.get_has_selection())
+                self.assertEqual(buf.get_char_count(), 0)
+                self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
+                self.assertEqual(paper.note.get_text(), paper.tr(
+                    "Read access to this FITS measurement ended. "
+                    "In Chat & Voice, review another result or approve a new measurement.",
+                    "Bu FITS ölçümüne okuma erişimi sona erdi. "
+                    "Sohbet ve ses sayfasında başka bir sonucu inceleyin veya yeni bir ölçümü onaylayın.",
+                    "Der Lesezugriff auf diese FITS-Messung ist beendet. "
+                    "Prüfen Sie in Chat & Sprache ein anderes Ergebnis oder bestätigen Sie eine neue Messung."))
+                with self.assertRaisesRegex(Hold, "analysis_not_authorized"):
+                    analysis.controller.get(grant[1])
+                self.assertTrue(self.ui.win.child_focus(Gtk.DirectionType.TAB_BACKWARD))
+                self.assertIs(self.ui.win.get_focus(), paper.source)
                 self.ui.stack.set_visible_child_name("conversation")
             else:
                 self.ui.stack.set_visible_child_name("conversation")

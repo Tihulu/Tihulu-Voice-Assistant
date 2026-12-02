@@ -173,7 +173,15 @@ class ManuscriptPage:
         methods = selection is not None and selection.methods
         was_displayed = self._displayed
         self._selection = None
-        if message is None:
+        if read_access_lost and was_displayed and selection is not None and selection.fits_image:
+            message = self.tr(
+                "Read access to this FITS measurement ended. "
+                "In Chat & Voice, review another result or approve a new measurement.",
+                "Bu FITS ölçümüne okuma erişimi sona erdi. "
+                "Sohbet ve ses sayfasında başka bir sonucu inceleyin veya yeni bir ölçümü onaylayın.",
+                "Der Lesezugriff auf diese FITS-Messung ist beendet. "
+                "Prüfen Sie in Chat & Sprache ein anderes Ergebnis oder bestätigen Sie eine neue Messung.")
+        elif message is None:
             if methods:
                 message = self.tr("To preview Methods again, reopen the saved simulation in Chat & Voice.",
                     "Yöntemleri yeniden önizlemek için kaydedilmiş simülasyonu Sohbet ve ses sayfasında yeniden açın.",
