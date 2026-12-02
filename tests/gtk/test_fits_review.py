@@ -994,6 +994,8 @@ class FolderFitsReviewTests(DesktopFixture):
                        and panel.get_width() == page.get_width() == viewport.get_width())
             win.set_default_size(seed - panel.get_width() + width, 850)
             self.until(lambda: panel.get_width() == viewport.get_width() == width)
+            picture = scale.get_parent().get_first_child()
+            self.until(lambda: picture.get_width() == width and picture.get_height() >= 240)
             self.assertIs(win.get_focus(), scale)
             self.assertEqual(scale.get_value(), 129)
             for value in (digest, job, artifact, "normalized units", "central-inertial-xy", "Sample 129/257"):

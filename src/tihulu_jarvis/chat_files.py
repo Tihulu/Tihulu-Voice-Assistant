@@ -737,7 +737,9 @@ class ChatFiles:
         count = len(record.solution.samples)
         plot = SavedOrbitPlot(record.solution.samples)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        picture = Gtk.Picture(halign=Gtk.Align.CENTER)
+        picture = Gtk.Picture(hexpand=True)
+        # A shrinkable picture in the scrolled chat otherwise accepts zero height.
+        picture.set_size_request(-1, 240)
         picture.set_content_fit(Gtk.ContentFit.CONTAIN)
         legend = Gtk.Label(xalign=0, wrap=True)
         axes = self.tr("Normalized position: x right, y up, equal scale. Body 1: solid line and circle. "
