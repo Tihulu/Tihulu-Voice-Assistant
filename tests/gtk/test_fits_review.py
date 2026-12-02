@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import json
+import math
 import tempfile
 from pathlib import Path
 from threading import Event
@@ -540,6 +541,139 @@ class FolderFitsReviewTests(DesktopFixture):
         self.assertEqual(label.get_text(), receipt)
         self.assertTrue(label.get_mapped())
         self.jan.assert_not_called()
+
+    def orbit_buttons(self):
+        self.text("Review the selected orbit model")
+        verify = self.view.orbit_controls.get_first_child()
+        run = verify.get_next_sibling()
+        self.assertTrue(run.get_mapped())
+        self.assertIn("run this simulation", run.get_label())
+        return verify, run
+
+    @unittest.skipUnless(all(importlib.util.find_spec(m) for m in ("astropy", "numpy", "scipy")),
+                         "optional scientific runtime unavailable")
+    def test_run_once_publishes_the_approved_simulation_beside_the_observation(self):
+        self.write_images()
+        (self.root / "c.json").write_bytes(ORBIT_INPUT)
+        self._choose_fits_row()
+        self.text("Measure SCI,2 in the selected file")
+        note = self.view.fits_review_host.get_first_child().get_first_child()
+        self.click(note.get_next_sibling())
+        self.until(lambda: not self.ui.busy)
+        observed = self.view.fits_output.get_first_child()
+        receipt = observed.get_text()
+        self.assertIn("110.0 Jy", receipt)
+        self.view.entries.set_active_id("2")
+        analysis = self.ui.analysis
+        ctrl = analysis.controller
+        with (patch.object(ac, "integrate_orbits", wraps=ac.integrate_orbits) as engine,
+              patch.object(ctrl, "selected_orbit_job", wraps=ctrl.selected_orbit_job) as jobs):
+            verify, stale = self.orbit_buttons()
+            self.click(verify)
+            self.until(lambda: not self.ui.busy)
+            released = self.view.preview.get_text().split("Released reservation: ")[1]
+            _, run = self.orbit_buttons()
+            stale.emit("clicked")
+            jobs.assert_not_called()
+            engine.assert_not_called()
+            self.click(run)
+            run.emit("clicked")
+            self.until(lambda: not self.ui.busy)
+            self.assert_no_failed_turn()
+            ident, = [target for action, target in analysis.grants if action == "orbit_artifact_read"]
+            artifact = ctrl.get(ident)
+            result = artifact.solution
+            text = self.view.preview.get_text()
+            self.assertTrue(self.view.preview.get_mapped())
+            self.assertEqual(len(result.samples), 257)
+            self.assertEqual(result.samples[-1].time, 51)
+            self.assertLessEqual(result.max_position_difference, result.settings.position_tolerance)
+            for sample in result.samples:
+                for (x, y, vx, vy), radius, omega in zip(sample.states, (1, 4), (1, 0.125)):
+                    angle = sample.time * omega
+                    self.assertLess(math.dist((x, y), (radius * math.cos(angle), radius * math.sin(angle))), 1e-7)
+            self.assertNotEqual(artifact.task_id, released)
+            for value in (ident, artifact.task_id, hashlib.sha256(ORBIT_INPUT).hexdigest(),
+                          "Simulated", "DOP853", result.scipy_version, "N = 257",
+                          f"{result.max_position_difference:.9g}", str(sum(result.rhs_evaluations)),
+                          *(f"{v:.12g}" for state in result.samples[-1].states for v in state)):
+                self.assertIn(value, text)
+            self.ui.refresh()
+            run.emit("clicked")
+            self.assertEqual((jobs.call_count, engine.call_count), (1, 1))
+            with analysis.lock:
+                analysis.grants.remove(("orbit_artifact_read", ident))
+            self.view.refresh()
+            self.assertEqual(self.view.preview.get_text(), "")
+            with self.assertRaisesRegex(Hold, "analysis_not_authorized"):
+                ctrl.get(ident)
+        self.assertEqual(observed.get_text(), receipt)
+        self.assertNotIn(ident, "\n".join(self.bubbles()))
+        self.assertEqual(self.ui.session.history, ())
+        self.jan.assert_not_called()
+
+    def test_expired_solver_scope_and_replaced_model_never_start_the_engine(self):
+        path = self.root / "c.json"
+        path.write_bytes(ORBIT_INPUT)
+        expires = self.ui.store._clock.now() + 300
+        self.select(profiles.Rule("filesystem_read", ("orbit_solver",), profiles.ALLOW, "fixture", expires))
+        self.view.entries.set_active_id("2")
+        with patch.object(ac, "integrate_orbits") as engine:
+            _, run = self.orbit_buttons()
+            with patch.object(self.ui.store._clock, "now", return_value=expires + 1):
+                run.emit("clicked")
+                self.until(lambda: not self.ui.busy)
+                self.assertEqual(self.ui.status.get_text(), "analysis_not_authorized")
+            _, run = self.orbit_buttons()
+            replacement = self.root / "replacement"
+            replacement.write_bytes(ORBIT_INPUT)
+            replacement.replace(path)
+            self.click(run)
+            self.until(lambda: not self.ui.busy)
+            self.assertEqual(self.ui.status.get_text(), "file_changed")
+            engine.assert_not_called()
+        self.assertFalse(self.ui.analysis.controller._artifacts)
+
+    @unittest.skipUnless(importlib.util.find_spec("scipy"), "optional orbit runtime unavailable")
+    def test_lost_authority_or_changed_input_at_solver_commit_refuses_the_completed_result(self):
+        path = self.root / "c.json"
+        path.write_bytes(ORBIT_INPUT)
+        self.select()
+        self.view.entries.set_active_id("2")
+        ctrl = self.ui.analysis.controller
+        commit = ctrl._commit_result
+        for change in ("reselect", "revoke", "replace"):
+            _, run = self.orbit_buttons()
+            ready, release = Event(), Event()
+
+            def delayed(job, artifact):
+                ready.set()
+                if not release.wait(5):
+                    raise AssertionError("orbit publication test timeout")
+                return commit(job, artifact)
+
+            with self.subTest(change=change), patch.object(ctrl, "_commit_result", side_effect=delayed):
+                self.click(run)
+                try:
+                    self.until(ready.is_set)
+                    if change == "reselect":
+                        self.view.entries.set_active_id("0")
+                        self.view.entries.set_active_id("2")
+                    elif change == "revoke":
+                        with self.ui.analysis.lock:
+                            grant, = self.ui.analysis.grants
+                            self.assertEqual(grant[0], "run_orbit")
+                            self.ui.analysis.grants.remove(grant)
+                    else:
+                        replacement = self.root / "replacement"
+                        replacement.write_bytes(ORBIT_INPUT)
+                        replacement.replace(path)
+                finally:
+                    release.set()
+                self.until(lambda: not self.ui.busy)
+                self.assertFalse(ctrl._artifacts)
+                self.assertFalse(self.ui.analysis.grants)
+                self.assertNotIn("Simulated", self.view.preview.get_text())
 
     def test_row_change_during_measurement_prevents_publication(self):
         self.select()

@@ -15,6 +15,7 @@ import json
 
 from .files import Entry, Folder, check_reviewed_entry, read_reviewed_bytes
 from .fits_image import inspect_image
+from .orbit_engine import OrbitSolution, integrate_orbits
 from .orbit_model import OrbitReview, parse_model
 from .selected_csv import read_selected_csv
 from .temperature_engine import (
@@ -107,6 +108,13 @@ class FitsArtifact:
     id: str
     task_id: str
     receipt_json: bytes
+
+
+@dataclass(frozen=True, repr=False)
+class OrbitArtifact:
+    id: str
+    task_id: str
+    solution: OrbitSolution
 
 
 @dataclass(frozen=True, repr=False)
@@ -283,7 +291,7 @@ class AnalysisController:
         if action == "selected_fits_analysis":
             if type(target) is not FitsSelection:
                 raise Hold("file_selection_changed")
-        elif action == "reserve_orbit":
+        elif action in ("reserve_orbit", "run_orbit"):
             if type(target) is not OrbitReview:
                 raise Hold("file_selection_changed")
         else:
@@ -314,7 +322,7 @@ class AnalysisController:
                 if not isinstance(original, Artifact):
                     raise Hold("analysis_unsupported_artifact")
                 parent = ref(original)
-            if action in ("selected_fits_analysis", "reserve_orbit"):
+            if action in ("selected_fits_analysis", "reserve_orbit", "run_orbit"):
                 if target in self._reserved_reviews:
                     raise Hold("fits_selection_already_reserved" if action == "selected_fits_analysis"
                                else "orbit_review_already_reserved")
@@ -360,6 +368,8 @@ class AnalysisController:
         return self._commit_result(job, result)
 
     def _commit_result(self, job, result):
+        if job.action == "run_orbit":
+            check_reviewed_entry(job.target.folder, job.target.entry, checkpoint=lambda: self._check(job))
         with self._lock:
             self._check(job)
             # The commit and invalidation are ordered by the same lock.
@@ -373,6 +383,17 @@ class AnalysisController:
     def selected_fits_job(self, selection):
         """Reserve one confirmed selection. Authorization must check live folder and file scope."""
         return self._job_scope("selected_fits_analysis", selection, None, None)
+
+    def selected_orbit_job(self, review):
+        return self._job_scope("run_orbit", review, None, None)
+
+    @staticmethod
+    def _orbit_bytes(review, check):
+        data = read_reviewed_bytes(review.folder, review.entry, checkpoint=check)
+        if hashlib.sha256(data).hexdigest() != review.model.source_sha256 or parse_model(data) != review.model:
+            raise Hold("orbit_model_changed")
+        check_reviewed_entry(review.folder, review.entry, checkpoint=check)
+        return data
 
     def reserve_orbit(self, review, *, checkpoint):
         """Verify and release one slot. This approval never authorizes later execution."""
@@ -390,10 +411,7 @@ class AnalysisController:
         with self._lock:
             if review in self._reserved_reviews:
                 raise Hold("orbit_review_already_reserved")
-        data = read_reviewed_bytes(review.folder, review.entry, checkpoint=check)
-        if hashlib.sha256(data).hexdigest() != review.model.source_sha256 or parse_model(data) != review.model:
-            raise Hold("orbit_model_changed")
-        check_reviewed_entry(review.folder, review.entry, checkpoint=check)
+        self._orbit_bytes(review, check)
         with self._job_scope("reserve_orbit", review, None, None) as job:
             check()
             self._check(job)
@@ -424,6 +442,13 @@ class AnalysisController:
             check()
             if job.action == "reserve_orbit":
                 raise Hold("orbit_reservation_only")
+            if job.action == "run_orbit":
+                review = job.target
+                data = self._orbit_bytes(review, check)
+                solution = integrate_orbits(data, review.model.source_sha256, review.settings, checkpoint=check)
+                if solution.model != review.model or solution.settings != review.settings:
+                    raise Hold("analysis_invalid_lineage")
+                return self._commit_result(job, OrbitArtifact(uuid4().hex, job.id, solution))
             if job.action == "selected_fits_analysis":
                 selection = job.target
                 data = read_reviewed_bytes(selection.folder, selection.entry, checkpoint=check)

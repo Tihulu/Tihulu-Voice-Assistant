@@ -30,6 +30,7 @@ CSV_READ_SCOPES = (("csv_analysis",),)
 # The reviewed row needs both existing read permissions. A profile can also
 # veto this use specifically, including rules qualified by both file and task.
 FITS_READ_SCOPES = (("folder",), ("file",), ("fits_analysis",), ("folder", "file", "fits_analysis"))
+ORBIT_RUN_SCOPES = (*ORBIT_READ_SCOPES, ("orbit_solver",), ("folder", "file", "orbit_model", "orbit_solver"))
 
 
 _CSV_REASONS = frozenset("""
@@ -225,13 +226,16 @@ class AnalysisView:
                 return False
             if action == "artifact_read" and ("fits_artifact_read", target) in self.grants:
                 return self._read_allowed(self.live_policy, FITS_READ_SCOPES)
+            if action == "artifact_read" and ("orbit_artifact_read", target) in self.grants:
+                return self._read_allowed(self.live_policy, ORBIT_RUN_SCOPES)
             if (action, target) not in self.grants:
                 return False
             if action == "selected_fits_analysis":
                 return type(target) is ac.FitsSelection and self._read_allowed(self.live_policy, FITS_READ_SCOPES)
-            if action == "reserve_orbit":
+            if action in ("reserve_orbit", "run_orbit"):
+                scopes = ORBIT_RUN_SCOPES if action == "run_orbit" else ORBIT_READ_SCOPES
                 return (type(target) is OrbitReview and not target.row_changed.is_set()
-                        and self._read_allowed(self.live_policy, ORBIT_READ_SCOPES))
+                        and self._read_allowed(self.live_policy, scopes))
             return self._read_allowed(self.live_policy)
 
     def _profile(self, scopes=CSV_READ_SCOPES):
@@ -308,7 +312,8 @@ class AnalysisView:
         self._drop_dialog()
         with self.lock:
             self.grants = {g for g in self.grants
-                           if g[0] in ("artifact_read", "fits_artifact_read") and g != self._pending_result_read}
+                           if g[0] in ("artifact_read", "fits_artifact_read", "orbit_artifact_read")
+                           and g != self._pending_result_read}
             self._pending_result_read = None
         self._discard_orbit_candidate()
         self.controller.cancel()

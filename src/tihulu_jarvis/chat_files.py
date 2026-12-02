@@ -8,7 +8,7 @@ from threading import Event
 
 from . import files, profiles
 from .analysis_controller import FitsSelection
-from .analysis_ui import FITS_READ_SCOPES
+from .analysis_ui import FITS_READ_SCOPES, ORBIT_RUN_SCOPES
 from .orbit_model import ORBIT_READ_SCOPES, OrbitReview, parse_model
 from .owned_wait import finish_owned
 from .voice.m1 import Hold
@@ -24,6 +24,7 @@ class ChatFiles:
         self._preview_scopes = ()
         self._row_changed = Event()
         self._orbit_approval = None
+        self._orbit_result = None
         self._fits_invalidated = Event()
         self._typed_selector = None
         self._pending_fits = self._active_fits = None
@@ -109,6 +110,7 @@ class ChatFiles:
         self._row_changed.set()
         self._row_changed = Event()
         self._dismiss_orbit()
+        self._drop_orbit_result()
         self._invalidate_fits()
         for ident in tuple(self._fits_results):
             self._drop_fits_result(ident)
@@ -137,6 +139,7 @@ class ChatFiles:
         self._row_changed.set()
         self._row_changed = Event()
         self._dismiss_orbit()
+        self._drop_orbit_result()
         self._invalidate_fits()
         self._preview_scopes = ()
         self.preview.set_text("")
@@ -448,13 +451,17 @@ class ChatFiles:
         readable = local and self.current("file") and ui.analysis._read_allowed(self.live, FITS_READ_SCOPES)
         self.fits_selector.set_sensitive(ready and readable)
         self.fits_review_button.set_sensitive(ready and readable and self._extension() is not None)
+        if self._orbit_result is not None and (not local or not ui.analysis.authorized(
+                ui.analysis.context, "artifact_read", self._orbit_result)):
+            self._drop_orbit_result()
         if self._orbit_approval is not None:
-            button, review, epoch, _ = self._orbit_approval
+            reserve, execute, review, epoch, _ = self._orbit_approval
             if (self._preview_scopes != ORBIT_READ_SCOPES or epoch != ui.session.epoch
                     or review.row_changed.is_set() or ui.closing):
                 self._dismiss_orbit()
             else:
-                button.set_sensitive(ready)
+                reserve.set_sensitive(ready)
+                execute.set_sensitive(ready and ui.analysis._read_allowed(self.live, ORBIT_RUN_SCOPES))
         pending = self._pending_fits
         if pending is not None and (not readable or ui.closing or pending[1] != ui.session.epoch):
             self.dismiss_fits_review(pending[0])
@@ -559,6 +566,7 @@ class ChatFiles:
         token = self.entries.get_active_id()
         scopes = ORBIT_READ_SCOPES if orbit_model else _FILE_READ
         self._dismiss_orbit()
+        self._drop_orbit_result()
         self._preview_scopes = ()
         self.preview.set_text("")
         try:
@@ -611,7 +619,7 @@ class ChatFiles:
                                   "Geprüft: zwei nicht wechselwirkende Testteilchen. Vorgesehene lokale Solver-Einstellungen:")
                 self.preview.set_text("\n".join((heading, entry.name, result.model.summary(), result.settings.summary())))
                 if not changed.is_set() and self._preview_scopes == scopes and ui.session.epoch == epoch:
-                    self._offer_orbit_reservation(result, epoch, live.stamp)
+                    self._offer_orbit_actions(result, epoch, live.stamp)
             else:
                 self.preview.set_text(result)
             self.refresh()
@@ -624,23 +632,31 @@ class ChatFiles:
 
     def _dismiss_orbit(self):
         pending, self._orbit_approval = self._orbit_approval, None
-        if pending is not None and pending[0].get_parent() is self.orbit_controls:
-            self.orbit_controls.remove(pending[0])
+        if pending is not None:
+            for button in pending[:2]:
+                if button.get_parent() is self.orbit_controls:
+                    self.orbit_controls.remove(button)
 
-    def _offer_orbit_reservation(self, review, epoch, stamp):
-        button = self.Gtk.Button(label=self.tr(
+    def _offer_orbit_actions(self, review, epoch, stamp):
+        reserve = self.Gtk.Button(label=self.tr(
             "Verify and reserve once · no simulation", "Doğrula ve bir kez ayır · simülasyon yok",
             "Einmal prüfen und reservieren · keine Simulation"))
-        button.connect("clicked", self._accept_orbit)
-        self._orbit_approval = (button, review, epoch, stamp)
-        self.orbit_controls.append(button)
+        execute = self.Gtk.Button(label=self.tr("Approve and run this simulation once",
+            "Bu simülasyonu onayla ve bir kez çalıştır", "Diese Simulation genehmigen und einmal ausführen"))
+        pending = self._orbit_approval = (reserve, execute, review, epoch, stamp)
+        for button in (reserve, execute):
+            if self._orbit_approval is pending:
+                button.connect("clicked", self._accept_orbit)
+                self.orbit_controls.append(button)
 
     def _accept_orbit(self, button):
         ui, pending = self.ui, self._orbit_approval
-        if (pending is None or button is not pending[0] or ui.busy or ui.closing
+        if (pending is None or button not in pending[:2] or ui.busy or ui.closing
                 or ui.owned_picker is not None or ui.analysis.dialog is not None):
             return
-        _, review, reviewed_epoch, stamp = pending
+        _, execute, review, reviewed_epoch, stamp = pending
+        run_solver = button is execute
+        scopes = ORBIT_RUN_SCOPES if run_solver else ORBIT_READ_SCOPES
         self._dismiss_orbit()  # Consume before removing the widget can reenter GTK.
         if review.row_changed.is_set() or reviewed_epoch != ui.session.epoch:
             return
@@ -650,13 +666,16 @@ class ChatFiles:
                 raise Hold("file_selection_changed")
             profile_id, live = self.bind("file")
             analysis = ui.analysis
-            context = analysis._activate(ORBIT_READ_SCOPES)
+            context = analysis._activate(scopes)
             if profile_id != context.profile_id or live.stamp != stamp or analysis.live_policy.stamp != stamp:
                 raise Hold("profile_changed")
-            grant = ("reserve_orbit", review)
+            grant = ("run_orbit" if run_solver else "reserve_orbit", review)
             with analysis.lock:
                 analysis.grants.add(grant)
             try:
+                if run_solver:
+                    await self._execute_orbit(epoch, context, review)
+                    return
                 ident = await self.run_worker(epoch, profile_id, live, ORBIT_READ_SCOPES,
                     lambda check: analysis.controller.reserve_orbit(review, checkpoint=check))
                 if review.row_changed.is_set() or self._preview_scopes != ORBIT_READ_SCOPES:
@@ -670,6 +689,58 @@ class ChatFiles:
                 with analysis.lock:
                     analysis.grants.discard(grant)
         ui.submit(run, kind="file_research", label=button.get_label())
+
+    def _drop_orbit_result(self):
+        ident, self._orbit_result = self._orbit_result, None
+        if ident is not None:
+            analysis = self.ui.analysis
+            with analysis.lock:
+                analysis.grants.discard(("orbit_artifact_read", ident))
+            self._preview_scopes = ()
+            self.preview.set_text("")
+
+    async def _execute_orbit(self, epoch, context, review):
+        ui, analysis = self.ui, self.ui.analysis
+        controller = analysis.controller
+        with controller.selected_orbit_job(review) as job, controller.observe_reserved_job(job) as obs:
+            ident = await analysis._dispatch_job(job, obs)
+            ui.session.check(epoch)
+            analysis._matches(context, ORBIT_RUN_SCOPES)
+            if ui.closing or review.row_changed.is_set() or self.folder is not review.folder:
+                raise Hold("file_selection_changed")
+            obs.check_id(ident)
+            read = ("orbit_artifact_read", ident)
+            with analysis.lock:
+                analysis._pending_result_read = read
+                analysis.grants.add(read)
+            try:
+                artifact = controller.get(ident)
+                controller.check_publication(job, artifact)
+                solution = artifact.solution
+                last = solution.samples[-1]
+                lines = [self.preview.get_text(), self.tr("Simulated · normalized orbits",
+                    "Simülasyon · normalize yörüngeler", "Simuliert · normierte Bahnen"),
+                    f"{solution.settings.method} · SciPy {solution.scipy_version} · NumPy {solution.numpy_version}",
+                    f"t = {last.time:g} · N = {len(solution.samples)} · RHS = {sum(solution.rhs_evaluations)}",
+                    f"max ‖Δr‖₂ = {solution.max_position_difference:.9g}"]
+                for i, state in enumerate(last.states, 1):
+                    lines.append(f"{i} (x, y, vx, vy): " + ", ".join(f"{v:.12g}" for v in state))
+                lines.append(self.tr("Job", "İş", "Auftrag") + ": " + artifact.task_id)
+                lines.append(self.tr("Artifact", "Çıktı", "Ergebnis-ID") + ": " + ident)
+                self._orbit_result, self._preview_scopes = ident, ORBIT_RUN_SCOPES
+                self.preview.set_text("\n".join(lines))
+                ui.session.check(epoch)
+                controller.check_publication(job, artifact)
+            except BaseException:
+                if self._orbit_result == ident:
+                    self._drop_orbit_result()
+                raise
+            finally:
+                with analysis.lock:
+                    if analysis._pending_result_read == read:
+                        analysis._pending_result_read = None
+                    if self._orbit_result != ident:
+                        analysis.grants.discard(read)
 
     def search(self):
         ui = self.ui
