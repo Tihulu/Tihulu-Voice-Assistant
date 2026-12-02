@@ -893,6 +893,23 @@ class FolderFitsReviewTests(DesktopFixture):
                 self.assertTrue(self.view.current("file"))
             self.view.entries.set_active_id("0")
             self.text(request)
+            # Returning to the chat page must validate the whole result before
+            # GTK can paint it, even between periodic permission checks.
+            from gi.repository import GLib
+            control = self.view._sample_control
+            control.scale.set_value(129)
+            self.ui.win.change_action_state("page", GLib.Variant("s", "models"))
+            self.until(lambda: not control.picture.get_mapped())
+            with patch.object(self.ui.store._clock, "now", return_value=expires + 1):
+                self.ui.win.change_action_state("page", GLib.Variant("s", "conversation"))
+                self.assertEqual(self.view.preview.get_text(), "")
+                self.assertIsNone(self.view._sample_control)
+                self.assertIsNone(control.picture.get_paintable())
+                self.assertFalse(control.picture.get_alternative_text())
+                self.assertEqual(control.legend.get_text(), "")
+                self.assertFalse(self.view.methods_button.get_visible())
+                self.until(lambda: control.box.get_parent() is None)
+            self.text(request)
             scale = self.view._sample_control.scale
             first = destination / "result-1.json"
             replacement = first.with_suffix(".tmp")

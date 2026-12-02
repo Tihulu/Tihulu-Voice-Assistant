@@ -812,7 +812,7 @@ class ChatFiles:
         ui.submit(run, kind="file_research", label=label)
         return True
 
-    def _drop_saved_samples(self, *, read_access_lost=False):
+    def _drop_saved_samples(self, *, read_access_lost=False, during_map=False):
         control, self._sample_control = self._sample_control, None
         if control is not None:
             control.playback.close()
@@ -824,10 +824,22 @@ class ChatFiles:
             self.methods_button.set_visible(False)
             self.ui.manuscript.clear_evidence(owner=control.scale, read_access_lost=read_access_lost)
             self.preview_scroll.set_min_content_height(48)
-            if control.box.get_parent() is self.orbit_controls:
-                self.orbit_controls.remove(control.box)
             self._preview_scopes = ()
             self.preview.set_text("")
+
+            def remove_box():
+                if control.box.get_parent() is self.orbit_controls:
+                    self.orbit_controls.remove(control.box)
+                return False
+
+            if during_map:
+                # GTK is mapping this descendant. Retire the data immediately;
+                # unlink only this old box after the native traversal returns.
+                from gi.repository import GLib
+                control.box.set_sensitive(False)
+                GLib.idle_add(remove_box, priority=GLib.PRIORITY_HIGH)
+            else:
+                remove_box()
 
     def explain_saved_sample(self):
         control = self._sample_control
@@ -897,9 +909,9 @@ class ChatFiles:
             try:
                 read_record()
             except Hold:
-                widget.set_paintable(None)
-                widget.set_alternative_text("")
-                legend.set_text("")
+                current = self._sample_control
+                if current is not None and current.picture is widget:
+                    self._drop_saved_samples(read_access_lost=True, during_map=True)
 
         map_handler = picture.connect("map", recheck_map)
 
