@@ -3,8 +3,10 @@
 import asyncio
 import hashlib
 import json
+import math
 import re
 from threading import Event
+from typing import Callable, NamedTuple
 
 from . import files, local_actions, profiles
 from .analysis_controller import FitsSelection
@@ -17,6 +19,13 @@ from .voice.m1 import Hold
 
 _FILE_READ = ("folder", "file")
 _SAVED_ORBIT_READ = (*ORBIT_READ_SCOPES, ("orbit_result",), ("folder", "file", "orbit_model", "orbit_result"))
+
+
+class _SampleControl(NamedTuple):
+    scale: object
+    box: object
+    handler: int
+    explain: Callable[[], bool]
 
 
 class ChatFiles:
@@ -468,7 +477,7 @@ class ChatFiles:
             if self._preview_scopes != _SAVED_ORBIT_READ or ui.closing:
                 self._drop_saved_samples()
             else:
-                self._sample_control[0].set_sensitive(idle)
+                self._sample_control.scale.set_sensitive(idle)
         if self._orbit_approval is not None:
             reserve, execute, review, epoch, _ = self._orbit_approval
             if (self._preview_scopes != ORBIT_READ_SCOPES or epoch != ui.session.epoch
@@ -675,13 +684,20 @@ class ChatFiles:
     def _drop_saved_samples(self):
         control, self._sample_control = self._sample_control, None
         if control is not None:
-            scale, box, handler = control
-            scale.disconnect(handler)
+            control.scale.disconnect(control.handler)
             self.preview_scroll.set_min_content_height(48)
-            if box.get_parent() is self.orbit_controls:
-                self.orbit_controls.remove(box)
+            if control.box.get_parent() is self.orbit_controls:
+                self.orbit_controls.remove(control.box)
             self._preview_scopes = ()
             self.preview.set_text("")
+
+    def explain_saved_sample(self):
+        control = self._sample_control
+        if control is None:
+            raise Hold(self.tr("Reopen a saved orbit result and select a sample first.",
+                               "Önce kaydedilmiş bir yörünge sonucunu yeniden açıp bir örnek seçin.",
+                               "Zuerst ein gespeichertes Bahnergebnis öffnen und eine Stützstelle auswählen."))
+        return control.explain()
 
     def _show_saved_samples(self, folder, entry, record, matched, check):
         Gtk = self.Gtk
@@ -698,25 +714,40 @@ class ChatFiles:
         box.append(label)
         box.append(scale)
 
-        def select(widget):
-            if self._sample_control is None or self._sample_control[0] is not widget:
-                return
+        def select(widget, *, explain=False):
+            current = self._sample_control
+            if current is None or current.scale is not widget:
+                return False
+            index = int(widget.get_value()) - 1
             try:
                 files.check_reviewed_entry(folder, entry, checkpoint=check)
+                text = self._saved_orbit_text(entry.name, record, matched, index, explain=explain)
+                if self._sample_control is not current or index != int(widget.get_value()) - 1:
+                    return False
+                self.preview.set_text(text)
+                if self._sample_control is not current or index != int(widget.get_value()) - 1:
+                    return False
+                if explain:
+                    # GTK text notifications can revoke access during publication.
+                    files.check_reviewed_entry(folder, entry, checkpoint=check)
+                    if self.preview.get_text() != text:
+                        return False
+                    self.preview_scroll.get_vadjustment().set_value(0)
             except Hold as exc:
-                self._drop_saved_samples()
-                self.ui.set_state("ready", str(exc))
-                return
-            index = int(widget.get_value()) - 1
-            self.preview.set_text(self._saved_orbit_text(entry.name, record, matched, index))
+                if self._sample_control is current:
+                    self._drop_saved_samples()
+                    self.ui.set_state("ready", str(exc))
+                return False
+            return True
 
-        control = self._sample_control = (scale, box, scale.connect("value-changed", select))
+        control = self._sample_control = _SampleControl(
+            scale, box, scale.connect("value-changed", select), lambda: select(scale, explain=True))
         self.preview_scroll.set_min_content_height(self.preview_scroll.get_max_content_height())
         self.orbit_controls.append(box)
         if self._sample_control is control:
             self.preview.set_text(self._saved_orbit_text(entry.name, record, matched, count - 1))
 
-    def _saved_orbit_text(self, name, record, matched, index):
+    def _saved_orbit_text(self, name, record, matched, index, *, explain=False):
         solution = record.solution
         if matched:
             trust = self.tr("File matches the supplied SHA-256.", "Dosya, verilen SHA-256 ile eşleşiyor.",
@@ -731,6 +762,25 @@ class ChatFiles:
                  + self.tr("normalized units", "normalize birimler", "normierte Einheiten")]
         sample = solution.samples[index]
         body = self.tr("Body", "Cisim", "Körper")
+        if explain:
+            lines += [self.tr("Interpretation of this simulated sample", "Bu simülasyon örneğinin yorumu",
+                              "Interpretation dieser simulierten Stützstelle") + f" · t = {sample.time}",
+                      self.tr("Radius is distance from the fixed center in normalized length units. "
+                              "Speed is the magnitude of velocity in normalized length per normalized time.",
+                              "Yarıçap, sabit merkeze normalize uzunluk birimiyle uzaklıktır. "
+                              "Sürat, normalize uzunluk/zaman birimiyle hız vektörünün büyüklüğüdür.",
+                              "Der Radius ist der Abstand zum festen Zentrum in normierten Längeneinheiten. "
+                              "Das Tempo ist der Betrag der Geschwindigkeit in normierter Länge pro normierter Zeit.")]
+
+            def magnitude(a, b):
+                value = math.hypot(a, b)
+                return str(value) if math.isfinite(value) else self.tr(
+                    "outside float64 range", "float64 aralığı dışında", "außerhalb des float64-Bereichs")
+
+            radius = self.tr("radius", "yarıçap", "Radius")
+            speed = self.tr("speed", "sürat", "Tempo")
+            for i, (x, y, vx, vy) in enumerate(sample.states, 1):
+                lines.append(f"{body} {i}: {radius} = {magnitude(x, y)} · {speed} = {magnitude(vx, vy)}")
         for i, state in enumerate(sample.states, 1):
             lines.append(f"t = {sample.time} · {body} {i} (x, y, vx, vy): " + ", ".join(map(str, state)))
         lines += [self.tr("File SHA-256", "Dosya SHA-256", "Datei-SHA-256") + ": " + record.file_sha256,
@@ -739,7 +789,11 @@ class ChatFiles:
                  self.tr("Recorded inputs", "Kaydedilmiş girdiler", "Aufgezeichnete Eingaben"),
                  solution.model.summary(), solution.settings.summary(),
                  f"SciPy {solution.scipy_version} · NumPy {solution.numpy_version} · N = {len(solution.samples)}",
-                 f"RHS = {sum(solution.rhs_evaluations)} · max ‖Δr‖₂ = {solution.max_position_difference:.9g}"]
+                  f"RHS = {sum(solution.rhs_evaluations)} · max ‖Δr‖₂ = {solution.max_position_difference:.9g}"]
+        if not explain:
+            command = self.tr(*local_actions.COMMANDS["explain_orbit_sample"])
+            lines.append(self.tr("To see radius and speed, type:", "Yarıçap ve sürat için şunu yazın:",
+                                 "Für Radius und Tempo eingeben:") + " " + command)
         return "\n".join(lines)
 
     def _dismiss_orbit(self):

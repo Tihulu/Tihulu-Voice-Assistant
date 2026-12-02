@@ -34,6 +34,10 @@ COMMANDS = {
         "Reopen the selected orbit result", "Seçili yörünge sonucunu yeniden aç",
         "Öffne das ausgewählte Bahnergebnis erneut",
     ),
+    "explain_orbit_sample": (
+        "Explain the selected orbit sample", "Seçili yörünge örneğini açıkla",
+        "Erkläre die ausgewählte Bahnstützstelle",
+    ),
     "discover_audio_models": (
         "find existing audio models", "find local audio models",
         "mevcut ses modellerini bul", "yerel ses modellerini bul",

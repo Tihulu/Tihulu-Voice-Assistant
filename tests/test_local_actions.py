@@ -57,3 +57,10 @@ class LocalActionTests(unittest.TestCase):
                      "Measure SCI,\n2 in the selected file", "Measure the second science image"):
             with self.subTest(text=text):
                 self.assertIsNone(local_actions.direct(text))
+
+    def test_only_the_explicit_sample_explanation_stays_local(self):
+        for text in ("Explain the selected orbit sample.", "Seçili yörünge örneğini açıkla.",
+                     "Erkläre die ausgewählte Bahnstützstelle."):
+            self.assertEqual(local_actions.direct(text), "explain_orbit_sample")
+        for text in ('"Explain the selected orbit sample"', "Explain the selected orbit sample and write Methods"):
+            self.assertIsNone(local_actions.direct(text))

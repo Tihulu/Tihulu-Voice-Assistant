@@ -765,10 +765,14 @@ class FolderFitsReviewTests(DesktopFixture):
         self.ui.activate_profile(profile.id)
         self._choose_fits_row()
         request = "Reopen the selected orbit result"
+        explain = "Explain the selected orbit sample"
+        heading = "Interpretation of this simulated sample"
         controller = self.ui.analysis.controller
         previous_scale = None
         with (patch.object(ac, "integrate_orbits") as engine, patch.object(controller, "_job_scope") as reserve,
               patch.object(analysis_export, "write_new") as write):
+            self.text(explain)
+            self.assertIn("Reopen a saved orbit result", self.ui.status.get_text())
             for index, (digest, job, artifact, last) in enumerate(receipts):
                 self.view.entries.set_active_id(str(index))
                 self.text(request)
@@ -788,6 +792,33 @@ class FolderFitsReviewTests(DesktopFixture):
                 if previous_scale is None:
                     self._check_sample_widths(scale, rows, digest, job, artifact)
                 self._inspect_saved_samples(scale, rows, digest, job, artifact)
+                scale.set_value(129)
+                with patch.object(files, "read_reviewed_bytes") as reread:
+                    self.text(explain)
+                    reread.assert_not_called()
+                text = self.view.preview.get_text()
+                for value in (heading + " · t = 25.5", "Sample 129/257", digest, job, artifact, "normalized length"):
+                    self.assertIn(value, text)
+                for body, (x, y, vx, vy) in enumerate(rows[128][1:], 1):
+                    line, = [s for s in text.splitlines() if s.startswith(f"Body {body}: radius = ")]
+                    radius, speed = line.split(" = ", 1)[1].split(" · speed = ")
+                    self.assertAlmostEqual(float(radius), math.sqrt(x*x + y*y), places=14)
+                    self.assertAlmostEqual(float(speed), math.sqrt(vx*vx + vy*vy), places=14)
+                self.assertNotIn(heading, "\n".join(self.bubbles()))
+                self.assertNotIn(job, "\n".join(self.bubbles()))
+                scale.set_value(130)
+                self.assertNotIn(heading, self.view.preview.get_text())
+                # Change the selection during GTK publication, before Send returns.
+                def move_on_explanation(label, _property):
+                    if heading in label.get_text():
+                        scale.set_value(131)
+                handler = self.view.preview.connect("notify::label", move_on_explanation)
+                try:
+                    self.text(explain)
+                finally:
+                    self.view.preview.disconnect(handler)
+                self.assertIn("Sample 131/257", self.view.preview.get_text())
+                self.assertNotIn(heading, self.view.preview.get_text())
                 previous_scale = scale
                 self.view.entries.set_active_id(str(1 - index))
                 scale.set_value(4)
@@ -819,6 +850,19 @@ class FolderFitsReviewTests(DesktopFixture):
             self.assertEqual(self.view.preview.get_text(), "")
             self.text(request)
             self.assertIn(receipts[1][1], self.view.preview.get_text())
+            now = [expires - 1]
+            def revoke_on_explanation(label, _property):
+                if heading in label.get_text():
+                    now[0] = expires + 1
+            handler = self.view.preview.connect("notify::label", revoke_on_explanation)
+            try:
+                with patch.object(self.ui.store._clock, "now", side_effect=lambda: now[0]):
+                    self.text(explain)
+                    self.assertEqual(self.view.preview.get_text(), "")
+                    self.assertIsNone(self.view.orbit_controls.get_first_child())
+            finally:
+                self.view.preview.disconnect(handler)
+            self.text(request)
             scale = self.view.orbit_controls.get_first_child().get_last_child()
             with patch.object(self.ui.store._clock, "now", return_value=expires + 1):
                 scale.emit("move-slider", Gtk.ScrollType.START)

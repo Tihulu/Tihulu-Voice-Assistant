@@ -4249,6 +4249,15 @@ def create_window(app, loop, bridge=None):
                             self.entry.set_text("")
                         self.bubble("You", tr(*local_actions.COMMANDS["reopen_orbit_result"]))
                     return
+                if action == "explain_orbit_sample":
+                    if self.chat_files.explain_saved_sample():
+                        if self.entry.get_text().strip() == text:
+                            self.entry.set_text("")
+                        self.bubble("You", text)
+                        self.set_state("ready", tr("Radius and speed are shown in the selected result.",
+                            "Yarıçap ve sürat seçili sonuçta gösteriliyor.",
+                            "Radius und Tempo stehen im ausgewählten Ergebnis."))
+                    return
                 if action == "review_orbit_model":
                     if self.chat_files.read(kind="orbit_model"):
                         if self.entry.get_text().strip() == text:
