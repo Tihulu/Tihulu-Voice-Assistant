@@ -1104,6 +1104,10 @@ class FolderFitsReviewTests(DesktopFixture):
             self.assertIn(value, diff)
         proposed = draft[:offset] + "\r\n".join(lines) + "\r\n" + draft[offset:]
         self.assertIn(hashlib.sha256(proposed.encode()).hexdigest(), paper.note.get_text())
+        self.click(paper.preview_button)
+        self.assertEqual(buf.get_char_count(), 0)
+        current = paper.diff.get_buffer()
+        self.assertEqual(current.get_text(*current.get_bounds(), True), diff)
         self.assertEqual(editor_state(), original)
         source.begin_user_action()
         source.insert_at_cursor("edit")

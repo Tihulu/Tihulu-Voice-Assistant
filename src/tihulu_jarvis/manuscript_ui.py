@@ -107,18 +107,21 @@ class ManuscriptPage:
                 if self._selection is selection:
                     self.clear_evidence(owner=selection.owner, read_access_lost=True)
 
-    def _clear_preview(self, message):
-        request = self._request = object()
-        self._displayed = False
+    def _retire_diff(self):
         old = self.diff.get_buffer()
         # A pre-default delete handler can stop deletion or select another view.
         # Remove the old buffer from the accessible TextView before cleanup.
         if old.get_char_count():
             self.diff.set_buffer(_new_preview_buffer())
-        if self._request is request and self.note.get_text() != message:
-            self.note.set_text(message)
         if self.diff.get_buffer() is not old and old.get_char_count():
             old.set_text("")
+
+    def _clear_preview(self, message):
+        request = self._request = object()
+        self._displayed = False
+        self._retire_diff()
+        if self._request is request and self.note.get_text() != message:
+            self.note.set_text(message)
         return self._request is request
 
     def select_evidence(self, read_evidence, check_scope, view_number=None, *, owner=None,
@@ -303,6 +306,9 @@ class ManuscriptPage:
             return
         if not intact():
             reject_display()
+            return
+        self._retire_diff()
+        if not authorized():
             return
         self.diff.set_buffer(staged)
         if not authorized():
