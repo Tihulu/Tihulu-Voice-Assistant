@@ -40,17 +40,23 @@ class FolderFitsReviewTests(DesktopFixture):
         self.until(lambda: not self.ui.busy)
         return result
 
-    @unittest.skipUnless(importlib.util.find_spec("astropy") and importlib.util.find_spec("numpy"),
-                         "optional FITS runtime unavailable")
-    def test_confirmed_fits_uses_its_own_scope_and_observed_receipt(self):
+    def write_images(self):
         import numpy as np
         from astropy.io import fits
 
         data = np.array([[100, 110, -32768], [120, 125, 105]], dtype=np.int16)
         image = fits.ImageHDU(data=data, name="SCI", ver=2)
         image.header["BUNIT"], image.header["BLANK"] = "Jy", -32768
+        first = fits.ImageHDU(data=np.full((2, 3), 2600, dtype=np.int16), name="SCI", ver=1)
+        first.header["BUNIT"] = "Jy"
         path = self.root / "a.fits"
-        fits.HDUList([fits.PrimaryHDU(), image]).writeto(path, overwrite=True)
+        fits.HDUList([fits.PrimaryHDU(), first, image]).writeto(path, overwrite=True)
+        return path
+
+    @unittest.skipUnless(importlib.util.find_spec("astropy") and importlib.util.find_spec("numpy"),
+                         "optional FITS runtime unavailable")
+    def test_confirmed_fits_uses_its_own_scope_and_observed_receipt(self):
+        path = self.write_images()
         self.select(profiles.Rule("filesystem_read", ("csv_analysis",), profiles.DENY))
         selection, = self.prepare()
         self.assertEqual(selection.expected_sha256, hashlib.sha256(path.read_bytes()).hexdigest())
@@ -69,6 +75,104 @@ class FolderFitsReviewTests(DesktopFixture):
             self.view.confirm_fits_review(selection, received.append)
         self.assertEqual(self.ui.session.history, ())
         self.jan.assert_not_called()
+
+    def open_review(self, selector):
+        self.view.fits_options.set_expanded(True)
+        self.view.fits_selector.set_text(selector)
+        self.assertTrue(self.view.fits_review_button.get_mapped())
+        self.click(self.view.fits_review_button)
+        self.until(lambda: not self.ui.busy)
+        self.assert_no_failed_turn()
+        note = self.view.fits_review_host.get_first_child().get_first_child()
+        return note, note.get_next_sibling(), note.get_next_sibling().get_next_sibling()
+
+    def test_dismissed_row_or_selector_review_cannot_accept_a_new_review(self):
+        self.select()
+        self.view.fits_selector.set_text("SCI,2.5")
+        self.assertFalse(self.view.fits_review_button.get_sensitive())
+        with patch.object(ac, "inspect_image") as engine:
+            for change in ("cancel", "row", "selector"):
+                _, stale, cancel = self.open_review("SCI,2")
+                if change == "cancel":
+                    self.click(cancel)
+                elif change == "row":
+                    self.view.entries.set_active_id("1")
+                    self.view.entries.set_active_id("0")
+                else:
+                    self.view.fits_selector.set_text("SCI,1")
+                self.assertIsNone(self.view.fits_review_host.get_first_child())
+                _, current, cancel = self.open_review("SCI,2")
+                stale.emit("clicked")
+                self.assertFalse(self.ui.busy)
+                self.assertTrue(current.get_mapped())
+                self.click(cancel)
+            engine.assert_not_called()
+        self.assertFalse(self.ui.analysis.controller._artifacts)
+
+    @unittest.skipUnless(importlib.util.find_spec("astropy") and importlib.util.find_spec("numpy"),
+                         "optional FITS runtime unavailable")
+    def test_visible_results_keep_their_own_job_and_clear_on_read_revocation(self):
+        path = self.write_images()
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.select()
+        analysis = self.ui.analysis
+        with patch.object(ac, "inspect_image", wraps=ac.inspect_image) as engine:
+            for number, (version, median) in enumerate(((2, 110.0), (1, 2600.0)), start=1):
+                note, accept, _ = self.open_review(f"SCI, {version}")
+                for token in ("a.fits", "EXTNAME=SCI", f"EXTVER={version}", digest):
+                    self.assertIn(token, note.get_text())
+                self.assertEqual(engine.call_count, number - 1)
+                self.click(accept)
+                self.until(lambda: not self.ui.busy)
+                self.assert_no_failed_turn()
+                label = self.view.fits_output.get_first_child()
+                self.assertTrue(label.get_mapped())
+                ((action, ident),) = analysis.grants
+                self.assertEqual(action, "fits_artifact_read")
+                artifact = analysis.controller.get(ident)
+                for token in (f"{median} Jy", digest, ident, artifact.task_id, f"EXTVER={version}"):
+                    self.assertIn(token, label.get_text())
+                self.ui.refresh()
+                self.assertEqual(engine.call_count, number)
+            _, accept, _ = self.open_review("SCI,2")
+            path.write_bytes(b"changed after review")
+            self.click(accept)
+            self.until(lambda: not self.ui.busy)
+            self.assertIs(self.view.fits_output.get_first_child(), label)
+            self.assertIn("2600.0 Jy", label.get_text())
+            with analysis.lock:
+                analysis.grants.discard(("fits_artifact_read", ident))
+            self.until(lambda: self.view.fits_output.get_first_child() is None)
+            self.assertEqual(label.get_text(), "")
+            self.assertEqual(engine.call_count, 2)
+        self.jan.assert_not_called()
+        self.assertEqual(self.ui.session.history, ())
+
+    @unittest.skipUnless(importlib.util.find_spec("astropy") and importlib.util.find_spec("numpy"),
+                         "optional FITS runtime unavailable")
+    def test_revocation_while_result_maps_clears_text_before_the_signal_returns(self):
+        self.write_images()
+        self.select()
+        _, accept, _ = self.open_review("SCI,2")
+        observed = []
+        append = self.view.fits_output.append
+
+        def append_with_revoke(label):
+            def revoke(widget):
+                analysis = self.ui.analysis
+                with analysis.lock:
+                    analysis.grants.clear()
+                self.view.refresh()
+                observed.append(widget.get_text())
+            label.connect("map", revoke)
+            append(label)
+
+        with patch.object(self.view.fits_output, "append", side_effect=append_with_revoke):
+            self.click(accept)
+            self.until(lambda: not self.ui.busy)
+        self.assertEqual(observed, [""])
+        self.assertIsNone(self.view.fits_output.get_first_child())
+        self.assertFalse(self.ui.analysis.grants)
 
     def test_cancel_reselection_stop_and_profile_change_invalidate_old_accept(self):
         self.select()

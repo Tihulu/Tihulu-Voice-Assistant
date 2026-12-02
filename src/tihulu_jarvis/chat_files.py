@@ -2,6 +2,8 @@
 """Read-only chat file results, never model messages or conversation history."""
 import asyncio
 import hashlib
+import json
+import re
 from threading import Event
 
 from . import files, profiles
@@ -18,6 +20,8 @@ class ChatFiles:
         self.previewed = False
         self._fits_invalidated = Event()
         self._pending_fits = self._active_fits = None
+        self._fits_review_box = None
+        self._fits_results = {}
         self.choose_button = ui.button(tools, tr("Explore a local folder",
             "Yerel klasörü incele", "Lokalen Ordner untersuchen"), self.choose)
         self.panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -60,6 +64,26 @@ class ChatFiles:
         search_scroll.set_child(self.search_result)
         self.panel.append(search_scroll)
         self.query.connect("changed", lambda *_: self.query_changed())
+        self.fits_options = Gtk.Expander(label=tr("Measure a FITS image",
+            "Bir FITS görüntüsünü ölç", "Ein FITS-Bild messen"))
+        self.panel.append(self.fits_options)
+        fits_fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.fits_options.set_child(fits_fields)
+        prompt = Gtk.Label(xalign=0, wrap=True, use_underline=True, label=tr(
+            "_Image extension (EXTNAME, EXTVER)", "_Görüntü uzantısı (EXTNAME, EXTVER)",
+            "_Bilderweiterung (EXTNAME, EXTVER)"))
+        fits_fields.append(prompt)
+        self.fits_selector = Gtk.Entry(max_length=150, placeholder_text="SCI, 2")
+        prompt.set_mnemonic_widget(self.fits_selector)
+        fits_fields.append(self.fits_selector)
+        self.fits_review_button = ui.button(fits_fields, tr("Review measurement",
+            "Ölçümü gözden geçir", "Messung prüfen"), self.request_fits_review)
+        self.fits_selector.connect("activate", lambda *_: self.request_fits_review())
+        self.fits_selector.connect("changed", self._selector_changed)
+        self.fits_review_host = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        fits_fields.append(self.fits_review_host)
+        self.fits_output = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.panel.append(self.fits_output)
         self.close_button = ui.button(self.panel, tr("Clear local result",
             "Yerel sonucu temizle", "Lokales Ergebnis löschen"), self.clear)
         self.entries.connect("changed", lambda *_: self.selection_changed())
@@ -74,6 +98,8 @@ class ChatFiles:
 
     def reset(self):
         self._invalidate_fits()
+        for ident in tuple(self._fits_results):
+            self._drop_fits_result(ident)
         self.folder = self.live = self.profile_id = None
         self.previewed = False
         self.note.set_text("")
@@ -82,6 +108,7 @@ class ChatFiles:
         self.preview.set_text("")
         self.search_result.set_text("")
         self.query.set_text("")
+        self.fits_selector.set_text("")
         self.panel.set_visible(False)
         self.read_button.set_sensitive(False)
 
@@ -106,10 +133,26 @@ class ChatFiles:
         self.search_result.set_text("")
         self.refresh()
 
+    def _selector_changed(self, *_):
+        self._invalidate_fits()
+        self.refresh()
+
+    def _extension(self):
+        name, _, version = self.fits_selector.get_text().rpartition(",")
+        if name.strip() and re.fullmatch(r"[+-]?[0-9]+", version.strip()):
+            return name.strip(), int(version)
+        return None
+
+    def _remove_fits_review(self):
+        box, self._fits_review_box = self._fits_review_box, None
+        if box is not None and box.get_parent() is self.fits_review_host:
+            self.fits_review_host.remove(box)
+
     def _invalidate_fits(self):
         self._fits_invalidated.set()
         self._fits_invalidated = Event()
         self._pending_fits = None
+        self._remove_fits_review()
         if self._active_fits is not None:
             analysis = self.ui.analysis
             with analysis.lock:
@@ -157,18 +200,62 @@ class ChatFiles:
     def dismiss_fits_review(self, selection):
         if self._pending_fits is not None and self._pending_fits[0] is selection:
             self._pending_fits = None
+            self._remove_fits_review()
+
+    @staticmethod
+    def _fits_source(selection):
+        name, version = selection.extension
+        return f"{selection.entry.name}\nEXTNAME={name} · EXTVER={version}\nSHA-256: {selection.expected_sha256}"
+
+    def request_fits_review(self):
+        from gi.repository import Pango
+
+        extension = self._extension()
+        if extension is None or not self.fits_review_button.get_sensitive() or self.ui.busy:
+            return
+        invalidated = self._fits_invalidated
+
+        async def run(epoch):
+            if invalidated.is_set():
+                raise Hold("file_selection_changed")
+            selection = await self.prepare_fits_review(epoch, extension)
+            box = self.Gtk.Box(orientation=self.Gtk.Orientation.VERTICAL, spacing=4)
+            note = self.tr("One local Astropy measurement. The unit comes from BUNIT; the result stays in this chat.",
+                "Tek yerel Astropy ölçümü. Birim BUNIT alanından alınır; sonuç bu sohbette kalır.",
+                "Eine lokale Astropy-Messung. Die Einheit stammt aus BUNIT; das Ergebnis bleibt in diesem Chat.")
+            box.append(self.Gtk.Label(label=self._fits_source(selection) + "\n" + note,
+                                      xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, selectable=True))
+
+            def accept():
+                try:
+                    self.confirm_fits_review(selection, lambda result: self._show_fits_result(selection, result))
+                except Hold as exc:
+                    self.ui.set_state("ready", str(exc))
+
+            self.ui.button(box, self.tr("Authorize and measure once", "Onayla ve bir kez ölç",
+                                        "Genehmigen und einmal messen"), accept)
+            self.ui.button(box, self.tr("Cancel", "İptal", "Abbrechen"),
+                           lambda: self.dismiss_fits_review(selection))
+            if self._pending_fits is None or self._pending_fits[0] is not selection:
+                raise Hold("file_selection_changed")
+            self._fits_review_box = box
+            with box.freeze_notify():
+                self.fits_review_host.append(box)
+
+        self.ui.submit(run, kind="file_research", label=self.fits_review_button.get_label())
 
     def confirm_fits_review(self, selection, publish):
         """Consume a live confirmation before submit creates the next desktop epoch."""
         pending = self._pending_fits
         if self.ui.busy or pending is None or pending[0] is not selection:
             raise Hold("file_selection_changed")
-        self._pending_fits = None
+        invalidated = self._fits_invalidated
+        self.dismiss_fits_review(selection)
         _, review_epoch, stamp = pending
         folder, entry, live = self._fits_row(review_epoch)
-        if stamp != live.stamp or selection.folder is not folder or selection.entry is not entry:
+        if (invalidated.is_set() or stamp != live.stamp
+                or selection.folder is not folder or selection.entry is not entry):
             raise Hold("file_selection_changed")
-        invalidated = self._fits_invalidated
 
         async def run(epoch):
             if epoch != review_epoch + 1 or invalidated.is_set() or self.ui.closing:
@@ -205,13 +292,83 @@ class ChatFiles:
                     controller.check_publication(job, artifact)
                     publish(artifact)
                 finally:
-                    with analysis.lock:
-                        analysis.grants.discard(read)
+                    if ident not in self._fits_results:
+                        with analysis.lock:
+                            analysis.grants.discard(read)
         finally:
             with analysis.lock:
                 analysis.grants.discard(grant)
             if self._active_fits is selection:
                 self._active_fits = None
+
+    def _drop_fits_result(self, ident):
+        from .orbit_card import changing_card, release_focus
+
+        label = self._fits_results.get(ident)
+        if label is not None:
+            analysis = self.ui.analysis
+            with analysis.lock:
+                analysis.grants.discard(("fits_artifact_read", ident))
+            if label.get_text():
+                label.set_text("")
+            # A nested Stop can clear the text during map. The publishing
+            # call will finish unlinking the widget after GTK returns.
+            if getattr(label, "orbit_transition", False):
+                return
+            self._fits_results.pop(ident, None)
+            release_focus(self.ui.win, label)
+            if label.get_parent() is self.fits_output:
+                with changing_card(label):
+                    self.fits_output.remove(label)
+
+    def _show_fits_result(self, selection, artifact):
+        """Only the verified publication callback can supply an artifact for display."""
+        from gi.repository import Pango
+        from .orbit_card import changing_card
+
+        analysis = self.ui.analysis
+        ident, context = artifact.id, analysis.context
+        receipt = json.loads(artifact.receipt_json)
+        median = self.tr("Median pixel value", "Ortanca piksel değeri", "Median der Pixelwerte")
+        counts = self.tr("Finite pixels: %d · Missing: %d", "Sonlu piksel: %d · Eksik: %d",
+                         "Endliche Pixel: %d · Fehlend: %d") % (receipt["finite_pixels"], receipt["missing_pixels"])
+        text = "\n".join((
+            self.tr("Observed · FITS image", "Gözlem · FITS görüntüsü", "Beobachtung · FITS-Bild"),
+            self._fits_source(selection), f"{median}: {receipt['median']} {receipt['unit']}", counts,
+            f"Astropy {receipt['astropy_version']} · NumPy {receipt['numpy_version']}",
+            self.tr("Job", "İş", "Auftrag") + ": " + artifact.task_id,
+            self.tr("Artifact", "Çıktı", "Ergebnis-ID") + ": " + ident))
+        label = self.Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
+                               selectable=True, visible=False)
+        previous = tuple(self._fits_results)
+        self._fits_results[ident] = label
+
+        def check():
+            if (self._active_fits is not selection or self._fits_results.get(ident) is not label
+                    or not analysis.authorized(context, "artifact_read", ident)):
+                raise Hold("analysis_not_authorized")
+
+        def recheck_map(widget):
+            if not analysis.authorized(context, "artifact_read", ident):
+                widget.set_text("")
+
+        label.connect("map", recheck_map)
+        try:
+            check()
+            label.set_text(text)
+            check()
+            with changing_card(label):
+                self.fits_output.append(label)
+            check()
+            with changing_card(label):
+                label.set_visible(True)
+            check()
+            for old in previous:
+                self._drop_fits_result(old)
+            check()
+        except BaseException:
+            self._drop_fits_result(ident)
+            raise
 
     def refresh(self):
         ui = self.ui
@@ -231,6 +388,15 @@ class ChatFiles:
         self.read_button.set_sensitive(ready)
         self.query.set_sensitive(ready)
         self.search_button.set_sensitive(ready and bool(self.query.get_text().strip()))
+        readable = local and self.current("file") and ui.analysis._read_allowed(self.live, FITS_READ_SCOPES)
+        self.fits_selector.set_sensitive(ready and readable)
+        self.fits_review_button.set_sensitive(ready and readable and self._extension() is not None)
+        pending = self._pending_fits
+        if pending is not None and (not readable or ui.closing or pending[1] != ui.session.epoch):
+            self.dismiss_fits_review(pending[0])
+        for ident in tuple(self._fits_results):
+            if not readable or not ui.analysis.authorized(ui.analysis.context, "artifact_read", ident):
+                self._drop_fits_result(ident)
 
     def bind(self, scope):
         ui = self.ui
