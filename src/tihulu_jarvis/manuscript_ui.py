@@ -54,10 +54,14 @@ class _Evidence(NamedTuple):
     check_scope: Callable
     read_allowed: Callable
     owner: object
+    file_check: str | None
 
     @property
     def methods(self):
         return self.number is None and self.sample_number is None and not self.fits_image
+
+    def review_note(self, message):
+        return f"{message}\n{self.file_check}" if self.file_check else message
 
 
 class ManuscriptPage:
@@ -131,10 +135,10 @@ class ManuscriptPage:
         return self._request is request
 
     def select_evidence(self, read_evidence, check_scope, view_number=None, *, owner=None,
-                        read_allowed=lambda: True, sample_number=None, fits_image=False):
+                        read_allowed=lambda: True, sample_number=None, fits_image=False, file_check=None):
         """Pin the live reader; only an explicit preview reads the result."""
         selection = self._selection = _Evidence(view_number, sample_number, fits_image, read_evidence,
-                                                check_scope, read_allowed, owner)
+                                                check_scope, read_allowed, owner, file_check)
         if fits_image:
             message = self.tr("FITS measurement selected. Place the cursor in the source to preview its table.",
                 "FITS ölçümü seçildi. Tablo için imleci kaynak metne yerleştirin.",
@@ -153,7 +157,7 @@ class ManuscriptPage:
                 "%d. görünüm seçildi. Tabloyu önizlemek için imleci kaynak metne yerleştirin.",
                 "Ansicht %d ausgewählt. Für die Tabellenvorschau den Cursor im Quelltext platzieren."
             ) % view_number
-        if self._clear_preview(message):
+        if self._clear_preview(selection.review_note(message)):
             self._set_action(self.methods_action if selection.methods else self.table_action)
         if self._selection is selection:
             self.preview_button.set_sensitive(True)
@@ -384,6 +388,7 @@ class ManuscriptPage:
                 "The diff shows unusual line breaks as <U+…>. The source keeps the original characters.",
                 "Fark görünümü özel satır sonlarını <U+…> ile gösterir. Kaynaktaki karakterler korunur.",
                 "Die Vorschau zeigt besondere Zeilenumbrüche als <U+…>. Die Zeichen im Quelltext bleiben erhalten.")
+        message = selection.review_note(message)
         self.note.set_text(message)
         if not authorized():
             return

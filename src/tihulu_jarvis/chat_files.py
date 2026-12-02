@@ -162,6 +162,7 @@ class _SampleControl(NamedTuple):
     playback: _SamplePlayback
     explain: Callable[[], bool]
     read_record: Callable[[], SavedOrbit]
+    file_check: str
 
 
 class ChatFiles:
@@ -940,12 +941,20 @@ class ChatFiles:
         # The same reader checks the row, the file identity and the live grant
         # before and after the editor publishes a proposal. It never rereads bytes.
         ui.manuscript.select_evidence(read_selected, read_selected, owner=control.scale, sample_number=number,
+            file_check=None if sample_table else control.file_check,
             read_allowed=lambda: self.current("file") and all(self.allowed(self.live, scope) for scope in _SAVED_ORBIT_READ))
         ui.stack.set_visible_child_name("paper")
         ui.manuscript.source.grab_focus()
 
     def _show_saved_samples(self, folder, entry, record, matched, check):
         Gtk = self.Gtk
+        if matched:
+            file_check = self.tr("File matches the supplied SHA-256.", "Dosya, verilen SHA-256 ile eşleşiyor.",
+                                 "Datei stimmt mit dem angegebenen SHA-256 überein.")
+        else:
+            file_check = self.tr("Payload checksum verified. Producer and IDs as recorded; no reference digest supplied.",
+                                 "İçerik sağlama toplamı doğrulandı. Üretici ve kimlikler dosyadan; referans özeti verilmedi.",
+                                 "Inhaltsprüfsumme verifiziert. Erzeuger und IDs laut Datei; kein Vergleichswert angegeben.")
         count = len(record.solution.samples)
         plot = SavedOrbitPlot(record.solution.samples)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -1011,7 +1020,7 @@ class ChatFiles:
             try:
                 read_record()
                 self.ui.manuscript.saved_sample_changed(widget, index + 1)
-                text = self._saved_orbit_text(entry.name, record, matched, index, explain=explain)
+                text = self._saved_orbit_text(entry.name, record, file_check, index, explain=explain)
                 if not explain:
                     try:
                         texture = self.ui.analysis._texture(plot.svg(index))
@@ -1047,24 +1056,17 @@ class ChatFiles:
 
         control = self._sample_control = _SampleControl(
             scale, box, picture, legend, scale.connect("value-changed", select), map_handler, playback,
-            lambda: select(scale, explain=True), read_record)
+            lambda: select(scale, explain=True), read_record, file_check)
         self.preview_scroll.set_min_content_height(self.preview_scroll.get_max_content_height())
         self.orbit_controls.append(box)
         if self._sample_control is control and select(scale):
             self.sample_table_button.set_visible(True)
             self.methods_button.set_visible(True)
 
-    def _saved_orbit_text(self, name, record, matched, index, *, explain=False):
+    def _saved_orbit_text(self, name, record, file_check, index, *, explain=False):
         solution = record.solution
-        if matched:
-            trust = self.tr("File matches the supplied SHA-256.", "Dosya, verilen SHA-256 ile eşleşiyor.",
-                            "Datei stimmt mit dem angegebenen SHA-256 überein.")
-        else:
-            trust = self.tr("Payload checksum verified. Producer and IDs as recorded; no reference digest supplied.",
-                            "İçerik sağlama toplamı doğrulandı. Üretici ve kimlikler dosyadan; referans özeti verilmedi.",
-                            "Inhaltsprüfsumme verifiziert. Erzeuger und IDs laut Datei; kein Vergleichswert angegeben.")
         lines = [self.tr("Saved simulation · read from file", "Kaydedilmiş simülasyon · dosyadan okundu",
-                         "Gespeicherte Simulation · aus Datei gelesen"), name, trust,
+                         "Gespeicherte Simulation · aus Datei gelesen"), name, file_check,
                  self.tr("Sample", "Örnek", "Stützstelle") + f" {index + 1}/{len(solution.samples)} · central-inertial-xy · "
                  + self.tr("normalized units", "normalize birimler", "normierte Einheiten")]
         sample = solution.samples[index]

@@ -1890,11 +1890,21 @@ class FolderFitsReviewTests(DesktopFixture):
             self.assertNotIn(FOLDER_RELIST_NOTICES[self.ui.analysis.language], paper.note.get_text())
         self.assertEqual(path.read_bytes(), raw)
         self.ui.stack.set_visible_child_name("conversation")
-        # A fresh explicit selection is required after expiry.
-        self.text("Reopen the selected orbit result SHA-256: " + hashlib.sha256(raw).hexdigest())
-        self.click(self.view.methods_button)
-        self.click(paper.preview_button)
-        self.ui.stack.set_visible_child_name("conversation")
+        # A fresh reopen selects the same science, with its own file check.
+        source.place_cursor(source.get_iter_at_offset(offset))
+        for suffix, file_check in (
+            ("", "Payload checksum verified. Producer and IDs as recorded; no reference digest supplied."),
+            (" SHA-256: " + hashlib.sha256(raw).hexdigest(), "File matches the supplied SHA-256."),
+        ):
+            self.text("Reopen the selected orbit result" + suffix)
+            self.assertIn(file_check, self.view.preview.get_text().splitlines())
+            self.click(self.view.methods_button)
+            self.assertIn(file_check, paper.note.get_text().splitlines())
+            self.click(paper.preview_button)
+            self.assertIn(file_check, paper.note.get_text().splitlines())
+            current = paper.diff.get_buffer()
+            self.assertEqual(current.get_text(*current.get_bounds(), True), diff)
+            self.ui.stack.set_visible_child_name("conversation")
 
     def _check_sample_widths(self, scale, rows, digest, job, artifact):
         win, panel, preview = self.ui.win, self.view.panel, self.view.preview
