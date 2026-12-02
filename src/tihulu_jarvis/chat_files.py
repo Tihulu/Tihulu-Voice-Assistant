@@ -19,6 +19,7 @@ class ChatFiles:
         self.folder = self.live = self.profile_id = None
         self.previewed = False
         self._fits_invalidated = Event()
+        self._typed_selector = None
         self._pending_fits = self._active_fits = None
         self._fits_review_box = None
         self._fits_results = {}
@@ -134,7 +135,8 @@ class ChatFiles:
         self.refresh()
 
     def _selector_changed(self, *_):
-        self._invalidate_fits()
+        if self.fits_selector.get_text() != self._typed_selector:
+            self._invalidate_fits()
         self.refresh()
 
     def _extension(self):
@@ -150,7 +152,7 @@ class ChatFiles:
 
     def _invalidate_fits(self):
         self._fits_invalidated.set()
-        self._fits_invalidated = Event()
+        invalidated = self._fits_invalidated = Event()
         self._pending_fits = None
         self._remove_fits_review()
         if self._active_fits is not None:
@@ -158,6 +160,7 @@ class ChatFiles:
             with analysis.lock:
                 analysis.grants.discard(("selected_fits_analysis", self._active_fits))
             self._active_fits = None
+        return invalidated
 
     def _fits_row(self, epoch):
         ui = self.ui
@@ -178,8 +181,7 @@ class ChatFiles:
 
     async def prepare_fits_review(self, epoch, extension):
         """Hash the chosen row for the local confirmation; do not grant or run a job."""
-        self._invalidate_fits()
-        invalidated = self._fits_invalidated
+        invalidated = self._invalidate_fits()
         folder, entry, live = self._fits_row(epoch)
 
         def digest(checkpoint):
@@ -207,12 +209,42 @@ class ChatFiles:
         name, version = selection.extension
         return f"{selection.entry.name}\nEXTNAME={name} · EXTVER={version}\nSHA-256: {selection.expected_sha256}"
 
+    def review_from_chat(self, extension, draft):
+        ui = self.ui
+        if self.folder is None or self.entries.get_active_id() is None:
+            ui.set_state("ready", self.tr("Select a file in the chat's local folder first.",
+                "Önce sohbetin yerel klasöründen bir dosya seç.", "Zuerst eine Datei im lokalen Chat-Ordner auswählen."))
+            return False
+        epoch = ui.session.epoch
+        invalidated = self._invalidate_fits()
+        self._fits_row(epoch)
+        name, version = extension
+        value = f"{name}, {version}"
+        if self.fits_selector.get_text() != value:
+            # Swap a prefilled buffer so GTK never presents an intermediate empty
+            # selector. Only our intended selector is exempt from invalidation.
+            buffer = self.Gtk.EntryBuffer.new(value, -1)
+            buffer.set_max_length(self.fits_selector.get_max_length())
+            self._typed_selector = value
+            try:
+                self.fits_selector.set_buffer(buffer)
+            finally:
+                self._typed_selector = None
+        self.fits_options.set_expanded(True)
+        ui.session.check(epoch)
+        if ui.attachment_invalidated or ui.attachment is not None:
+            raise Hold("attachment_context_changed")
+        if (invalidated.is_set() or self._extension() != extension
+                or ui.entry.get_text().strip() != draft):
+            raise Hold("file_selection_changed")
+        return self.request_fits_review()
+
     def request_fits_review(self):
         from gi.repository import Pango
 
         extension = self._extension()
         if extension is None or not self.fits_review_button.get_sensitive() or self.ui.busy:
-            return
+            return False
         invalidated = self._fits_invalidated
 
         async def run(epoch):
@@ -243,6 +275,7 @@ class ChatFiles:
                 self.fits_review_host.append(box)
 
         self.ui.submit(run, kind="file_research", label=self.fits_review_button.get_label())
+        return True
 
     def confirm_fits_review(self, selection, publish):
         """Consume a live confirmation before submit creates the next desktop epoch."""

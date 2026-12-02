@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Explicit user-composer intents for trusted local pickers.
+"""Explicit user-composer intents for trusted local pickers and reviews.
 
 No model-generated proposals, paths, shell commands, implicit execution,
-or fuzzy matching. A match is only a request to present a native picker.
+or fuzzy matching. A match presents a picker or review; it cannot approve it.
 """
+import re
+from dataclasses import dataclass
+
 from .voice.m1 import fold
 
 COMMANDS = {
@@ -27,8 +30,33 @@ COMMANDS = {
 _LOOKUP = {fold(command): action for action, commands in COMMANDS.items()
            for command in commands}
 
+@dataclass(frozen=True)
+class FitsReviewRequest:
+    extension: tuple[str, int]
+
+
+_FITS_SELECTOR = re.compile(r"([A-Za-z][A-Za-z0-9_-]{0,67})[ ]*,[ ]*([+-]?[0-9]{1,20})")
+_FITS_PHRASES = {fold(phrase) for phrase in (
+    "Measure {} in the selected file",
+    "What is the median pixel value of {} in the selected file?",
+    "Seçili dosyadaki {} görüntüsünü ölç",
+    "Seçili dosyadaki {} görüntüsünün ortanca piksel değeri nedir?",
+    "Miss {} in der ausgewählten Datei",
+    "Was ist der Median der Pixelwerte von {} in der ausgewählten Datei?",
+)}
+
 
 def direct(text):
     if not isinstance(text, str) or len(text) > 512:
         return None
-    return _LOOKUP.get(fold(text.strip()).removesuffix(".").strip())
+    text = text.strip().removesuffix(".").strip()
+    action = _LOOKUP.get(fold(text))
+    if action is not None:
+        return action
+    match = _FITS_SELECTOR.search(text)
+    if match is not None:
+        # Fold the natural language only: the file's EXTNAME is an exact identifier.
+        phrase = text[:match.start()] + "{}" + text[match.end():]
+        if fold(phrase) in _FITS_PHRASES:
+            return FitsReviewRequest((match[1], int(match[2])))
+    return None

@@ -4237,6 +4237,12 @@ def create_window(app, loop, bridge=None):
             try:
                 if self.active_profile().based_on_mode != "LOCAL_ONLY":
                     raise Hold("local_task_mode_denied")
+                if isinstance(action, local_actions.FitsReviewRequest):
+                    if self.chat_files.review_from_chat(action.extension, text):
+                        if self.entry.get_text().strip() == text:
+                            self.entry.set_text("")
+                        self.bubble("You", text)
+                    return
             except Hold as exc:
                 self.set_state("ready", str(exc))
                 return

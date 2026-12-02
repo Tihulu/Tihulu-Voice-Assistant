@@ -8,7 +8,7 @@ from threading import Event
 import unittest
 from unittest.mock import patch
 
-from test_desktop import DesktopFixture
+from test_desktop import DesktopFixture, Gio, Gtk
 from tihulu_jarvis import analysis_controller as ac, files, profiles
 from tihulu_jarvis.voice.m1 import Hold
 
@@ -108,6 +108,73 @@ class FolderFitsReviewTests(DesktopFixture):
                 self.click(cancel)
             engine.assert_not_called()
         self.assertFalse(self.ui.analysis.controller._artifacts)
+
+    @unittest.skipUnless(importlib.util.find_spec("astropy") and importlib.util.find_spec("numpy"),
+                         "optional FITS runtime unavailable")
+    def test_typed_question_opens_review_then_displays_only_the_approved_job(self):
+        path = self.write_images()
+        self.ui.entry.set_text("Explore a local folder")
+        self.click(self.ui.send)
+        chooser = self.ui.owned_picker
+        self.assertEqual(chooser.get_action(), Gtk.FileChooserAction.SELECT_FOLDER)
+        chooser.set_file(Gio.File.new_for_path(str(self.root)))
+        self.until(lambda: chooser.get_file() is not None and chooser.get_file().get_path() == str(self.root))
+        chooser.emit("response", Gtk.ResponseType.ACCEPT)
+        self.until(lambda: not self.ui.busy)
+        self.assert_no_failed_turn()
+        self.view.entries.set_active_id("0")
+        self.view.fits_selector.set_text("OLD, 9")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        with patch.object(ac, "inspect_image", wraps=ac.inspect_image) as engine:
+            for number, (version, median) in enumerate(((2, 110.0), (1, 2600.0)), 1):
+                question = f"What is the median pixel value of SCI,{version} in the selected file?"
+                self.ui.entry.set_text(question)
+                self.click(self.ui.send)
+                self.until(lambda: not self.ui.busy)
+                self.assert_no_failed_turn()
+                self.assertEqual(self.ui.entry.get_text(), "")
+                self.assertEqual(self.view.fits_selector.get_text(), f"SCI, {version}")
+                note = self.view.fits_review_host.get_first_child().get_first_child()
+                self.assertTrue(note.get_mapped())
+                for token in ("a.fits", f"EXTVER={version}", digest):
+                    self.assertIn(token, note.get_text())
+                self.assertEqual(engine.call_count, number - 1)
+                self.click(note.get_next_sibling())
+                self.until(lambda: not self.ui.busy)
+                self.assert_no_failed_turn()
+                label = self.view.fits_output.get_first_child()
+                action, ident = next(iter(self.ui.analysis.grants))
+                self.assertEqual(action, "fits_artifact_read")
+                artifact = self.ui.analysis.controller.get(ident)
+                for token in (f"{median} Jy", digest, artifact.task_id, ident):
+                    self.assertIn(token, label.get_text())
+                self.assertTrue(label.get_mapped())
+                self.ui.refresh()
+                self.assertEqual(engine.call_count, number)
+        self.jan.assert_not_called()
+        self.assertEqual(self.ui.session.history, ())
+
+    def test_missing_row_or_reentrant_reselection_never_reviews_a_different_file(self):
+        question = "Measure SCI,2 in the selected file"
+        self.ui.entry.set_text(question)
+        self.click(self.ui.send)
+        self.assertEqual(self.ui.entry.get_text(), question)
+        self.select()
+        self.ui.entry.set_text(question)
+
+        def reselect(*_):
+            self.view.entries.set_active_id("1")
+            self.view.entries.set_active_id("0")
+
+        self.view.fits_options.connect("notify::expanded", reselect)
+        with patch.object(files, "read_reviewed_bytes") as read:
+            self.click(self.ui.send)
+            self.assertFalse(self.ui.busy)
+            read.assert_not_called()
+        self.assertEqual(self.ui.entry.get_text(), question)
+        self.assertIsNone(self.view.fits_review_host.get_first_child())
+        self.assertFalse(self.ui.analysis.controller._artifacts)
+        self.jan.assert_not_called()
 
     @unittest.skipUnless(importlib.util.find_spec("astropy") and importlib.util.find_spec("numpy"),
                          "optional FITS runtime unavailable")

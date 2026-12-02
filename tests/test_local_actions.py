@@ -31,3 +31,17 @@ class LocalActionTests(unittest.TestCase):
                      None, 123, "x" * 513):
             with self.subTest(text=text):
                 self.assertIsNone(local_actions.direct(text))
+
+    def test_exact_fits_requests_preserve_the_case_sensitive_image_name(self):
+        for text in ("Measure Sci_Img, +2 in the selected file.",
+                     "What is the median pixel value of Sci_Img,2 in the selected file?",
+                     "Seçili dosyadaki Sci_Img,2 görüntüsünün ortanca piksel değeri nedir?",
+                     "Miss Sci_Img,2 in der ausgewählten Datei"):
+            with self.subTest(text=text):
+                self.assertEqual(local_actions.direct(text), local_actions.FitsReviewRequest(("Sci_Img", 2)))
+        for text in ('"Measure SCI,2 in the selected file"', "Task: measure SCI,2 in the selected file",
+                     "Measure SCI,2.1 in the selected file", "Measure SCI,1 or SCI,2 in the selected file",
+                     "Measure SCI,2 in /tmp/private.fits", "Measure SCI,2 in the selected file and export it",
+                     "Measure SCI,\n2 in the selected file", "Measure the second science image"):
+            with self.subTest(text=text):
+                self.assertIsNone(local_actions.direct(text))
