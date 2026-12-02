@@ -941,7 +941,7 @@ class ChatFiles:
         # The same reader checks the row, the file identity and the live grant
         # before and after the editor publishes a proposal. It never rereads bytes.
         ui.manuscript.select_evidence(read_selected, read_selected, owner=control.scale, sample_number=number,
-            file_check=None if sample_table else control.file_check,
+            file_check=control.file_check,
             read_allowed=lambda: self.current("file") and all(self.allowed(self.live, scope) for scope in _SAVED_ORBIT_READ))
         ui.stack.set_visible_child_name("paper")
         ui.manuscript.source.grab_focus()

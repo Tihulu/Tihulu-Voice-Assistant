@@ -1518,8 +1518,20 @@ class FolderFitsReviewTests(DesktopFixture):
             for index, (digest, job, artifact, last) in enumerate(receipts):
                 self.view.entries.set_active_id(str(index))
                 self.text(request)
-                self.assertIn("no reference digest supplied", self.view.preview.get_text())
+                recorded = "Payload checksum verified. Producer and IDs as recorded; no reference digest supplied."
+                self.assertIn(recorded, self.view.preview.get_text().splitlines())
+                self.view._sample_control.scale.set_value(129)
+                paper = self.ui.manuscript
+                self.click(self.view.sample_table_button)
+                self.assertIn(recorded, paper.note.get_text().splitlines())
+                self.click(paper.preview_button)
+                self.assertIn(recorded, paper.note.get_text().splitlines())
+                old_table = paper.diff.get_buffer()
+                self.assertIn("Sample 129/257", old_table.get_text(*old_table.get_bounds(), True))
+                self.ui.stack.set_visible_child_name("conversation")
                 self.text(f"{request} SHA-256: {digest}")
+                self.assertEqual(old_table.get_char_count(), 0)
+                self.assertNotIn(recorded, paper.note.get_text())
                 text = self.view.preview.get_text()
                 self.assertTrue(self.view.preview.get_mapped())
                 for value in (digest, job, artifact, "File matches the supplied SHA-256.", "N = 257",
@@ -1748,13 +1760,16 @@ class FolderFitsReviewTests(DesktopFixture):
                     source.get_can_undo(), source.get_can_redo())
 
         original = editor_state()
+        matched = "File matches the supplied SHA-256."
         self.assertTrue(self.view.sample_table_button.get_mapped())
         with patch.object(files, "read_reviewed_bytes") as reread:
             self.click(self.view.sample_table_button)
             self.assertEqual(self.ui.stack.get_visible_child_name(), "paper")
             self.assertEqual(paper.preview_button.get_label(), "Preview table at cursor")
+            self.assertIn(matched, paper.note.get_text().splitlines())
             self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
             self.click(paper.preview_button)
+            self.assertIn(matched, paper.note.get_text().splitlines())
             reread.assert_not_called()
         buf = paper.diff.get_buffer()
         diff = buf.get_text(*buf.get_bounds(), True)
@@ -1815,6 +1830,7 @@ class FolderFitsReviewTests(DesktopFixture):
         finally:
             paper.diff.disconnect(handler)
         self.assertFalse(paper.preview_button.get_sensitive())
+        self.assertNotIn(matched, paper.note.get_text())
         self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
         self.ui.stack.set_visible_child_name("conversation")
         self.click(self.view.sample_table_button)
