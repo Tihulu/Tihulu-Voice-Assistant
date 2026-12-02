@@ -173,6 +173,14 @@ def create_window(app, loop, bridge=None):
         return {"tr":tur, "de":de}.get(lang,en)
 
     def file_review_notice(reason):
+        if reason == "file_changed":
+            return tr(
+                "The selected file changed. Reopen its folder and select the file from the new listing. "
+                "In chat, accepting a new listing clears the current folder results.",
+                "Seçilen dosya değişti. Klasörü yeniden açıp dosyayı yeni listeden seçin. "
+                "Sohbette yeni listeyi kabul etmek mevcut klasör sonuçlarını temizler.",
+                "Die gewählte Datei hat sich geändert. Öffnen Sie den Ordner erneut und wählen Sie die Datei aus der neuen Liste. "
+                "Wenn Sie im Chat eine neue Liste bestätigen, werden die bisherigen Ordnerergebnisse ausgeblendet.")
         if reason in ("csv_selection_changed", "csv_changed_during_read"):
             return tr(
                 "The selected file changed. Choose it again to review the current version.",

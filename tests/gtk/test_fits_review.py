@@ -9,7 +9,7 @@ from threading import Event
 import unittest
 from unittest.mock import patch
 
-from test_desktop import DesktopFixture, Gio, Gtk
+from test_desktop import DesktopFixture, FOLDER_RELIST_NOTICES, Gio, Gtk
 from tihulu_jarvis import analysis_controller as ac, analysis_export, desktop, files, profiles
 from tihulu_jarvis.voice.m1 import Hold
 
@@ -315,7 +315,7 @@ class FolderFitsReviewTests(DesktopFixture):
                 self.assertEqual(self.view.preview.get_text(), "")
             path.write_bytes(ORBIT_INPUT + b"\n")
             self.text(prompt)
-            self.assertEqual(self.ui.status.get_text(), "file_changed")
+            self.assertEqual(self.ui.status.get_text(), FOLDER_RELIST_NOTICES[self.ui.analysis.language])
             self.assertEqual(self.view.preview.get_text(), "")
             reserve.assert_not_called()
             replay.assert_not_called()
@@ -657,6 +657,88 @@ class FolderFitsReviewTests(DesktopFixture):
                 self.assertIn(term, notice)
         self.jan.assert_not_called()
 
+    @unittest.skipUnless(all(importlib.util.find_spec(m) for m in ("astropy", "numpy")),
+                         "optional FITS runtime unavailable")
+    def test_identical_fits_replacement_requires_a_fresh_listing_and_approval(self):
+        path = self.write_images()
+        original = path.read_bytes()
+        digest = hashlib.sha256(original).hexdigest()
+        self._choose_fits_row()
+        folder = self.view.folder
+        ctrl = self.ui.analysis.controller
+
+        def review(version):
+            self.text(f"Measure SCI,{version} in the selected file")
+            self.assert_no_failed_turn()
+            note = self.view.fits_review_host.get_first_child().get_first_child()
+            self.assertIn(f"EXTNAME=SCI · EXTVER={version}", note.get_text())
+            self.assertIn(digest, note.get_text())
+            return note.get_next_sibling()
+
+        def confirm(button):
+            self.click(button)
+            self.until(lambda: not self.ui.busy)
+
+        def counts():
+            return attempts.call_count, engine.call_count, commits.call_count
+
+        with (patch.object(ctrl, "run_job", wraps=ctrl.run_job) as attempts,
+              patch.object(ac, "inspect_image", wraps=ac.inspect_image) as engine,
+              patch.object(ctrl, "_commit_result", wraps=ctrl._commit_result) as commits):
+            confirm(review(1))
+            self.assert_no_failed_turn()
+            first_job, first = commits.call_args.args
+            label = self.view.fits_output.get_first_child()
+            receipt = label.get_text()
+            for value in (digest, first_job.id, first.id, "2600.0 Jy"):
+                self.assertIn(value, receipt)
+
+            stale = review(2)
+            self.assertEqual(counts(), (1, 1, 1))
+            replacement = path.with_suffix(".tmp")
+            replacement.write_bytes(original)
+            replacement.replace(path)
+            self.assertEqual(path.read_bytes(), original)
+            confirm(stale)
+            failed = self.ui.board.rows[-1]
+            self.assertEqual((failed.state, failed.reason), ("failed", "file_changed"))
+            notice = self.ui.status.get_text()
+            self.assertTrue(self.ui.status.get_mapped())
+            self.assertTrue(self.ui.activity_list.get_first_child().get_child().get_text().endswith(notice))
+            self.assertEqual(counts(), (2, 1, 1))
+            self.assertEqual(self.ui.analysis.grants, {("fits_artifact_read", first.id)})
+            self.assertIs(ctrl.get(first.id), first)
+
+            # Repeating the prompt does not refresh the folder or authorize the new entry.
+            self.text("Measure SCI,2 in the selected file")
+            self.assertIsNone(self.view.fits_review_host.get_first_child())
+            self.assertIs(self.view.folder, folder)
+            self.assertEqual(self.ui.status.get_text(), notice)
+            self.assertEqual(label.get_text(), receipt)
+            self._choose_fits_row()
+            self.assertNotEqual(self.view.folder.entries[0].identity, folder.entries[0].identity)
+            self.assertEqual(label.get_text(), "")
+            self.assertFalse(self.ui.analysis.grants)
+            with self.assertRaisesRegex(Hold, "analysis_not_authorized"):
+                ctrl.get(first.id)
+
+            fresh = review(2)
+            stale.emit("clicked")
+            self.assertTrue(fresh.get_mapped())
+            self.assertFalse(self.ui.busy)
+            self.assertEqual(counts(), (2, 1, 1))
+            confirm(fresh)
+            self.assert_no_failed_turn()
+            last_job, last = commits.call_args.args
+            self.assertEqual(len({call.args[0].id for call in attempts.call_args_list}), 3)
+            self.assertNotEqual(first.id, last.id)
+            self.assertEqual(counts(), (3, 2, 2))
+            self.assertEqual(self.ui.analysis.grants, {("fits_artifact_read", last.id)})
+            for value in (digest, last_job.id, last.id, "EXTVER=2", "110.0 Jy"):
+                self.assertIn(value, self.view.fits_output.get_first_child().get_text())
+            self.assertEqual(notice, FOLDER_RELIST_NOTICES[self.ui.analysis.language])
+        self.jan.assert_not_called()
+
     def test_cancel_reselection_stop_and_profile_change_invalidate_old_accept(self):
         self.select()
         reserve = self.ui.analysis.controller.selected_fits_job
@@ -801,7 +883,7 @@ class FolderFitsReviewTests(DesktopFixture):
             replacement.replace(path)
             self.click(current)
             self.until(lambda: not self.ui.busy)
-            self.assertEqual(self.ui.status.get_text(), "file_changed")
+            self.assertEqual(self.ui.status.get_text(), FOLDER_RELIST_NOTICES[self.ui.analysis.language])
             self.assertEqual(slots.call_count, 1)
             engine.assert_not_called()
         self.assertEqual(tuple(analysis.controller._artifacts), artifacts)
@@ -1007,7 +1089,7 @@ class FolderFitsReviewTests(DesktopFixture):
             replacement.replace(path)
             self.click(run)
             self.until(lambda: not self.ui.busy)
-            self.assertEqual(self.ui.status.get_text(), "file_changed")
+            self.assertEqual(self.ui.status.get_text(), FOLDER_RELIST_NOTICES[self.ui.analysis.language])
             engine.assert_not_called()
         self.assertFalse(self.ui.analysis.controller._artifacts)
 
@@ -1372,7 +1454,7 @@ class FolderFitsReviewTests(DesktopFixture):
             replacement.write_bytes(first.read_bytes())
             replacement.replace(first)
             scale.emit("move-slider", Gtk.ScrollType.START)
-            self.assertEqual(self.ui.status.get_text(), "file_changed")
+            self.assertEqual(self.ui.status.get_text(), FOLDER_RELIST_NOTICES[self.ui.analysis.language])
             self.assertIsNone(self.view.orbit_controls.get_first_child())
             self.assertEqual(self.view.preview.get_text(), "")
             self.view.entries.set_active_id("1")
@@ -1386,7 +1468,7 @@ class FolderFitsReviewTests(DesktopFixture):
                 return result
             with patch.object(self.view, "run_worker", side_effect=replace_after_read):
                 self.text(request)
-            self.assertEqual(self.ui.status.get_text(), "file_changed")
+            self.assertEqual(self.ui.status.get_text(), FOLDER_RELIST_NOTICES[self.ui.analysis.language])
             self.assertEqual(self.view.preview.get_text(), "")
             self.assertFalse(controller._artifacts)
             reserve.assert_not_called()

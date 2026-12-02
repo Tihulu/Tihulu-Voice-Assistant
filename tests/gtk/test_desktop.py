@@ -39,6 +39,14 @@ CHANGED_FILE_NOTICES = {
     "tr": "Seçilen dosya değişti. Güncel sürümü gözden geçirmek için dosyayı yeniden seçin.",
     "de": "Die ausgewählte Datei wurde geändert. Wählen Sie sie erneut aus, um die aktuelle Version zu prüfen.",
 }
+FOLDER_RELIST_NOTICES = {
+    "en": "The selected file changed. Reopen its folder and select the file from the new listing. "
+          "In chat, accepting a new listing clears the current folder results.",
+    "tr": "Seçilen dosya değişti. Klasörü yeniden açıp dosyayı yeni listeden seçin. "
+          "Sohbette yeni listeyi kabul etmek mevcut klasör sonuçlarını temizler.",
+    "de": "Die gewählte Datei hat sich geändert. Öffnen Sie den Ordner erneut und wählen Sie die Datei aus der neuen Liste. "
+          "Wenn Sie im Chat eine neue Liste bestätigen, werden die bisherigen Ordnerergebnisse ausgeblendet.",
+}
 
 
 class Backend:
@@ -3946,7 +3954,7 @@ class ChatFilesTests(DesktopFixture):
         path.write_text("REPLACEMENT-CANARY")
         self.click(view.read_button)
         self.until(lambda: not self.ui.busy)
-        self.assertEqual(self.ui.status.get_text(), "file_changed")
+        self.assertEqual(self.ui.status.get_text(), FOLDER_RELIST_NOTICES[self.ui.analysis.language])
         self.assertEqual(view.preview.get_text(), "")
         self.jan.assert_not_called()
 
