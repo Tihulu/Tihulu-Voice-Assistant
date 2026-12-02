@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Explicit user-composer intents for trusted local pickers and reviews.
+"""Explicit user-composer intents for local pickers, reviews and explanations.
 
 No model-generated proposals, paths, shell commands, implicit execution,
-or fuzzy matching. A match presents a picker or review; it cannot approve it.
+or fuzzy matching. Recognizing a request cannot approve an operation.
 """
 import re
 from dataclasses import dataclass
@@ -20,6 +20,11 @@ COMMANDS = {
         "explore a local folder", "list a local folder",
         "yerel klasoru incele", "bir klasoru listele",
         "untersuche einen lokalen ordner", "liste einen lokalen ordner auf",
+    ),
+    "explain_fits_orbit_inputs": (
+        "Simulate two planetary orbits using only the selected FITS image",
+        "Yalnızca seçili FITS görüntüsünü kullanarak iki gezegenin yörüngesini simüle et",
+        "Simuliere die Umlaufbahnen zweier Planeten ausschließlich mit dem ausgewählten FITS-Bild",
     ),
     "discover_audio_models": (
         "find existing audio models", "find local audio models",

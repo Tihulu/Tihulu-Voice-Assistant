@@ -4246,6 +4246,24 @@ def create_window(app, loop, bridge=None):
             except Hold as exc:
                 self.set_state("ready", str(exc))
                 return
+            if action == "explain_fits_orbit_inputs":
+                self.entry.set_text("")
+                self.bubble("You", text)
+                self.bubble("JARVIS", tr(
+                    "FITS pixel values alone do not determine two planetary orbits. "
+                    "Specify the gravity model and its parameters (for example GM for a fixed central mass), "
+                    "each planet’s initial position and velocity at a common epoch, the reference frame and units, "
+                    "and the time interval to simulate. No simulation was started.",
+                    "FITS piksel değerleri tek başına iki gezegenin yörüngesini belirlemeye yetmez. "
+                    "Kütleçekim modelini ve parametrelerini (örneğin sabit bir merkezî kütle için GM), "
+                    "her gezegenin aynı başlangıç anındaki konumunu ve hızını, referans sistemini, birimleri "
+                    "ve simülasyonun kapsayacağı zaman aralığını belirt. Simülasyon başlatılmadı.",
+                    "FITS-Pixelwerte allein bestimmen die Umlaufbahnen zweier Planeten nicht. "
+                    "Gib das Gravitationsmodell und seine Parameter an (etwa GM für eine feste Zentralmasse), "
+                    "die Anfangsposition und Geschwindigkeit jedes Planeten zu einer gemeinsamen Epoche, "
+                    "das Bezugssystem, die Einheiten und den Simulationszeitraum. Es wurde keine Simulation gestartet."))
+                self.set_state("ready")
+                return
             if action == "transcribe_recording":
                 opened = self.transcribe_recording()
             elif action == "discover_audio_models":

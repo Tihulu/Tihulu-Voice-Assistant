@@ -32,6 +32,18 @@ class LocalActionTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(local_actions.direct(text))
 
+    def test_only_explicit_image_only_orbit_requests_get_the_clarification(self):
+        question = "Simulate two planetary orbits using only the selected FITS image"
+        for text in (question + ".",
+                     "Yalnızca seçili FITS görüntüsünü kullanarak iki gezegenin yörüngesini simüle et.",
+                     "Simuliere die Umlaufbahnen zweier Planeten ausschließlich mit dem ausgewählten FITS-Bild."):
+            self.assertEqual(local_actions.direct(text), "explain_fits_orbit_inputs")
+        for text in (f'"{question}"', "Task: " + question, question + " and draft Methods",
+                     "Simulate two planetary orbits using the separate orbit inputs",
+                     "Simulate two planetary orbits", "Explain the phrase: " + question):
+            with self.subTest(text=text):
+                self.assertIsNone(local_actions.direct(text))
+
     def test_exact_fits_requests_preserve_the_case_sensitive_image_name(self):
         for text in ("Measure Sci_Img, +2 in the selected file.",
                      "What is the median pixel value of Sci_Img,2 in the selected file?",

@@ -119,8 +119,7 @@ class FolderFitsReviewTests(DesktopFixture):
     def test_first_typed_question_opens_review_with_an_untouched_selector(self):
         self._check_typed_question(initial_selector=None)
 
-    def _check_typed_question(self, initial_selector):
-        path = self.write_images()
+    def _choose_fits_row(self):
         self.ui.entry.set_text("Explore a local folder")
         self.click(self.ui.send)
         chooser = self.ui.owned_picker
@@ -131,6 +130,10 @@ class FolderFitsReviewTests(DesktopFixture):
         self.until(lambda: not self.ui.busy)
         self.assert_no_failed_turn()
         self.view.entries.set_active_id("0")
+
+    def _check_typed_question(self, initial_selector):
+        path = self.write_images()
+        self._choose_fits_row()
         self.assertEqual(self.view.fits_selector.get_text(), "")
         self.assertFalse(self.view.fits_review_button.get_sensitive())
         if initial_selector is not None:
@@ -167,6 +170,70 @@ class FolderFitsReviewTests(DesktopFixture):
                 self.ui.refresh()
                 self.assertEqual((reserve.call_count, engine.call_count), (number, number))
         self.jan.assert_not_called()
+        self.assertEqual(self.ui.session.history, ())
+
+    @unittest.skipUnless(importlib.util.find_spec("astropy") and importlib.util.find_spec("numpy"),
+                         "optional FITS runtime unavailable")
+    def test_image_only_orbit_request_keeps_the_receipt_under_its_original_grant(self):
+        path = self.write_images()
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        self._choose_fits_row()
+        self.text("Measure SCI,2 in the selected file")
+        note = self.view.fits_review_host.get_first_child().get_first_child()
+        self.click(note.get_next_sibling())
+        self.until(lambda: not self.ui.busy)
+        self.assert_no_failed_turn()
+        analysis = self.ui.analysis
+        ((action, ident),) = analysis.grants
+        self.assertEqual(action, "fits_artifact_read")
+        artifact = analysis.controller.get(ident)
+        label = self.view.fits_output.get_first_child()
+        original = label.get_text()
+        markers = (path.name, digest, artifact.task_id, ident, "110.0 Jy")
+        for marker in markers:
+            self.assertIn(marker, original)
+
+        calls = []
+        for owner, method in ((self.ui, "submit"), (analysis.controller, "_job_scope"),
+                              (files, "read_reviewed_bytes"), (ac, "read_reviewed_bytes"),
+                              (ac, "inspect_image"), (analysis, "_view_orbit")):
+            calls.append(self.stack.enter_context(patch.object(owner, method, wraps=getattr(owner, method))))
+        prompt = "Simulate two planetary orbits using only the selected FITS image."
+        self.text(prompt)
+        user, reply = self.bubbles()[-2:]
+        self.assertEqual(user, "You\n" + prompt)
+        self.assertTrue(reply.startswith("JARVIS\n"))
+        terms = self.view.tr(
+            ("pixel values", "gravity model", "position and velocity", "common epoch",
+             "reference frame", "units", "time interval"),
+            ("piksel değerleri", "Kütleçekim", "konumunu ve hızını", "başlangıç anı",
+             "referans sistemi", "birimleri", "zaman aralığı"),
+            ("Pixelwerte", "Gravitationsmodell", "Anfangsposition", "Geschwindigkeit",
+             "Epoche", "Bezugssystem", "Einheiten", "Simulationszeitraum"))
+        for term in terms:
+            self.assertIn(term, reply)
+        self.assertEqual(self.ui.entry.get_text(), "")
+        self.assertIs(self.view.fits_output.get_first_child(), label)
+        self.assertTrue(label.get_mapped())
+        self.assertEqual(label.get_text(), original)
+
+        self.view.entries.set_active_id("1")
+        with analysis.lock:
+            analysis.grants.discard(("fits_artifact_read", ident))
+        before = self.bubbles()
+        self.text(prompt)
+        self.assertEqual(self.bubbles(), before + [user, reply])
+        self.assertIsNone(self.view.fits_output.get_first_child())
+        self.assertEqual(label.get_text(), "")
+        transcript = "\n".join(self.bubbles())
+        for marker in markers:
+            self.assertNotIn(marker, transcript)
+        for call in calls:
+            call.assert_not_called()
+        self.assertEqual(tuple(analysis.controller._artifacts), (ident,))
+        self.assertIsNone(analysis.orbit_card)
+        self.jan.assert_not_called()
+        self.assertFalse(self.backend.requests)
         self.assertEqual(self.ui.session.history, ())
 
     def test_missing_row_or_reentrant_reselection_never_reviews_a_different_file(self):
