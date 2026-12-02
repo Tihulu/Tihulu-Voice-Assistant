@@ -104,7 +104,10 @@ class FolderFitsReviewTests(DesktopFixture):
                     self.view.entries.set_active_id("1")
                     self.view.entries.set_active_id("0")
                 else:
+                    self.assertTrue(self.view.fits_selector.grab_focus())
+                    focus = self.ui.win.get_focus()
                     self.view.fits_selector.set_text("SCI,1")
+                    self.assertIs(self.ui.win.get_focus(), focus)
                 self.assertIsNone(self.view.fits_review_host.get_first_child())
                 _, current, cancel = self.open_review("SCI,2")
                 stale.emit("clicked")
@@ -780,7 +783,7 @@ class FolderFitsReviewTests(DesktopFixture):
                    and self.view.panel.get_width() == viewport.get_width())
 
         def tab_to(widget):
-            for _ in range(12):
+            for _ in range(32):
                 if win.get_focus() is widget:
                     break
                 self.assertTrue(win.child_focus(Gtk.DirectionType.TAB_FORWARD))
@@ -793,12 +796,20 @@ class FolderFitsReviewTests(DesktopFixture):
         self.assertIn(digest, note.get_text())
         accept = note.get_next_sibling()
         tab_to(accept)
+        focus_at_removal = []
+
+        def check_focus(widget, _property):
+            # The next Tab must not start inside the detached review.
+            if widget.get_root() is None:
+                focus_at_removal.append(win.get_focus() is widget)
+
+        accept.connect("notify::root", check_focus)
         with patch.object(ac, "inspect_image", wraps=ac.inspect_image) as engine:
             self.assertTrue(accept.activate())
             self.until(lambda: self.view.fits_output.get_first_child() is not None and not self.ui.busy)
             self.assert_no_failed_turn()
+            self.assertEqual(focus_at_removal, [False])
             label = self.view.fits_output.get_first_child()
-            self.assertTrue(self.view.fits_selector.grab_focus())
             tab_to(label)
             ink, _ = label.get_layout().get_pixel_extents()
             x, _ = label.translate_coordinates(viewport, *label.get_layout_offsets())

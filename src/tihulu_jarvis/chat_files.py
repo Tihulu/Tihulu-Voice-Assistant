@@ -314,8 +314,13 @@ class ChatFiles:
         return None
 
     def _remove_fits_review(self):
+        from .orbit_card import release_focus
+
         box, self._fits_review_box = self._fits_review_box, None
-        if box is not None and box.get_parent() is self.fits_review_host:
+        if box is None:
+            return
+        release_focus(self.ui.win, box)
+        if box.get_parent() is self.fits_review_host:
             self.fits_review_host.remove(box)
 
     def _invalidate_fits(self):
