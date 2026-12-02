@@ -5,6 +5,7 @@ from decimal import Decimal
 from xml.etree import ElementTree
 
 from tihulu_jarvis import orbit_trajectory as orbit
+from tihulu_jarvis.orbit_engine import OrbitSample
 from tihulu_jarvis.voice.m1 import Hold
 
 HEADER = b"step,time,x,y\n"
@@ -17,6 +18,28 @@ def chart_points(samples):
 
 
 class OrbitTrajectoryTests(unittest.TestCase):
+    def test_saved_bodies_share_axes_and_mark_the_same_sample(self):
+        samples = [OrbitSample(float(i), ((x, y, 0., 0.), (4*x, 4*y, 0., 0.)))
+                   for i, (x, y) in enumerate(((1., 0.), (0., 1.), (-1., 0.), (0., -1.)))]
+        svg = ElementTree.fromstring(orbit.SavedOrbitPlot(samples).svg(1))
+        lines = svg.findall("{*}polyline")
+        self.assertEqual(len(lines), 2)
+        for line, radius in zip(lines, (27.5, 110.)):
+            actual = [tuple(map(float, s.split(","))) for s in line.get("points").split()]
+            self.assertEqual(actual, [(160 + radius, 132), (160, 132 - radius),
+                                      (160 - radius, 132), (160, 132 + radius)])
+        dot = svg.find("{*}circle")
+        square = svg.findall("{*}rect")[-1]
+        self.assertEqual((float(dot.get("cx")), float(dot.get("cy"))), (160, 104.5))
+        self.assertEqual((float(square.get("x")) + 4, float(square.get("y")) + 4), (160, 22))
+
+    def test_saved_projection_handles_opposite_float_extrema_and_subnormals(self):
+        for edge in (1.79e308, 5e-324):
+            sample = OrbitSample(0., ((edge, -edge, 0., 0.), (-edge, edge, 0., 0.)))
+            svg = ElementTree.fromstring(orbit.SavedOrbitPlot([sample]).svg(0))
+            self.assertEqual([line.get("points") for line in svg.findall("{*}polyline")],
+                             ["270.000,242.000", "50.000,22.000"])
+
     def test_exact_schema_fortran_spelling_and_irregular_final_interval(self):
         steps = [*range(0, 6201, 100), 6283]
         # Synthetic coordinates, not reference-solver output.

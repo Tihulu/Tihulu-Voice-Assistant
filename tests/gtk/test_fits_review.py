@@ -819,9 +819,13 @@ class FolderFitsReviewTests(DesktopFixture):
                     self.view.preview.disconnect(handler)
                 self.assertIn("Sample 131/257", self.view.preview.get_text())
                 self.assertNotIn(heading, self.view.preview.get_text())
+                old_picture = scale.get_parent().get_first_child()
+                self.assertIn("131/257", old_picture.get_alternative_text())
                 self._check_methods_proposal(path, expires)
                 previous_scale = scale
                 self.view.entries.set_active_id(str(1 - index))
+                self.assertIsNone(old_picture.get_paintable())
+                self.assertFalse(old_picture.get_alternative_text())
                 self.assertFalse(self.ui.manuscript.preview_button.get_sensitive())
                 self.assertEqual(self.ui.manuscript.diff.get_buffer().get_char_count(), 0)
                 scale.set_value(4)
@@ -867,8 +871,11 @@ class FolderFitsReviewTests(DesktopFixture):
                 self.view.preview.disconnect(handler)
             self.text(request)
             scale = self.view.orbit_controls.get_first_child().get_last_child()
+            picture = scale.get_parent().get_first_child()
             with patch.object(self.ui.store._clock, "now", return_value=expires + 1):
                 scale.emit("move-slider", Gtk.ScrollType.START)
+                self.assertIsNone(picture.get_paintable())
+                self.assertFalse(picture.get_alternative_text())
                 self.assertIsNone(self.view.orbit_controls.get_first_child())
                 self.assertEqual(self.view.preview.get_text(), "")
                 self.assertEqual(self.view.preview_scroll.get_min_content_height(), 48)
@@ -1028,6 +1035,12 @@ class FolderFitsReviewTests(DesktopFixture):
                 self.assertEqual(scale.get_value(), index + 1)
                 time, *states = rows[index]
                 text = self.view.preview.get_text()
+                picture = scale.get_parent().get_first_child()
+                self.assertTrue(picture.get_mapped())
+                self.assertEqual(picture.get_content_fit(), Gtk.ContentFit.CONTAIN)
+                self.assertEqual((picture.get_paintable().get_width(), picture.get_paintable().get_height()), (300, 280))
+                for value in (digest, job, artifact, f"t = {time} · {index + 1}/257", "equal scale"):
+                    self.assertIn(value, picture.get_alternative_text())
                 for value in (digest, job, artifact, f"Sample {index + 1}/257", "central-inertial-xy", "normalized units"):
                     self.assertIn(value, text)
                 for i, state in enumerate(states, 1):

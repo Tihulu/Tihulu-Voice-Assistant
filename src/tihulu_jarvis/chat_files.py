@@ -13,6 +13,7 @@ from .analysis_controller import FitsSelection
 from .analysis_ui import FITS_READ_SCOPES, ORBIT_RUN_SCOPES
 from .orbit_model import ORBIT_READ_SCOPES, OrbitReview, parse_model
 from .orbit_record import SavedOrbit, read_saved_orbit
+from .orbit_trajectory import SavedOrbitPlot
 from .owned_wait import finish_owned
 from .voice.m1 import Hold
 
@@ -24,7 +25,10 @@ _SAVED_ORBIT_READ = (*ORBIT_READ_SCOPES, ("orbit_result",), ("folder", "file", "
 class _SampleControl(NamedTuple):
     scale: object
     box: object
+    picture: object
+    legend: object
     handler: int
+    map_handler: int
     explain: Callable[[], bool]
     read_record: Callable[[], SavedOrbit]
 
@@ -691,6 +695,10 @@ class ChatFiles:
         control, self._sample_control = self._sample_control, None
         if control is not None:
             control.scale.disconnect(control.handler)
+            control.picture.disconnect(control.map_handler)
+            control.picture.set_paintable(None)
+            control.picture.set_alternative_text("")
+            control.legend.set_text("")
             self.methods_button.set_visible(False)
             self.ui.manuscript.clear_evidence(owner=control.scale, read_access_lost=read_access_lost)
             self.preview_scroll.set_min_content_height(48)
@@ -727,7 +735,19 @@ class ChatFiles:
     def _show_saved_samples(self, folder, entry, record, matched, check):
         Gtk = self.Gtk
         count = len(record.solution.samples)
+        plot = SavedOrbitPlot(record.solution.samples)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        picture = Gtk.Picture(halign=Gtk.Align.CENTER)
+        picture.set_content_fit(Gtk.ContentFit.CONTAIN)
+        legend = Gtk.Label(xalign=0, wrap=True)
+        axes = self.tr("Normalized position: x right, y up, equal scale. Body 1: solid line and circle. "
+                       "Body 2: dashed line and square.",
+                       "Normalize konum: x sağa, y yukarı; ölçekler eşit. Cisim 1: düz çizgi ve daire. "
+                       "Cisim 2: kesikli çizgi ve kare.",
+                       "Normierte Position: x nach rechts, y nach oben, gleicher Maßstab. Körper 1: durchgezogene "
+                       "Linie und Kreis. Körper 2: gestrichelte Linie und Quadrat.")
+        box.append(picture)
+        box.append(legend)
         caption = self.tr("_Sample", "_Örnek", "_Stützstelle")
         label = Gtk.Label(xalign=0, wrap=True, use_underline=True, label=f"{caption} (1–{count})")
         scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, count, 1)
@@ -745,6 +765,16 @@ class ChatFiles:
             files.check_reviewed_entry(folder, entry, checkpoint=check)
             return record
 
+        def recheck_map(widget):
+            try:
+                read_record()
+            except Hold:
+                widget.set_paintable(None)
+                widget.set_alternative_text("")
+                legend.set_text("")
+
+        map_handler = picture.connect("map", recheck_map)
+
         def select(widget, *, explain=False):
             current = self._sample_control
             if current is None or current.scale is not widget:
@@ -753,31 +783,46 @@ class ChatFiles:
             try:
                 read_record()
                 text = self._saved_orbit_text(entry.name, record, matched, index, explain=explain)
+                if not explain:
+                    try:
+                        texture = self.ui.analysis._texture(plot.svg(index))
+                    except Hold:  # Keep the numerical readback usable without the SVG loader.
+                        texture = None
+                    description = axes + f"\nt = {record.solution.samples[index].time} · {index + 1}/{count}"
+                    alternative = f"{description}\n{record.job_id} · {record.artifact_id} · SHA-256: {record.file_sha256}"
+                    read_record()
                 if self._sample_control is not current or index != int(widget.get_value()) - 1:
                     return False
-                self.preview.set_text(text)
+                # Publish one sample before GTK notifications can select another.
+                with picture.freeze_notify(), legend.freeze_notify(), self.preview.freeze_notify():
+                    if not explain:
+                        picture.set_paintable(texture)
+                        picture.set_alternative_text(alternative if texture is not None else "")
+                        legend.set_text(description if texture is not None else self.tr(
+                            "Plot unavailable. Positions are listed above.", "Grafik kullanılamıyor. Konumlar yukarıda.",
+                            "Grafik nicht verfügbar. Die Positionen stehen oben."))
+                    self.preview.set_text(text)
                 if self._sample_control is not current or index != int(widget.get_value()) - 1:
                     return False
+                read_record()
                 if explain:
-                    # GTK text notifications can revoke access during publication.
-                    files.check_reviewed_entry(folder, entry, checkpoint=check)
                     if self.preview.get_text() != text:
                         return False
                     self.preview_scroll.get_vadjustment().set_value(0)
             except Hold as exc:
                 if self._sample_control is current:
-                    self._drop_saved_samples()
+                    self._drop_saved_samples(read_access_lost=True)
                     self.ui.set_state("ready", str(exc))
                 return False
             return True
 
         control = self._sample_control = _SampleControl(
-            scale, box, scale.connect("value-changed", select), lambda: select(scale, explain=True), read_record)
+            scale, box, picture, legend, scale.connect("value-changed", select), map_handler,
+            lambda: select(scale, explain=True), read_record)
         self.preview_scroll.set_min_content_height(self.preview_scroll.get_max_content_height())
         self.orbit_controls.append(box)
-        if self._sample_control is control:
+        if self._sample_control is control and select(scale):
             self.methods_button.set_visible(True)
-            self.preview.set_text(self._saved_orbit_text(entry.name, record, matched, count - 1))
 
     def _saved_orbit_text(self, name, record, matched, index, *, explain=False):
         solution = record.solution

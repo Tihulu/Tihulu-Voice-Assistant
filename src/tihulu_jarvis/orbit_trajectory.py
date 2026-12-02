@@ -68,10 +68,9 @@ def parse_trajectory(data, *, cancelled=lambda: False):
     return tuple(samples)
 
 
-def trajectory_svg(samples, *, cancelled=lambda: False):
+def _project(positions, cancelled):
     """Center both axes in a square, with one common position unit per pixel."""
-    xs = [x for _, _, x, _ in samples]
-    ys = [y for _, _, _, y in samples]
+    xs, ys = zip(*positions)
     xmin, xmax, ymin, ymax = min(xs), max(xs), min(ys), max(ys)
     # Even the difference between opposite extrema, or between two nearby
     # 64-digit measurements, is exact over the admitted decimal range.
@@ -82,22 +81,67 @@ def trajectory_svg(samples, *, cancelled=lambda: False):
     x_start = 50 + 110 * (1 - float(display.divide(width, span)))
     y_start = 242 - 110 * (1 - float(display.divide(height, span)))
     coordinates = []
-    for _, _, x, y in samples:
+    for x, y in positions:
         if cancelled():
             raise Hold("analysis_cancelled")
         px = x_start + 220 * float(display.divide(exact.subtract(x, xmin), span))
         py = y_start - 220 * float(display.divide(exact.subtract(y, ymin), span))
-        coordinates.append(f"{px:.3f},{py:.3f}")
-    marks = []
-    for position in (coordinates[0], coordinates[-1]):
-        x, y = position.split(",")
-        marks.append(f'<circle cx="{x}" cy="{y}" r="2.5" fill="#2563eb"/>')
+        coordinates.append((px, py))
+    return coordinates
+
+
+def _points(coordinates):
+    return " ".join(f"{x:.3f},{y:.3f}" for x, y in coordinates)
+
+
+def _chart(content):
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="280" viewBox="0 0 300 280">'
         '<rect width="300" height="280" fill="white"/>'
         '<path d="M136 256h40l-7-4m7 4-7 4 M32 152v-40l-4 7m4-7 4 7" fill="none" stroke="#374151"/>'
         '<g font-family="sans-serif" font-size="14" fill="#111827">'
         '<text x="183" y="260">x</text><text x="28" y="104">y</text></g>'
-        f'<polyline points="{" ".join(coordinates)}" fill="none" stroke="#2563eb" stroke-width="2"/>'
-        + "".join(marks) + "</svg>"
+        + content + "</svg>"
     ).encode("ascii")
+
+
+def trajectory_svg(samples, *, cancelled=lambda: False):
+    coordinates = _project([(x, y) for _, _, x, y in samples], cancelled)
+    line = f'<polyline points="{_points(coordinates)}" fill="none" stroke="#2563eb" stroke-width="2"/>'
+    marks = [f'<circle cx="{x:.3f}" cy="{y:.3f}" r="2.5" fill="#2563eb"/>'
+             for x, y in (coordinates[0], coordinates[-1])]
+    return _chart(line + "".join(marks))
+
+
+class SavedOrbitPlot:
+    """Project the verified whole run once; only the two markers vary on scrub."""
+
+    def __init__(self, samples):
+        positions = [(Decimal.from_float(sample.states[body][0]), Decimal.from_float(sample.states[body][1]))
+                     for body in (0, 1) for sample in samples]
+        extent = max(max(x.copy_abs(), y.copy_abs()) for x, y in positions) or Decimal(1)
+        lo = extent.copy_negate()
+        # Fit both tracks about the model's fixed center, also for one-sided
+        # trajectories. Decimal subtraction avoids overflowing on opposite extrema.
+        coordinates = _project([*positions, (lo, lo), (extent, extent)], lambda: False)
+        count = len(samples)
+        self.first = coordinates[:count]
+        self.second = coordinates[count:2 * count]
+        limit = f"{float(extent):.4g}"
+        self.paths = (
+            '<path d="M50 132h220 M160 22v220" fill="none" stroke="#9ca3af"/>'
+            '<g font-family="sans-serif" font-size="11" fill="#374151">'
+            f'<text x="164" y="18">{limit}</text><text x="270" y="147" text-anchor="end">{limit}</text>'
+            '<text x="162" y="146">0</text></g>'
+            f'<polyline points="{_points(self.first)}" fill="none" stroke="#2563eb" stroke-width="2"/>'
+            f'<polyline points="{_points(self.second)}" fill="none" stroke="#9a3412" '
+            'stroke-width="2" stroke-dasharray="5 3"/>'
+        )
+
+    def svg(self, index):
+        x1, y1 = self.first[index]
+        x2, y2 = self.second[index]
+        return _chart(self.paths +
+            f'<circle cx="{x1:.3f}" cy="{y1:.3f}" r="3" fill="#2563eb"/>' +
+            f'<rect x="{x2 - 4:.3f}" y="{y2 - 4:.3f}" width="8" height="8" fill="none" '
+            'stroke="#9a3412" stroke-width="2"/>')
