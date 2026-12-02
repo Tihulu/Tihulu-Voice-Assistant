@@ -12,7 +12,7 @@ from . import files, local_actions, profiles
 from .analysis_controller import FitsSelection
 from .analysis_ui import FITS_READ_SCOPES, ORBIT_RUN_SCOPES
 from .orbit_model import ORBIT_READ_SCOPES, OrbitReview, parse_model
-from .orbit_record import read_saved_orbit
+from .orbit_record import SavedOrbit, read_saved_orbit
 from .owned_wait import finish_owned
 from .voice.m1 import Hold
 
@@ -26,6 +26,7 @@ class _SampleControl(NamedTuple):
     box: object
     handler: int
     explain: Callable[[], bool]
+    read_record: Callable[[], SavedOrbit]
 
 
 class ChatFiles:
@@ -75,6 +76,10 @@ class ChatFiles:
         self.panel.append(preview_scroll)
         self.orbit_controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.panel.append(self.orbit_controls)
+        self.methods_button = ui.button(self.panel, tr("Review simulation Methods in Paper Studio",
+            "Simülasyon yöntemlerini Makale Stüdyosu’nda incele",
+            "Simulationsmethoden im Manuskriptstudio prüfen"), self.review_saved_methods)
+        self.methods_button.set_visible(False)
         search_row = Gtk.Box(spacing=6)
         self.panel.append(search_row)
         self.query = Gtk.Entry(hexpand=True, max_length=files.MAX_QUERY,
@@ -475,9 +480,10 @@ class ChatFiles:
             self._orbit_save.set_sensitive(idle)
         if self._sample_control is not None:
             if self._preview_scopes != _SAVED_ORBIT_READ or ui.closing:
-                self._drop_saved_samples()
+                self._drop_saved_samples(read_access_lost=not ui.closing)
             else:
                 self._sample_control.scale.set_sensitive(idle)
+                self.methods_button.set_sensitive(idle)
         if self._orbit_approval is not None:
             reserve, execute, review, epoch, _ = self._orbit_approval
             if (self._preview_scopes != ORBIT_READ_SCOPES or epoch != ui.session.epoch
@@ -681,10 +687,12 @@ class ChatFiles:
         ui.submit(run, kind="file_research", label=label)
         return True
 
-    def _drop_saved_samples(self):
+    def _drop_saved_samples(self, *, read_access_lost=False):
         control, self._sample_control = self._sample_control, None
         if control is not None:
             control.scale.disconnect(control.handler)
+            self.methods_button.set_visible(False)
+            self.ui.manuscript.clear_evidence(owner=control.scale, read_access_lost=read_access_lost)
             self.preview_scroll.set_min_content_height(48)
             if control.box.get_parent() is self.orbit_controls:
                 self.orbit_controls.remove(control.box)
@@ -698,6 +706,23 @@ class ChatFiles:
                                "Önce kaydedilmiş bir yörünge sonucunu yeniden açıp bir örnek seçin.",
                                "Zuerst ein gespeichertes Bahnergebnis öffnen und eine Stützstelle auswählen."))
         return control.explain()
+
+    def review_saved_methods(self):
+        ui, control = self.ui, self._sample_control
+        if control is None or ui.busy or ui.closing or ui.owned_picker is not None or ui.analysis.dialog is not None:
+            return
+        try:
+            control.read_record()
+        except Hold as exc:
+            self._drop_saved_samples(read_access_lost=True)
+            ui.set_state("ready", str(exc))
+            return
+        # The same reader checks the row, the file identity and the live grant
+        # before and after the editor publishes a proposal. It never rereads bytes.
+        ui.manuscript.select_evidence(control.read_record, control.read_record, owner=control.scale,
+            read_allowed=lambda: self.current("file") and all(self.allowed(self.live, scope) for scope in _SAVED_ORBIT_READ))
+        ui.stack.set_visible_child_name("paper")
+        ui.manuscript.source.grab_focus()
 
     def _show_saved_samples(self, folder, entry, record, matched, check):
         Gtk = self.Gtk
@@ -714,13 +739,19 @@ class ChatFiles:
         box.append(label)
         box.append(scale)
 
+        def read_record():
+            if self._sample_control is None or self._sample_control.scale is not scale:
+                raise Hold("file_selection_changed")
+            files.check_reviewed_entry(folder, entry, checkpoint=check)
+            return record
+
         def select(widget, *, explain=False):
             current = self._sample_control
             if current is None or current.scale is not widget:
                 return False
             index = int(widget.get_value()) - 1
             try:
-                files.check_reviewed_entry(folder, entry, checkpoint=check)
+                read_record()
                 text = self._saved_orbit_text(entry.name, record, matched, index, explain=explain)
                 if self._sample_control is not current or index != int(widget.get_value()) - 1:
                     return False
@@ -741,10 +772,11 @@ class ChatFiles:
             return True
 
         control = self._sample_control = _SampleControl(
-            scale, box, scale.connect("value-changed", select), lambda: select(scale, explain=True))
+            scale, box, scale.connect("value-changed", select), lambda: select(scale, explain=True), read_record)
         self.preview_scroll.set_min_content_height(self.preview_scroll.get_max_content_height())
         self.orbit_controls.append(box)
         if self._sample_control is control:
+            self.methods_button.set_visible(True)
             self.preview.set_text(self._saved_orbit_text(entry.name, record, matched, count - 1))
 
     def _saved_orbit_text(self, name, record, matched, index, *, explain=False):

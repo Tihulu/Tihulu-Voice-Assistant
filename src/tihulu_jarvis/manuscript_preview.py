@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""In-memory source proposals for a controller-verified local measurement view."""
+"""In-memory source proposals for locally reviewed measurements and simulations."""
 import hashlib
 import io
 import re
@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from .analysis_controller import MeasurementOutput, PaperEvidence
 from .analysis_export import encode
+from .orbit_record import SavedOrbit
 from .temperature_engine import MAX_ROWS, NUMBER
 from .voice.m1 import Hold
 
@@ -21,7 +22,7 @@ _DISPLAY_BREAKS = {
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class TablePreview:
+class SourcePreview:
     """Exact proposed manuscript bytes and their provenance; confers no authority."""
     revision: int
     offset: int
@@ -29,6 +30,10 @@ class TablePreview:
     after_sha256: str
     replacement_bytes: bytes
     diff: str
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class TablePreview(SourcePreview):
     original_id: str
     original_task_id: str
     selected_id: str
@@ -112,7 +117,7 @@ def _source_diff(number, old_line, new_text):
     return "".join(chunks)
 
 
-def _stage(source, offset, table_lines):
+def _stage(source, offset, lines):
     # A cursor between CR and LF can retain both original halves: the
     # inserted bytes there are LF + table + CR. This is equivalent to
     # inserting a whole CRLF-terminated table just after that boundary.
@@ -132,31 +137,24 @@ def _stage(source, offset, table_lines):
     else:
         newline = source[start - 1:start] or "\n"
 
-    table = newline.join(table_lines)
+    block = newline.join(lines)
     if offset == start:
         # Prepend whole rows; at EOF keep the manuscript's final newline.
-        insertion = table + (newline if source else "")
+        insertion = block + (newline if source else "")
         diff = _source_diff(number, "", insertion)
     elif end and offset == end.start():
         # The line to the left retains its original terminator.
-        insertion = newline + table
-        diff = _source_diff(number + 1, "", table + newline)
+        insertion = newline + block
+        diff = _source_diff(number + 1, "", block + newline)
     else:
         line_end = end.end() if end else len(source)
-        insertion = newline + table + (newline if offset < len(source) else "")
+        insertion = newline + block + (newline if offset < len(source) else "")
         diff = _source_diff(number, source[start:line_end],
                             source[start:offset] + insertion + source[offset:line_end])
     return (source[:offset] + insertion + source[offset:]).encode("utf-8"), diff
 
 
-def make_table_preview(evidence: PaperEvidence, source: str, offset: int,
-                       revision: int) -> TablePreview:
-    """Stage a table at a Unicode character offset; never change the draft.
-
-    The caller obtains evidence from AnalysisController.paper_evidence and
-    owns live access checks. Digests refer to exact bytes, without newline or
-    Unicode normalization. The diff is plain display text, not an apply API.
-    """
+def _source_bytes(source, offset, revision):
     size_reason = f"manuscript_limit_source_to_{MAX_SOURCE_BYTES}_utf8_bytes"
     if type(source) is not str:
         raise Hold("manuscript_use_utf8_text")
@@ -174,7 +172,13 @@ def make_table_preview(evidence: PaperEvidence, source: str, offset: int,
         raise Hold("manuscript_use_utf8_text") from None
     if len(base) > MAX_SOURCE_BYTES:
         raise Hold(size_reason)
+    return base
 
+
+def make_table_preview(evidence: PaperEvidence, source: str, offset: int,
+                       revision: int) -> TablePreview:
+    """Stage a table at a Unicode character offset; never change the draft."""
+    base = _source_bytes(source, offset, revision)
     lines, row_count = _measurement_table(evidence)
     staged, diff = _stage(source, offset, lines)
     original, selected, parent = evidence.original, evidence.selected, evidence.direct_parent
@@ -187,3 +191,39 @@ def make_table_preview(evidence: PaperEvidence, source: str, offset: int,
         input_sha256=original.series.input_sha256, data_sha256=evidence.data_sha256,
         selected_svg_sha256=selected.svg_sha256, row_count=row_count,
     )
+
+
+def make_orbit_methods_preview(record: SavedOrbit, source: str, offset: int,
+                               revision: int) -> SourcePreview:
+    """Describe the read-verified whole run, independently of the sample slider."""
+    base = _source_bytes(source, offset, revision)
+    solution = record.solution
+    inputs = solution.model.declared_inputs()
+    settings = solution.settings
+    coarse, fine = settings.max_steps
+    coarse_calls, fine_calls = solution.rhs_evaluations
+    states = ["(" + ", ".join(values) + ")" for values in inputs["states"]]
+    # Validated version strings can contain LaTeX's subscript character.
+    scipy = solution.scipy_version.replace("_", r"\_")
+    numpy = solution.numpy_version.replace("_", r"\_")
+    lines = [
+        r"\paragraph{Orbit simulation}",
+        f"The saved {inputs['model']} simulation followed two noninteracting test particles "
+        f"in the {inputs['frame']} frame, in {inputs['units']} units with $\\mu={inputs['mu']}$. "
+        f"Integration covered time {inputs['epoch']} to {inputs['end_time']}. "
+        f"The initial states $(x,y,v_x,v_y)$ were {states[0]} and {states[1]}, respectively.",
+        f"The recorded solver was {settings.method} (SciPy {scipy}, NumPy {numpy}, float64). "
+        f"The coarse and fine runs used maximum steps {coarse} and {fine}, respectively, "
+        f"both with relative tolerance {settings.rtol} and absolute tolerance {settings.atol}. "
+        f"They required {coarse_calls} and {fine_calls} right-hand-side evaluations, respectively "
+        f"(combined limit {settings.max_rhs_total}).",
+        f"At {len(solution.samples)} shared output times, the maximum Euclidean position difference "
+        f"over both particles was {solution.max_position_difference} (acceptance threshold "
+        f"{settings.position_tolerance}). The saved states are from the fine run.",
+        f"Recorded job: {record.job_id}; artifact: {record.artifact_id}.",
+        f"Model SHA-256: {solution.model.source_sha256}.",
+        f"Result file SHA-256: {record.file_sha256}.",
+    ]
+    staged, diff = _stage(source, offset, lines)
+    return SourcePreview(revision, offset, hashlib.sha256(base).hexdigest(),
+                         hashlib.sha256(staged).hexdigest(), staged, diff)

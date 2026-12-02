@@ -819,8 +819,11 @@ class FolderFitsReviewTests(DesktopFixture):
                     self.view.preview.disconnect(handler)
                 self.assertIn("Sample 131/257", self.view.preview.get_text())
                 self.assertNotIn(heading, self.view.preview.get_text())
+                self._check_methods_proposal(path, expires)
                 previous_scale = scale
                 self.view.entries.set_active_id(str(1 - index))
+                self.assertFalse(self.ui.manuscript.preview_button.get_sensitive())
+                self.assertEqual(self.ui.manuscript.diff.get_buffer().get_char_count(), 0)
                 scale.set_value(4)
                 self.assertEqual(self.view.preview.get_text(), "")
                 self.view.entries.set_active_id(str(index))
@@ -901,6 +904,73 @@ class FolderFitsReviewTests(DesktopFixture):
             engine.assert_not_called()
             write.assert_not_called()
             self.jan.assert_not_called()
+
+    def _check_methods_proposal(self, path, expires):
+        paper = self.ui.manuscript
+        raw = path.read_bytes()
+        payload = json.loads(raw)["payload"]
+        draft = "Café Δ\n\\section{Methods}\r\nFollowing text.\r\n"
+        offset = draft.index("Following")
+        source = paper.source.get_buffer()
+        source.set_text(draft)
+        source.place_cursor(source.get_iter_at_offset(offset))
+        revision = paper.revision
+        with patch.object(files, "read_reviewed_bytes") as reread:
+            self.click(self.view.methods_button)
+            self.assertEqual(self.ui.stack.get_visible_child_name(), "paper")
+            self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
+            self.assertEqual(paper.preview_button.get_label(), "Preview Methods at cursor")
+            self.click(paper.preview_button)
+            reread.assert_not_called()
+        buf = paper.diff.get_buffer()
+        diff = buf.get_text(*buf.get_bounds(), True)
+        # A late invalidation from the measurement-table owner cannot clear this run.
+        paper.clear_evidence(owner=self.ui.analysis, read_access_lost=True)
+        self.assertIs(paper.diff.get_buffer(), buf)
+        self.assertIn("@@ -2,0 +3,", diff)
+        self.assertFalse(paper.diff.get_editable())
+        self.assertNotIn("Sample 131", diff)
+        text = "\r\n".join(line[1:] for line in diff.splitlines()[3:]) + "\r\n"
+        self.assertTrue(text.startswith(r"\paragraph{Orbit simulation}"))
+        declared, solver = payload["inputs"], payload["solver"]
+        counts = payload["rhs_evaluations"]
+        for value in (payload["job_id"], payload["artifact_id"], payload["source_sha256"],
+                      hashlib.sha256(raw).hexdigest(), declared["frame"], declared["units"],
+                      f"time {declared['epoch']} to {declared['end_time']}",
+                      f"maximum steps {solver['max_steps'][0]} and {solver['max_steps'][1]}",
+                      f"relative tolerance {solver['rtol']} and absolute tolerance {solver['atol']}",
+                      f"{counts['coarse']} and {counts['fine']} right-hand-side evaluations",
+                      f"{len(payload['samples'])} shared output times", str(payload["max_position_difference"]),
+                      f"SciPy {payload['runtime']['scipy']}", f"NumPy {payload['runtime']['numpy']}"):
+            self.assertIn(value, text)
+        after = draft[:offset] + text + draft[offset:]
+        for value in (f"source revision {revision}", hashlib.sha256(draft.encode()).hexdigest(),
+                      hashlib.sha256(after.encode()).hexdigest()):
+            self.assertIn(value, paper.note.get_text())
+        self.assertEqual(source.get_text(*source.get_bounds(), True), draft)
+        self.assertEqual(paper.revision, revision)
+        source.begin_user_action()
+        source.insert_at_cursor("edit")
+        source.end_user_action()
+        self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
+        source.undo()
+        self.assertEqual(source.get_text(*source.get_bounds(), True), draft)
+        self.assertGreater(paper.revision, revision)
+        self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
+        self.click(paper.preview_button)
+        self.assertGreater(paper.diff.get_buffer().get_char_count(), 0)
+        self.ui.stack.set_visible_child_name("conversation")
+        with patch.object(self.ui.store._clock, "now", return_value=expires + 1):
+            self.ui.stack.set_visible_child_name("paper")
+            self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
+            self.assertFalse(paper.preview_button.get_sensitive())
+        self.assertEqual(path.read_bytes(), raw)
+        self.ui.stack.set_visible_child_name("conversation")
+        # A fresh explicit selection is required after expiry.
+        self.text("Reopen the selected orbit result SHA-256: " + hashlib.sha256(raw).hexdigest())
+        self.click(self.view.methods_button)
+        self.click(paper.preview_button)
+        self.ui.stack.set_visible_child_name("conversation")
 
     def _check_sample_widths(self, scale, rows, digest, job, artifact):
         win, panel, preview = self.ui.win, self.view.panel, self.view.preview

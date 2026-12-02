@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Session-only manuscript editor and read-only table proposal for GTK 4."""
+"""Session-only manuscript editor and read-only evidence proposals for GTK 4."""
+from typing import Callable, NamedTuple
+
 from gi.repository import Gtk, Pango
 
 from .voice.m1 import Hold
@@ -43,6 +45,14 @@ def _new_preview_buffer():
     return buffer
 
 
+class _Evidence(NamedTuple):
+    number: int | None  # Numbered measurement view, or a reopened simulation.
+    read: Callable
+    check_scope: Callable
+    read_allowed: Callable
+    owner: object
+
+
 class ManuscriptPage:
     def __init__(self, tr):
         self.tr = tr
@@ -59,11 +69,12 @@ class ManuscriptPage:
             "Manuscript source · unsaved, this session only",
             "Makale kaynağı · kaydedilmez, yalnızca bu oturumda",
             "Manuskriptquelltext · ungespeichert, nur für diese Sitzung"), editable=True)
-        action = tr("Preview table at cursor", "Tabloyu imleç konumunda önizle",
-                    "Tabellenvorschau an der Cursorposition")
-        self.preview_button = Gtk.Button(label=action, halign=Gtk.Align.START)
-        self.preview_button.get_child().set_wrap(True)
-        self.preview_button.update_property([Gtk.AccessibleProperty.LABEL], [action])
+        self.table_action = tr("Preview table at cursor", "Tabloyu imleç konumunda önizle",
+                               "Tabellenvorschau an der Cursorposition")
+        self.methods_action = tr("Preview Methods at cursor", "Yöntemleri imleç konumunda önizle",
+                                 "Methodenvorschau an der Cursorposition")
+        self.preview_button = Gtk.Button(halign=Gtk.Align.START)
+        self._set_action(self.table_action)
         self.preview_button.connect("clicked", self._preview)
         box.append(self.preview_button)
         self.diff = _text_panel(box, tr(
@@ -74,7 +85,21 @@ class ManuscriptPage:
         box.append(self.note)
 
         self.source.get_buffer().connect("changed", self._source_changed)
+        self.widget.connect("map", self._check_saved_result)
         self.clear_evidence()
+
+    def _set_action(self, action):
+        self.preview_button.set_label(action)
+        self.preview_button.get_child().set_wrap(True)
+        self.preview_button.update_property([Gtk.AccessibleProperty.LABEL], [action])
+
+    def _check_saved_result(self, _page):
+        selection = self._selection
+        if selection is not None and selection.number is None:
+            try:
+                selection.check_scope()
+            except Hold:
+                self.clear_evidence(owner=selection.owner, read_access_lost=True)
 
     def _clear_preview(self, message):
         request = self._request = object()
@@ -90,14 +115,21 @@ class ManuscriptPage:
             old.set_text("")
         return self._request is request
 
-    def select_evidence(self, read_evidence, check_scope, view_number, *, read_allowed=lambda: True):
+    def select_evidence(self, read_evidence, check_scope, view_number=None, *, owner=None, read_allowed=lambda: True):
         """Pin the live reader; only an explicit preview reads the result."""
-        selection = self._selection = (view_number, read_evidence, check_scope, read_allowed)
-        self._clear_preview(self.tr(
-            "View %d selected. Place the cursor in the source to preview the table.",
-            "%d. görünüm seçildi. Tabloyu önizlemek için imleci kaynak metne yerleştirin.",
-            "Ansicht %d ausgewählt. Für die Tabellenvorschau den Cursor im Quelltext platzieren."
-        ) % view_number)
+        selection = self._selection = _Evidence(view_number, read_evidence, check_scope, read_allowed, owner)
+        if view_number is None:
+            message = self.tr("Saved simulation selected. Place the cursor in the source to preview Methods.",
+                              "Kaydedilmiş simülasyon seçildi. Yöntemleri önizlemek için imleci kaynak metne yerleştirin.",
+                              "Gespeicherte Simulation ausgewählt. Für die Methodenvorschau den Cursor im Quelltext platzieren.")
+        else:
+            message = self.tr(
+                "View %d selected. Place the cursor in the source to preview the table.",
+                "%d. görünüm seçildi. Tabloyu önizlemek için imleci kaynak metne yerleştirin.",
+                "Ansicht %d ausgewählt. Für die Tabellenvorschau den Cursor im Quelltext platzieren."
+            ) % view_number
+        if self._clear_preview(message):
+            self._set_action(self.methods_action if view_number is None else self.table_action)
         if self._selection is selection:
             self.preview_button.set_sensitive(True)
 
@@ -105,20 +137,32 @@ class ManuscriptPage:
         if self.widget.get_mapped() and hasattr(Gtk.Accessible, "announce"):
             self.note.announce(message, Gtk.AccessibleAnnouncementPriority.MEDIUM)
 
-    def clear_evidence(self, *, read_access_lost=False, message=None):
+    def clear_evidence(self, *, owner=None, read_access_lost=False, message=None):
+        selection = self._selection
+        if owner is not None and (selection is None or selection.owner is not owner):
+            return
+        methods = selection is not None and selection.number is None
         was_displayed = self._displayed
         self._selection = None
-        message = message or self.tr(
-            "To preview a table, select a result in Chat & Voice and choose “Review for paper”.",
-            "Tabloyu önizlemek için Sohbet ve ses sayfasında bir sonuç seçip “Makale için incele”ye basın.",
-            "Für eine Tabellenvorschau in Chat & Sprache ein Ergebnis wählen und „Für Manuskript prüfen“ öffnen.")
+        if message is None:
+            if methods:
+                message = self.tr("To preview Methods again, reopen the saved simulation in Chat & Voice.",
+                    "Yöntemleri yeniden önizlemek için kaydedilmiş simülasyonu Sohbet ve ses sayfasında yeniden açın.",
+                    "Für eine neue Methodenvorschau die gespeicherte Simulation in Chat & Sprache erneut öffnen.")
+            else:
+                message = self.tr(
+                    "To preview a table, select a result in Chat & Voice and choose “Review for paper”.",
+                    "Tabloyu önizlemek için Sohbet ve ses sayfasında bir sonuç seçip “Makale için incele”ye basın.",
+                    "Für eine Tabellenvorschau in Chat & Sprache ein Ergebnis wählen und „Für Manuskript prüfen“ öffnen.")
         if not self._clear_preview(message):
             return
         request = self._request
         self.preview_button.set_sensitive(False)
         if (read_access_lost and was_displayed and self._request is request
                 and self.diff.get_buffer().get_char_count() == 0 and self.note.get_text() == message):
-            self._announce(self.tr(
+            self._announce(self.tr("Methods preview cleared. Access to the result ended.",
+                "Yöntem önizlemesi temizlendi. Sonuca erişim sona erdi.",
+                "Methodenvorschau entfernt. Der Zugriff auf das Ergebnis ist beendet.") if methods else self.tr(
                 "Table preview cleared. Access to the result ended.",
                 "Tablo önizlemesi temizlendi. Sonuca erişim sona erdi.",
                 "Tabellenvorschau entfernt. Der Zugriff auf das Ergebnis ist beendet."))
@@ -127,9 +171,14 @@ class ManuscriptPage:
         # Undo changes the revision too, even when it restores identical bytes.
         self.revision += 1
         if self._selection is not None:
-            self._source_changed_note(self._selection[0])
+            self._source_changed_note(self._selection.number)
 
     def _source_changed_note(self, number):
+        if number is None:
+            self._clear_preview(self.tr("Source changed. Preview Methods again at the current cursor.",
+                "Kaynak değişti. Yöntemleri güncel imleç konumunda yeniden önizleyin.",
+                "Quelltext geändert. Methodenvorschau an der aktuellen Cursorposition erneut öffnen."))
+            return
         self._clear_preview(self.tr(
             "Source changed. Preview the table for view %d at the current cursor.",
             "Kaynak değişti. %d. görünümün tablosunu güncel imleç konumunda önizleyin.",
@@ -140,9 +189,9 @@ class ManuscriptPage:
         selection = self._selection
         if selection is None:
             return
-        from .manuscript_preview import MAX_SOURCE_BYTES, make_table_preview
+        from .manuscript_preview import MAX_SOURCE_BYTES, make_orbit_methods_preview, make_table_preview
 
-        number, read_evidence, check_scope, read_allowed = selection
+        number = selection.number
         # A GTK signal can edit, clear, reselect, or request another preview
         # synchronously, including while the diff or its note is being set.
         request = self._request = object()
@@ -153,7 +202,7 @@ class ManuscriptPage:
 
         def unavailable():
             if current():
-                lost = self._displayed and not read_allowed()
+                lost = self._displayed and not selection.read_allowed()
                 message = self.tr(
                     "Selected result unavailable. Choose a result again in Chat & Voice.",
                     "Seçilen sonuç kullanılamıyor. Sohbet ve ses sayfasında yeniden bir sonuç seçin.",
@@ -165,7 +214,7 @@ class ManuscriptPage:
             if not current():
                 return False
             try:
-                check_scope()
+                selection.check_scope()
             except Hold:
                 unavailable()
                 return False
@@ -174,7 +223,7 @@ class ManuscriptPage:
         buffer = self.source.get_buffer()
         offset = buffer.get_iter_at_mark(buffer.get_insert()).get_offset()
         try:
-            evidence = read_evidence()
+            evidence = selection.read()
         except Hold:
             unavailable()
             return
@@ -192,11 +241,12 @@ class ManuscriptPage:
             # Embedded objects have GTK offsets but are absent from get_text().
             if len(source) != buffer.get_char_count():
                 raise Hold("manuscript_plain_text_required")
-            proposal = make_table_preview(evidence, source, offset, revision)
+            build = make_orbit_methods_preview if number is None else make_table_preview
+            proposal = build(evidence, source, offset, revision)
         except Hold as exc:
             if self._request is request:
-                self._clear_preview(self.tr("Table preview unavailable: %s",
-                    "Tablo önizlemesi kullanılamıyor: %s", "Tabellenvorschau nicht verfügbar: %s") % exc)
+                self._clear_preview(self.tr("Preview unavailable: %s",
+                    "Önizleme kullanılamıyor: %s", "Vorschau nicht verfügbar: %s") % exc)
             return
         if self._request is not request:
             return
@@ -215,8 +265,8 @@ class ManuscriptPage:
 
         def reject_display():
             if current():
-                self._clear_preview(self.tr("Table preview unavailable.", "Tablo önizlemesi kullanılamıyor.",
-                                            "Tabellenvorschau nicht verfügbar."))
+                self._clear_preview(self.tr("Preview unavailable.", "Önizleme kullanılamıyor.",
+                                            "Vorschau nicht verfügbar."))
 
         if not authorized():
             return
@@ -229,11 +279,18 @@ class ManuscriptPage:
         if self.diff.get_buffer() is not staged or not intact():
             reject_display()
             return
-        message = self.tr(
-            "View %d · source revision %d · proposal only\nSource SHA-256: %s\nProposed SHA-256: %s",
-            "%d. görünüm · kaynak sürümü %d · yalnızca öneri\nKaynak SHA-256: %s\nÖnerilen SHA-256: %s",
-            "Ansicht %d · Quelltextrevision %d · nur Vorschlag\nQuelltext-SHA-256: %s\nVorschlags-SHA-256: %s"
-        ) % (number, revision, proposal.base_sha256, proposal.after_sha256)
+        if number is None:
+            message = self.tr(
+                "Simulated · Methods · source revision %d · proposal only\nSource SHA-256: %s\nProposed SHA-256: %s",
+                "Simülasyon · Yöntemler · kaynak sürümü %d · yalnızca öneri\nKaynak SHA-256: %s\nÖnerilen SHA-256: %s",
+                "Simulation · Methoden · Quelltextrevision %d · nur Vorschlag\nQuelltext-SHA-256: %s\nVorschlags-SHA-256: %s"
+            ) % (revision, proposal.base_sha256, proposal.after_sha256)
+        else:
+            message = self.tr(
+                "View %d · source revision %d · proposal only\nSource SHA-256: %s\nProposed SHA-256: %s",
+                "%d. görünüm · kaynak sürümü %d · yalnızca öneri\nKaynak SHA-256: %s\nÖnerilen SHA-256: %s",
+                "Ansicht %d · Quelltextrevision %d · nur Vorschlag\nQuelltext-SHA-256: %s\nVorschlags-SHA-256: %s"
+            ) % (number, revision, proposal.base_sha256, proposal.after_sha256)
         if "<U+" in proposal.diff:
             message += "\n" + self.tr(
                 "The diff shows unusual line breaks as <U+…>. The source keeps the original characters.",
@@ -246,7 +303,9 @@ class ManuscriptPage:
             reject_display()
             return
         self._displayed = True
-        self._announce(self.tr(
+        self._announce(self.tr("Methods preview ready. Manuscript unchanged.",
+            "Yöntem önizlemesi hazır. Makale metni değişmedi.",
+            "Methodenvorschau bereit. Das Manuskript ist unverändert.") if number is None else self.tr(
             "Table preview ready. Manuscript unchanged.",
             "Tablo önizlemesi hazır. Makale metni değişmedi.",
             "Tabellenvorschau bereit. Das Manuskript ist unverändert."))
