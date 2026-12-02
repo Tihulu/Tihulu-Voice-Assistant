@@ -679,7 +679,7 @@ class ChatFiles:
                  f"RHS = {sum(solution.rhs_evaluations)} · max ‖Δr‖₂ = {solution.max_position_difference:.9g}"]
         last = solution.samples[-1]
         for i, state in enumerate(last.states, 1):
-            lines.append(f"t = {last.time:g} · {i} (x, y, vx, vy): " + ", ".join(f"{v:.12g}" for v in state))
+            lines.append(f"t = {last.time} · {i} (x, y, vx, vy): " + ", ".join(f"{v:.12g}" for v in state))
         return "\n".join(lines)
 
     def _dismiss_orbit(self):
@@ -788,7 +788,7 @@ class ChatFiles:
                 lines = [self.preview.get_text(), self.tr("Simulated · normalized orbits",
                     "Simülasyon · normalize yörüngeler", "Simuliert · normierte Bahnen"),
                     f"{solution.settings.method} · SciPy {solution.scipy_version} · NumPy {solution.numpy_version}",
-                    f"t = {last.time:g} · N = {len(solution.samples)} · RHS = {sum(solution.rhs_evaluations)}",
+                    f"t = {last.time} · N = {len(solution.samples)} · RHS = {sum(solution.rhs_evaluations)}",
                     f"max ‖Δr‖₂ = {solution.max_position_difference:.9g}"]
                 for i, state in enumerate(last.states, 1):
                     lines.append(f"{i} (x, y, vx, vy): " + ", ".join(f"{v:.12g}" for v in state))

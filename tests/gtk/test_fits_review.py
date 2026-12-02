@@ -635,6 +635,44 @@ class FolderFitsReviewTests(DesktopFixture):
         self.assertFalse(self.ui.analysis.controller._artifacts)
 
     @unittest.skipUnless(importlib.util.find_spec("scipy"), "optional orbit runtime unavailable")
+    def test_large_epoch_endpoint_matches_the_live_and_reopened_sample_time(self):
+        start, end = 2451545.125, 2451545.25
+        model = json.loads(ORBIT_INPUT)
+        model.update(epoch=start, end_time=end)
+        (self.root / "c.json").write_text(json.dumps(model))
+        self._choose_fits_row()
+        self.view.entries.set_active_id("2")
+
+        def displayed_times():
+            self.assertTrue(self.view.preview.get_mapped())
+            self.assertTrue(self.view.preview.get_selectable())
+            return [float(line[4:].split(" ·", 1)[0]) for line in self.view.preview.get_text().splitlines()
+                    if line.startswith("t = ")]
+
+        with patch.object(ac, "integrate_orbits", wraps=ac.integrate_orbits) as engine:
+            _, run = self.orbit_buttons()
+            self.click(run)
+            self.until(lambda: not self.ui.busy)
+            self.assert_no_failed_turn()
+            artifact = self.ui.analysis.controller.get(self.view._orbit_result)
+            live_times = displayed_times()
+            data = analysis_export.encode(artifact, "orbit")
+            rows = json.loads(data)["payload"]["samples"]
+            self.assertEqual([row[0] for row in rows], [start + (end - start) * i / 256 for i in range(257)])
+
+            self.root = Path(self.profile_home) / "saved"
+            self.root.mkdir(mode=0o700)
+            (self.root / "orbit.json").write_bytes(data)
+            self._choose_fits_row()
+            digest = hashlib.sha256(data).hexdigest()
+            self.text(f"Reopen the selected orbit result SHA-256: {digest}")
+            self.assertIn(artifact.task_id, self.view.preview.get_text())
+            self.assertIn(digest, self.view.preview.get_text())
+            self.assertEqual((live_times, displayed_times()), ([end], [end, end]))
+            self.assertEqual(engine.call_count, 1)
+            self.jan.assert_not_called()
+
+    @unittest.skipUnless(importlib.util.find_spec("scipy"), "optional orbit runtime unavailable")
     def test_native_save_persists_only_the_selected_run_and_all_accepted_samples(self):
         source = self.root / "c.json"
         source.write_bytes(ORBIT_INPUT)
