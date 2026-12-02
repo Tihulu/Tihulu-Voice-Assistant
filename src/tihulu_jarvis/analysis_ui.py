@@ -25,6 +25,12 @@ from .voice import audio
 from .voice.m1 import Hold, SpeechRequest, speech_text
 
 
+CSV_READ_SCOPES = (("csv_analysis",),)
+# The reviewed row needs both existing read permissions. A profile can also
+# veto this use specifically, including rules qualified by both file and task.
+FITS_READ_SCOPES = (("folder",), ("file",), ("fits_analysis",), ("folder", "file", "fits_analysis"))
+
+
 _CSV_REASONS = frozenset("""
     turn_cancelled analysis_cancelled analysis_context_changed analysis_mode_denied
     no_active_profile analysis_not_authorized csv_selection_not_authorized
@@ -201,45 +207,57 @@ class AnalysisView:
         return self.last is not None or self.orbit_card is not None
 
     @staticmethod
-    def _read_allowed(live):
+    def _read_allowed(live, scopes=CSV_READ_SCOPES):
         if live is None:
             return False
-        decision, reason = live.evaluate("filesystem_read", ("csv_analysis",))
-        return decision == profiles.ALLOW or reason == "no_rule_matches"
+        for scope in scopes:
+            decision, reason = live.evaluate("filesystem_read", scope)
+            if decision != profiles.ALLOW and reason != "no_rule_matches":
+                return False
+        return True
 
     def authorized(self, context, action, target):
         # Worker-safe: immutable policy plus bounded metadata and clock check.
         # No GTK, mutable UI state or model callback on a worker.
         with self.lock:
-            return (context == self.context and (action, target) in self.grants
-                    and self._read_allowed(self.live_policy))
+            if context is None or context != self.context:
+                return False
+            if action == "artifact_read" and ("fits_artifact_read", target) in self.grants:
+                return self._read_allowed(self.live_policy, FITS_READ_SCOPES)
+            if (action, target) not in self.grants:
+                return False
+            if action == "selected_fits_analysis":
+                return type(target) is ac.FitsSelection and self._read_allowed(self.live_policy, FITS_READ_SCOPES)
+            return self._read_allowed(self.live_policy)
 
-    def _profile(self):
+    def _profile(self, scopes=CSV_READ_SCOPES):
         profile = self.ui.active_profile()
         if profile.state != "active" or profile.based_on_mode != "LOCAL_ONLY":
             raise Hold("analysis_mode_denied")
-        decision, reason = profiles.effective(profile).evaluate(
-            "filesystem_read", ("csv_analysis",), self.ui.store.policy_now())
-        if decision != profiles.ALLOW and reason != "no_rule_matches":
-            raise Hold("analysis_not_authorized")
+        policy = profiles.effective(profile)
+        now = self.ui.store.policy_now()
+        for scope in scopes:
+            decision, reason = policy.evaluate("filesystem_read", scope, now)
+            if decision != profiles.ALLOW and reason != "no_rule_matches":
+                raise Hold("analysis_not_authorized")
         return profile
 
-    def _matches(self, context):
-        profile = self._profile()
+    def _matches(self, context, scopes=CSV_READ_SCOPES):
+        profile = self._profile(scopes)
         with self.lock:
             if (context is None or context != self.context
                     or profile.id != context.profile_id
                     or profile.version != context.profile_version
-                    or not self._read_allowed(self.live_policy)):
+                    or not self._read_allowed(self.live_policy, scopes)):
                 raise Hold("analysis_context_changed")
 
-    def _activate(self):
-        profile = self._profile()
+    def _activate(self, scopes=CSV_READ_SCOPES):
+        profile = self._profile(scopes)
         if self.context is not None:
-            self._matches(self.context)
+            self._matches(self.context, scopes)
             return self.context
         live = self.ui.store.bind_live(profile.id)
-        if (live.policy != profiles.effective(profile) or not self._read_allowed(live)):
+        if (live.policy != profiles.effective(profile) or not self._read_allowed(live, scopes)):
             raise Hold("analysis_context_changed")
         context = ac.Context(uuid4().hex, profile.id, profile.version, "LOCAL_ONLY")
         self.controller.activate(context)

@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Read-only chat file results, never model messages or conversation history."""
 import asyncio
+import hashlib
 from threading import Event
 
 from . import files, profiles
+from .analysis_controller import FitsSelection
+from .analysis_ui import FITS_READ_SCOPES
 from .owned_wait import finish_owned
 from .voice.m1 import Hold
 
@@ -13,6 +16,8 @@ class ChatFiles:
         self.ui, self.Gtk, self.tr = ui, Gtk, tr
         self.folder = self.live = self.profile_id = None
         self.previewed = False
+        self._fits_invalidated = Event()
+        self._pending_fits = self._active_fits = None
         self.choose_button = ui.button(tools, tr("Explore a local folder",
             "Yerel klasörü incele", "Lokalen Ordner untersuchen"), self.choose)
         self.panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -64,10 +69,11 @@ class ChatFiles:
     def allowed(live, scope):
         if live is None:
             return False
-        decision, reason = live.evaluate("filesystem_read", (scope,))
+        decision, reason = live.evaluate("filesystem_read", (scope,) if isinstance(scope, str) else scope)
         return decision == profiles.ALLOW or reason == "no_rule_matches"
 
     def reset(self):
+        self._invalidate_fits()
         self.folder = self.live = self.profile_id = None
         self.previewed = False
         self.note.set_text("")
@@ -89,6 +95,7 @@ class ChatFiles:
                 and self.allowed(self.live, "folder") and self.allowed(self.live, scope))
 
     def selection_changed(self):
+        self._invalidate_fits()
         self.previewed = False
         self.preview.set_text("")
         self.search_result.set_text("")
@@ -98,6 +105,113 @@ class ChatFiles:
     def query_changed(self):
         self.search_result.set_text("")
         self.refresh()
+
+    def _invalidate_fits(self):
+        self._fits_invalidated.set()
+        self._fits_invalidated = Event()
+        self._pending_fits = None
+        if self._active_fits is not None:
+            analysis = self.ui.analysis
+            with analysis.lock:
+                analysis.grants.discard(("selected_fits_analysis", self._active_fits))
+            self._active_fits = None
+
+    def _fits_row(self, epoch):
+        ui = self.ui
+        ui.session.check(epoch)
+        token = self.entries.get_active_id()
+        if (ui.closing or ui.policy.mode != "LOCAL_ONLY" or not self.current("file")
+                or token is None or not token.isdecimal() or int(token) >= len(self.folder.entries)):
+            raise Hold("file_selection_changed")
+        entry = self.folder.entries[int(token)]
+        if entry.directory:
+            raise Hold("file_not_found")
+        profile_id, live = self.bind("file")
+        if profile_id != self.profile_id or live.stamp != self.live.stamp:
+            raise Hold("profile_changed")
+        if not ui.analysis._read_allowed(live, FITS_READ_SCOPES):
+            raise Hold("analysis_not_authorized")
+        return self.folder, entry, live
+
+    async def prepare_fits_review(self, epoch, extension):
+        """Hash the chosen row for the local confirmation; do not grant or run a job."""
+        self._invalidate_fits()
+        invalidated = self._fits_invalidated
+        folder, entry, live = self._fits_row(epoch)
+
+        def digest(checkpoint):
+            def check_row():
+                if invalidated.is_set():
+                    raise Hold("file_selection_changed")
+                checkpoint()
+            data = files.read_reviewed_bytes(folder, entry, checkpoint=check_row)
+            return hashlib.sha256(data).hexdigest()
+
+        sha256 = await self.run_worker(epoch, self.profile_id, live, FITS_READ_SCOPES, digest)
+        if invalidated.is_set():
+            raise Hold("file_selection_changed")
+        selection = FitsSelection(folder, entry, sha256, extension)
+        self._pending_fits = (selection, epoch, live.stamp)
+        return selection
+
+    def dismiss_fits_review(self, selection):
+        if self._pending_fits is not None and self._pending_fits[0] is selection:
+            self._pending_fits = None
+
+    def confirm_fits_review(self, selection, publish):
+        """Consume a live confirmation before submit creates the next desktop epoch."""
+        pending = self._pending_fits
+        if self.ui.busy or pending is None or pending[0] is not selection:
+            raise Hold("file_selection_changed")
+        self._pending_fits = None
+        _, review_epoch, stamp = pending
+        folder, entry, live = self._fits_row(review_epoch)
+        if stamp != live.stamp or selection.folder is not folder or selection.entry is not entry:
+            raise Hold("file_selection_changed")
+        invalidated = self._fits_invalidated
+
+        async def run(epoch):
+            if epoch != review_epoch + 1 or invalidated.is_set() or self.ui.closing:
+                raise Hold("file_selection_changed")
+            await self._measure_fits(epoch, selection, stamp, publish)
+
+        self.ui.submit(run, kind="file_research", label=self.tr(
+            "Measure selected FITS image", "Seçilen FITS görüntüsünü ölç", "Gewähltes FITS-Bild messen"))
+
+    async def _measure_fits(self, epoch, selection, stamp, publish):
+        self.ui.session.check(epoch)
+        analysis = self.ui.analysis
+        context = analysis._activate(FITS_READ_SCOPES)
+        if context.profile_id != self.profile_id or analysis.live_policy.stamp != stamp:
+            raise Hold("profile_changed")
+        grant = ("selected_fits_analysis", selection)
+        self._active_fits = selection
+        with analysis.lock:
+            analysis.grants.add(grant)
+        try:
+            controller = analysis.controller
+            with controller.selected_fits_job(selection) as job, controller.observe_reserved_job(job) as obs:
+                ident = await analysis._dispatch_job(job, obs)
+                self.ui.session.check(epoch)
+                if self.ui.closing or self._active_fits is not selection:
+                    raise Hold("file_selection_changed")
+                analysis._matches(context, FITS_READ_SCOPES)
+                obs.check_id(ident)
+                read = ("fits_artifact_read", ident)
+                with analysis.lock:
+                    analysis.grants.add(read)
+                try:
+                    artifact = controller.get(ident)
+                    controller.check_publication(job, artifact)
+                    publish(artifact)
+                finally:
+                    with analysis.lock:
+                        analysis.grants.discard(read)
+        finally:
+            with analysis.lock:
+                analysis.grants.discard(grant)
+            if self._active_fits is selection:
+                self._active_fits = None
 
     def refresh(self):
         ui = self.ui
