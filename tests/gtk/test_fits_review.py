@@ -657,13 +657,20 @@ class FolderFitsReviewTests(DesktopFixture):
                     self.assertIsNone(analysis.dialog)
                 button = self.view.orbit_controls.get_first_child()
                 self.assertTrue(button.get_mapped())
-                self.click(button)
+                # Set the test user's initial folder before GTK starts populating
+                # the native dialog; only the filename changes after it is shown.
+                show = Gtk.FileChooserNative.show
+                def show_in_output(dialog):
+                    dialog.set_current_folder(Gio.File.new_for_path(str(destination)))
+                    return show(dialog)
+                with patch.object(Gtk.FileChooserNative, "show", show_in_output):
+                    self.click(button)
                 chooser = analysis.dialog
                 self.assertEqual(chooser.get_action(), Gtk.FileChooserAction.SAVE)
                 target = destination / f"result-{number}.json"
-                self.until(lambda: chooser.get_current_folder() is not None)
+                self.until(lambda: chooser.get_current_folder() is not None and
+                           chooser.get_current_folder().get_path() == str(destination))
                 chooser.set_current_name(target.name)
-                self.assertTrue(chooser.set_file(Gio.File.new_for_path(str(target))))
                 self.until(lambda: chooser.get_file() is not None and chooser.get_file().get_path() == str(target))
                 self.assertFalse(target.exists())
                 # Exercise the native chooser's own response sequence under Xvfb.
