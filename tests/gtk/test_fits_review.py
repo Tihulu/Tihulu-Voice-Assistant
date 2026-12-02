@@ -784,7 +784,10 @@ class FolderFitsReviewTests(DesktopFixture):
                     previous_scale.set_value(3)
                     self.assertEqual(self.view.preview.get_text(), text)
                 path = destination / f"result-{index + 1}.json"
-                self._inspect_saved_samples(scale, json.loads(path.read_bytes())["payload"]["samples"], digest, job, artifact)
+                rows = json.loads(path.read_bytes())["payload"]["samples"]
+                if previous_scale is None:
+                    self._check_sample_widths(scale, rows, digest, job, artifact)
+                self._inspect_saved_samples(scale, rows, digest, job, artifact)
                 previous_scale = scale
                 self.view.entries.set_active_id(str(1 - index))
                 scale.set_value(4)
@@ -821,6 +824,7 @@ class FolderFitsReviewTests(DesktopFixture):
                 scale.emit("move-slider", Gtk.ScrollType.START)
                 self.assertIsNone(self.view.orbit_controls.get_first_child())
                 self.assertEqual(self.view.preview.get_text(), "")
+                self.assertEqual(self.view.preview_scroll.get_min_content_height(), 48)
                 self.view.refresh()
                 self.assertEqual(self.view.preview.get_text(), "")
                 self.assertTrue(self.view.current("file"))
@@ -853,6 +857,48 @@ class FolderFitsReviewTests(DesktopFixture):
             engine.assert_not_called()
             write.assert_not_called()
             self.jan.assert_not_called()
+
+    def _check_sample_widths(self, scale, rows, digest, job, artifact):
+        win, panel, preview = self.ui.win, self.view.panel, self.view.preview
+        page = self.ui.stack.get_visible_child()
+        scroll = preview.get_ancestor(Gtk.ScrolledWindow)
+        viewport = scroll.get_child()
+        scale.set_value(129)
+        self.assertTrue(scale.grab_focus())
+        for width, seed in ((760, 1000), (360, 400), (760, 1000)):
+            # Resolve the current sidebar and workspace margins before requesting
+            # the result width. A window size alone does not measure the panel.
+            win.set_default_size(seed, 850)
+            self.until(lambda: win.get_width() == seed and self.ui.page_menu.get_visible() == (width == 360)
+                       and panel.get_width() == page.get_width() == viewport.get_width())
+            win.set_default_size(seed - panel.get_width() + width, 850)
+            self.until(lambda: panel.get_width() == viewport.get_width() == width)
+            self.assertIs(win.get_focus(), scale)
+            self.assertEqual(scale.get_value(), 129)
+            for value in (digest, job, artifact, "normalized units", "central-inertial-xy", "Sample 129/257"):
+                self.assertIn(value, preview.get_text())
+            time, *states = rows[128]
+            for body, state in enumerate(states, 1):
+                self.assertIn(f"t = {time} · Body {body} (x, y, vx, vy): " + ", ".join(map(str, state)), preview.get_text())
+            ink, _ = preview.get_layout().get_pixel_extents()
+            x, _ = preview.translate_coordinates(viewport, *preview.get_layout_offsets())
+            self.assertGreaterEqual(x + ink.x, 0)
+            self.assertLessEqual(x + ink.x + ink.width, width)
+            for h in (scroll.get_hadjustment(), page.get_hadjustment()):
+                self.assertLessEqual(h.get_upper(), h.get_page_size() + 1)
+            if width == 360:
+                self.assertTrue(self.view.read_button.grab_focus())
+                self.assertTrue(win.child_focus(Gtk.DirectionType.TAB_FORWARD))
+                self.assertIs(win.get_focus(), preview)
+                vertical = scroll.get_vadjustment()
+                self.assertGreaterEqual(vertical.get_page_size(), 160)
+                vertical.set_value(vertical.get_upper())
+                self.assertAlmostEqual(vertical.get_value() + vertical.get_page_size(), vertical.get_upper(), delta=1)
+                self.assertTrue(win.child_focus(Gtk.DirectionType.TAB_FORWARD))
+                self.assertIs(win.get_focus(), scale)
+                scale.emit("move-slider", Gtk.ScrollType.STEP_FORWARD)
+                self.assertIn("Sample 130/257", preview.get_text())
+                scale.emit("move-slider", Gtk.ScrollType.STEP_BACKWARD)
 
     def _inspect_saved_samples(self, scale, rows, digest, job, artifact):
         self.assertIsInstance(scale, Gtk.Scale)

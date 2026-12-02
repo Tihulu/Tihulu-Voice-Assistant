@@ -54,9 +54,10 @@ class ChatFiles:
         self.panel.append(self.entries)
         self.read_button = ui.button(self.panel, tr("Preview selected text file",
             "Seçilen metin dosyasını önizle", "Ausgewählte Textdatei ansehen"), self.read)
-        self.preview = Gtk.Label(xalign=0, wrap=True, selectable=True)
+        # Leave room for glyphs whose ink extends beyond their logical width.
+        self.preview = Gtk.Label(xalign=0, wrap=True, selectable=True, margin_start=6, margin_end=6)
         self.preview.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        preview_scroll = Gtk.ScrolledWindow()
+        preview_scroll = self.preview_scroll = Gtk.ScrolledWindow()
         preview_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         preview_scroll.set_min_content_height(48)
         preview_scroll.set_max_content_height(180)
@@ -676,6 +677,7 @@ class ChatFiles:
         if control is not None:
             scale, box, handler = control
             scale.disconnect(handler)
+            self.preview_scroll.set_min_content_height(48)
             if box.get_parent() is self.orbit_controls:
                 self.orbit_controls.remove(box)
             self._preview_scopes = ()
@@ -709,6 +711,7 @@ class ChatFiles:
             self.preview.set_text(self._saved_orbit_text(entry.name, record, matched, index))
 
         control = self._sample_control = (scale, box, scale.connect("value-changed", select))
+        self.preview_scroll.set_min_content_height(self.preview_scroll.get_max_content_height())
         self.orbit_controls.append(box)
         if self._sample_control is control:
             self.preview.set_text(self._saved_orbit_text(entry.name, record, matched, count - 1))
