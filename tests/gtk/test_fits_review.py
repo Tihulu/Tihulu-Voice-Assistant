@@ -112,6 +112,14 @@ class FolderFitsReviewTests(DesktopFixture):
     @unittest.skipUnless(importlib.util.find_spec("astropy") and importlib.util.find_spec("numpy"),
                          "optional FITS runtime unavailable")
     def test_typed_question_opens_review_then_displays_only_the_approved_job(self):
+        self._check_typed_question(initial_selector="OLD, 9")
+
+    @unittest.skipUnless(importlib.util.find_spec("astropy") and importlib.util.find_spec("numpy"),
+                         "optional FITS runtime unavailable")
+    def test_first_typed_question_opens_review_with_an_untouched_selector(self):
+        self._check_typed_question(initial_selector=None)
+
+    def _check_typed_question(self, initial_selector):
         path = self.write_images()
         self.ui.entry.set_text("Explore a local folder")
         self.click(self.ui.send)
@@ -123,9 +131,16 @@ class FolderFitsReviewTests(DesktopFixture):
         self.until(lambda: not self.ui.busy)
         self.assert_no_failed_turn()
         self.view.entries.set_active_id("0")
-        self.view.fits_selector.set_text("OLD, 9")
+        self.assertEqual(self.view.fits_selector.get_text(), "")
+        self.assertFalse(self.view.fits_review_button.get_sensitive())
+        if initial_selector is not None:
+            self.view.fits_selector.set_text(initial_selector)
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        with patch.object(ac, "inspect_image", wraps=ac.inspect_image) as engine:
+        controller = self.ui.analysis.controller
+        with (
+            patch.object(controller, "selected_fits_job", wraps=controller.selected_fits_job) as reserve,
+            patch.object(ac, "inspect_image", wraps=ac.inspect_image) as engine,
+        ):
             for number, (version, median) in enumerate(((2, 110.0), (1, 2600.0)), 1):
                 question = f"What is the median pixel value of SCI,{version} in the selected file?"
                 self.ui.entry.set_text(question)
@@ -138,7 +153,7 @@ class FolderFitsReviewTests(DesktopFixture):
                 self.assertTrue(note.get_mapped())
                 for token in ("a.fits", f"EXTVER={version}", digest):
                     self.assertIn(token, note.get_text())
-                self.assertEqual(engine.call_count, number - 1)
+                self.assertEqual((reserve.call_count, engine.call_count), (number - 1, number - 1))
                 self.click(note.get_next_sibling())
                 self.until(lambda: not self.ui.busy)
                 self.assert_no_failed_turn()
@@ -150,7 +165,7 @@ class FolderFitsReviewTests(DesktopFixture):
                     self.assertIn(token, label.get_text())
                 self.assertTrue(label.get_mapped())
                 self.ui.refresh()
-                self.assertEqual(engine.call_count, number)
+                self.assertEqual((reserve.call_count, engine.call_count), (number, number))
         self.jan.assert_not_called()
         self.assertEqual(self.ui.session.history, ())
 

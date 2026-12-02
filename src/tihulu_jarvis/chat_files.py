@@ -230,6 +230,9 @@ class ChatFiles:
                 self.fits_selector.set_buffer(buffer)
             finally:
                 self._typed_selector = None
+            # Replacing the buffer need not emit "changed". Recheck eligibility
+            # against the installed selector even on the first typed request.
+            self.refresh()
         self.fits_options.set_expanded(True)
         ui.session.check(epoch)
         if ui.attachment_invalidated or ui.attachment is not None:
