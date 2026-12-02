@@ -672,6 +672,104 @@ class FolderFitsReviewTests(DesktopFixture):
             self.assertEqual(engine.call_count, 1)
             self.jan.assert_not_called()
 
+    def save_orbit_file(self, button, target):
+        # Set the test user's initial folder before GTK populates the native dialog.
+        show = Gtk.FileChooserNative.show
+        def show_in_output(dialog):
+            dialog.set_current_folder(Gio.File.new_for_path(str(target.parent)))
+            return show(dialog)
+
+        self.assertTrue(button.get_mapped())
+        with patch.object(Gtk.FileChooserNative, "show", show_in_output):
+            self.click(button)
+        chooser = self.ui.analysis.dialog
+        self.assertEqual(chooser.get_action(), Gtk.FileChooserAction.SAVE)
+        self.until(lambda: chooser.get_current_folder() is not None and
+                   chooser.get_current_folder().get_path() == str(target.parent))
+        chooser.set_current_name(target.name)
+        self.until(lambda: chooser.get_file() is not None and chooser.get_file().get_path() == str(target))
+        self.assertFalse(target.exists())
+        inner, = [w for w in Gtk.Window.list_toplevels() if isinstance(w, Gtk.FileChooserDialog)
+                  and w.get_visible() and w.get_action() == Gtk.FileChooserAction.SAVE]
+        inner.response(Gtk.ResponseType.ACCEPT)
+        self.until(lambda: self.ui.analysis.dialog is None)
+
+    @unittest.skipUnless(importlib.util.find_spec("scipy"), "optional orbit runtime unavailable")
+    def test_changed_end_time_needs_one_new_approval_and_preserves_the_original_run(self):
+        shortened = ORBIT_INPUT.replace(b'"end_time":51', b'"end_time":25.5')
+        (self.root / "c.json").write_bytes(ORBIT_INPUT)
+        (self.root / "d.json").write_bytes(shortened)
+        destination = Path(self.profile_home) / "results"
+        destination.mkdir(mode=0o700)
+        saved = []
+        stale = None
+        ctrl = self.ui.analysis.controller
+        with (patch.object(ctrl, "_job_scope", wraps=ctrl._job_scope) as jobs,
+              patch.object(ac, "integrate_orbits", wraps=ac.integrate_orbits) as engine,
+              patch.object(ctrl, "_commit_result", wraps=ctrl._commit_result) as commits):
+            def assert_attempts(count):
+                self.assertEqual((jobs.call_count, engine.call_count, commits.call_count), (count,) * 3)
+
+            self._choose_fits_row()
+            for index, (data, end, filename) in enumerate(((ORBIT_INPUT, 51, "full.json"),
+                                                          (shortened, 25.5, "half.json"))):
+                self.view.entries.set_active_id(str(2 + index))
+                _, run = self.orbit_buttons()
+                digest = hashlib.sha256(data).hexdigest()
+                self.assertIn(f"end_time: {end}", self.view.preview.get_text().splitlines())
+                self.assertIn(digest, self.view.preview.get_text())
+                if stale is not None:
+                    stale.emit("clicked")  # Still unused, but reviewed for the other model.
+                    self.assertFalse(self.ui.busy)
+                assert_attempts(index)
+                self.click(run)
+                run.emit("clicked")
+                self.until(lambda: not self.ui.busy)
+                self.assert_no_failed_turn()
+                run.emit("clicked")  # A delayed repeat after publication cannot start another job.
+                self.assertFalse(self.ui.busy)
+                assert_attempts(index + 1)
+                artifact = ctrl.get(self.view._orbit_result)
+                target = destination / filename
+                self.save_orbit_file(self.view._orbit_save, target)
+                raw = target.read_bytes()
+                record = json.loads(raw)["payload"]
+                self.assertEqual((record["job_id"], record["artifact_id"], record["source_sha256"]),
+                                 (artifact.task_id, artifact.id, digest))
+                self.assertEqual(record["samples"][-1][0], end)
+                saved.append((target, raw, record))
+                if index == 0:
+                    _, stale = self.orbit_buttons()
+
+            original, changed = (record for _, _, record in saved)
+            self.assertEqual(original["inputs"] | {"end_time": "25.5"}, changed["inputs"])
+            self.assertEqual(original["solver"], changed["solver"])
+            for identity in ("source_sha256", "job_id", "artifact_id"):
+                self.assertNotEqual(original[identity], changed[identity])
+            self.root = destination
+            self._choose_fits_row()
+            for index, ((path, raw, record), number) in enumerate(zip(saved, (129, 257))):
+                self.assertEqual(path.read_bytes(), raw)
+                self.view.entries.set_active_id(str(index))
+                digest = hashlib.sha256(raw).hexdigest()
+                self.text(f"Reopen the selected orbit result SHA-256: {digest}")
+                self.view._sample_control.scale.set_value(number)
+                text = self.view.preview.get_text()
+                for value in (digest, record["job_id"], record["artifact_id"], f"Sample {number}/257"):
+                    self.assertIn(value, text)
+                time, *states = record["samples"][number - 1]
+                self.assertEqual(time, 25.5)
+                for body, (state, radius) in enumerate(zip(states, (1, 4)), 1):
+                    self.assertIn(f"t = {time} · Body {body} (x, y, vx, vy): " + ", ".join(map(str, state)), text)
+                    phase = time / radius**1.5
+                    speed = 1 / math.sqrt(radius)
+                    position = (radius * math.cos(phase), radius * math.sin(phase))
+                    velocity = (-speed * math.sin(phase), speed * math.cos(phase))
+                    self.assertLess(math.dist(state[:2], position), 1e-8)
+                    self.assertLess(math.dist(state[2:], velocity), 1e-8)
+                assert_attempts(2)
+            self.jan.assert_not_called()
+
     @unittest.skipUnless(importlib.util.find_spec("scipy"), "optional orbit runtime unavailable")
     def test_native_save_persists_only_the_selected_run_and_all_accepted_samples(self):
         source = self.root / "c.json"
@@ -695,28 +793,8 @@ class FolderFitsReviewTests(DesktopFixture):
                     old_button.emit("clicked")
                     self.assertIsNone(analysis.dialog)
                 button = self.view.orbit_controls.get_first_child()
-                self.assertTrue(button.get_mapped())
-                # Set the test user's initial folder before GTK starts populating
-                # the native dialog; only the filename changes after it is shown.
-                show = Gtk.FileChooserNative.show
-                def show_in_output(dialog):
-                    dialog.set_current_folder(Gio.File.new_for_path(str(destination)))
-                    return show(dialog)
-                with patch.object(Gtk.FileChooserNative, "show", show_in_output):
-                    self.click(button)
-                chooser = analysis.dialog
-                self.assertEqual(chooser.get_action(), Gtk.FileChooserAction.SAVE)
                 target = destination / f"result-{number}.json"
-                self.until(lambda: chooser.get_current_folder() is not None and
-                           chooser.get_current_folder().get_path() == str(destination))
-                chooser.set_current_name(target.name)
-                self.until(lambda: chooser.get_file() is not None and chooser.get_file().get_path() == str(target))
-                self.assertFalse(target.exists())
-                # Exercise the native chooser's own response sequence under Xvfb.
-                inner, = [w for w in Gtk.Window.list_toplevels() if isinstance(w, Gtk.FileChooserDialog)
-                          and w.get_visible() and w.get_action() == Gtk.FileChooserAction.SAVE]
-                inner.response(Gtk.ResponseType.ACCEPT)
-                self.until(lambda: analysis.dialog is None)
+                self.save_orbit_file(button, target)
 
                 raw = target.read_bytes()
                 digest = hashlib.sha256(raw).hexdigest()
