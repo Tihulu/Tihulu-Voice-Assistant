@@ -1248,8 +1248,17 @@ class FolderFitsReviewTests(DesktopFixture):
                 self.assertAlmostEqual(vertical.get_value() + vertical.get_page_size(), vertical.get_upper(), delta=1)
                 self.assertTrue(win.child_focus(Gtk.DirectionType.TAB_FORWARD))
                 self.assertIs(win.get_focus(), scale)
+                # The result can finish laying out after focus scrolls to the
+                # slider. Reproduce the 21 px overhang from the compact view.
+                visible = page.get_vadjustment()
+                ok, bounds = scale.compute_bounds(page.get_child().get_child())
+                self.assertTrue(ok)
+                bottom = bounds.get_y() + bounds.get_height()
+                visible.set_value(bottom - visible.get_page_size() - 21)
+                self.assertAlmostEqual(bottom - visible.get_value() - visible.get_page_size(), 21, delta=1)
                 scale.emit("move-slider", Gtk.ScrollType.STEP_FORWARD)
                 self.assertIn("Sample 130/257", preview.get_text())
+                self.until(lambda: bottom <= visible.get_value() + visible.get_page_size() + 1)
                 scale.emit("move-slider", Gtk.ScrollType.STEP_BACKWARD)
 
     def _inspect_saved_samples(self, scale, rows, digest, job, artifact):

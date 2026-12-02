@@ -917,6 +917,17 @@ class ChatFiles:
         label.set_mnemonic_widget(scale)
         box.append(label)
         box.append(scale)
+
+        def reveal_on_key_step(widget, _direction):
+            # A newly reopened result may finish laying out after GTK scrolled
+            # to the mnemonic. Keep the entire focused range visible on a step.
+            viewport = widget.get_ancestor(Gtk.Viewport)
+            if viewport is not None and widget.is_focus():
+                ok, bounds = widget.compute_bounds(viewport.get_child())
+                if ok:
+                    viewport.get_vadjustment().clamp_page(bounds.get_y(), bounds.get_y() + bounds.get_height())
+
+        scale.connect_after("move-slider", reveal_on_key_step)
         playback = _SamplePlayback(self, scale)
         box.append(playback.row)
 
