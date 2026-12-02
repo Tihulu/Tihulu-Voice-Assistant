@@ -739,6 +739,49 @@ class FolderFitsReviewTests(DesktopFixture):
             self.assertEqual(notice, FOLDER_RELIST_NOTICES[self.ui.analysis.language])
         self.jan.assert_not_called()
 
+    @unittest.skipUnless(all(importlib.util.find_spec(m) for m in ("astropy", "numpy")),
+                         "optional FITS runtime unavailable")
+    def test_compact_fits_receipt_ink_fits_when_reached_by_keyboard_focus(self):
+        digest = hashlib.sha256(self.write_images().read_bytes()).hexdigest()
+        self._choose_fits_row()
+        win = self.ui.win
+        win.set_default_size(360, 850)
+        self.text("Measure SCI,2 in the selected file")
+        self.assert_no_failed_turn()
+        viewport = self.ui.stack.get_visible_child().get_child()
+        self.until(lambda: win.get_width() == 360 and self.ui.page_menu.get_visible()
+                   and self.view.panel.get_width() == viewport.get_width())
+
+        def tab_to(widget):
+            for _ in range(12):
+                if win.get_focus() is widget:
+                    break
+                self.assertTrue(win.child_focus(Gtk.DirectionType.TAB_FORWARD))
+            self.assertIs(win.get_focus(), widget)
+            self.until(lambda: widget.get_width() > 0 and widget.get_height() > 0)
+
+        self.assertTrue(self.view.fits_selector.grab_focus())
+        note = self.view.fits_review_host.get_first_child().get_first_child()
+        tab_to(note)
+        self.assertIn(digest, note.get_text())
+        accept = note.get_next_sibling()
+        tab_to(accept)
+        with patch.object(ac, "inspect_image", wraps=ac.inspect_image) as engine:
+            self.assertTrue(accept.activate())
+            self.until(lambda: self.view.fits_output.get_first_child() is not None and not self.ui.busy)
+            self.assert_no_failed_turn()
+            label = self.view.fits_output.get_first_child()
+            self.assertTrue(self.view.fits_selector.grab_focus())
+            tab_to(label)
+            ink, _ = label.get_layout().get_pixel_extents()
+            x, _ = label.translate_coordinates(viewport, *label.get_layout_offsets())
+            self.assertGreaterEqual(x + ink.x, 0)
+            self.assertLessEqual(x + ink.x + ink.width, viewport.get_width())
+            self.assertIn("110.0 Jy", label.get_text())
+            tab_to(label.get_next_sibling())
+            self.assertEqual(engine.call_count, 1)
+        self.jan.assert_not_called()
+
     def test_cancel_reselection_stop_and_profile_change_invalidate_old_accept(self):
         self.select()
         reserve = self.ui.analysis.controller.selected_fits_job

@@ -549,7 +549,7 @@ class ChatFiles:
             self.tr("Job", "İş", "Auftrag") + ": " + artifact.task_id,
             self.tr("Artifact", "Çıktı", "Ergebnis-ID") + ": " + ident))
         label = self.Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
-                               selectable=True, visible=False)
+                               selectable=True, visible=False, margin_start=6, margin_end=6)
         button = self.Gtk.Button(label=self.tr("Review FITS measurement in Paper Studio",
             "FITS ölçümünü Makale Stüdyosu’nda incele", "FITS-Messung im Manuskriptstudio prüfen"))
         button.get_child().set_wrap(True)
