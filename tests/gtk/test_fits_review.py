@@ -980,6 +980,30 @@ class FolderFitsReviewTests(DesktopFixture):
         self.assertIn("run this simulation", run.get_label())
         return verify, run
 
+    def test_unavailable_orbit_solver_explains_how_to_reopen_a_saved_result(self):
+        (self.root / "c.json").write_bytes(ORBIT_INPUT)
+        self._choose_fits_row()
+        self.view.entries.set_active_id("2")
+        self.text("Review the selected orbit model")
+        run = self.view.orbit_controls.get_first_child().get_next_sibling()
+        with patch.dict("sys.modules", {"numpy": None, "scipy": None}):
+            self.click(run)
+            self.until(lambda: not self.ui.busy)
+
+        row = self.ui.board.rows[-1]
+        self.assertEqual((row.state, row.reason), ("failed", "orbit_engine_unavailable"))
+        self.assertFalse(self.ui.analysis.controller._artifacts)
+        notice = self.ui.status.get_text()
+        self.assertNotIn(row.reason, notice)
+        for term in ("NumPy", "SciPy", "SHA-256", *self.view.tr(
+                ("No new orbit was calculated", "reopen command"),
+                ("Yeni bir yörünge hesaplanmadı", "yeniden açma komutunu"),
+                ("keine neue Bahn berechnet", "Befehl zum erneuten Öffnen"))):
+            self.assertIn(term, notice)
+        activity = self.ui.activity_list.get_first_child()
+        self.assertEqual(activity.task.id, row.id)
+        self.assertTrue(activity.get_child().get_text().endswith(notice))
+
     @unittest.skipUnless(all(importlib.util.find_spec(m) for m in ("astropy", "numpy", "scipy")),
                          "optional scientific runtime unavailable")
     def test_run_once_publishes_the_approved_simulation_beside_the_observation(self):

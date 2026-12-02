@@ -194,6 +194,15 @@ def create_window(app, loop, bridge=None):
                 "Benzersiz bir EXTNAME, EXTVER çifti veya başka bir dosya seçin.",
                 "Name und Version der FITS-Erweiterung sind nicht eindeutig. Es wurde kein neues Ergebnis erzeugt. "
                 "Wählen Sie eine eindeutige Kombination aus EXTNAME und EXTVER oder eine andere Datei.")
+        if reason == "orbit_engine_unavailable":
+            return tr(
+                "The local orbit solver could not load NumPy or SciPy. No new orbit was calculated. "
+                "To reopen a saved result, select its file and enter the reopen command with the file’s SHA-256.",
+                "Yerel yörünge çözücüsü NumPy veya SciPy kitaplığını yükleyemedi. Yeni bir yörünge hesaplanmadı. "
+                "Kaydedilmiş bir sonucu yeniden açmak için dosyayı seçip yeniden açma komutunu dosyanın SHA-256 değeriyle girin.",
+                "Die lokale Bahnberechnung konnte NumPy oder SciPy nicht laden. Es wurde keine neue Bahn berechnet. "
+                "Um ein gespeichertes Ergebnis erneut zu öffnen, wählen Sie die Datei und geben Sie den Befehl "
+                "zum erneuten Öffnen mit dem SHA-256-Wert der Datei ein.")
         return reason
 
     class Desktop:
