@@ -9,13 +9,12 @@ from threading import Event
 from . import files, profiles
 from .analysis_controller import FitsSelection
 from .analysis_ui import FITS_READ_SCOPES
-from .orbit_model import parse_model
+from .orbit_model import ORBIT_READ_SCOPES, OrbitReview, parse_model
 from .owned_wait import finish_owned
 from .voice.m1 import Hold
 
 
 _FILE_READ = ("folder", "file")
-_ORBIT_READ = (*_FILE_READ, "orbit_model", ("folder", "file", "orbit_model"))
 
 
 class ChatFiles:
@@ -24,6 +23,7 @@ class ChatFiles:
         self.folder = self.live = self.profile_id = None
         self._preview_scopes = ()
         self._row_changed = Event()
+        self._orbit_approval = None
         self._fits_invalidated = Event()
         self._typed_selector = None
         self._pending_fits = self._active_fits = None
@@ -55,6 +55,8 @@ class ChatFiles:
         preview_scroll.set_propagate_natural_height(True)
         preview_scroll.set_child(self.preview)
         self.panel.append(preview_scroll)
+        self.orbit_controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.panel.append(self.orbit_controls)
         search_row = Gtk.Box(spacing=6)
         self.panel.append(search_row)
         self.query = Gtk.Entry(hexpand=True, max_length=files.MAX_QUERY,
@@ -104,6 +106,9 @@ class ChatFiles:
         return decision == profiles.ALLOW or reason == "no_rule_matches"
 
     def reset(self):
+        self._row_changed.set()
+        self._row_changed = Event()
+        self._dismiss_orbit()
         self._invalidate_fits()
         for ident in tuple(self._fits_results):
             self._drop_fits_result(ident)
@@ -131,6 +136,7 @@ class ChatFiles:
     def selection_changed(self):
         self._row_changed.set()
         self._row_changed = Event()
+        self._dismiss_orbit()
         self._invalidate_fits()
         self._preview_scopes = ()
         self.preview.set_text("")
@@ -330,14 +336,17 @@ class ChatFiles:
                 obs.check_id(ident)
                 read = ("fits_artifact_read", ident)
                 with analysis.lock:
+                    analysis._pending_result_read = read
                     analysis.grants.add(read)
                 try:
                     artifact = controller.get(ident)
                     controller.check_publication(job, artifact)
                     publish(artifact)
                 finally:
-                    if ident not in self._fits_results:
-                        with analysis.lock:
+                    with analysis.lock:
+                        if analysis._pending_result_read == read:
+                            analysis._pending_result_read = None
+                        if ident not in self._fits_results:
                             analysis.grants.discard(read)
         finally:
             with analysis.lock:
@@ -439,6 +448,13 @@ class ChatFiles:
         readable = local and self.current("file") and ui.analysis._read_allowed(self.live, FITS_READ_SCOPES)
         self.fits_selector.set_sensitive(ready and readable)
         self.fits_review_button.set_sensitive(ready and readable and self._extension() is not None)
+        if self._orbit_approval is not None:
+            button, review, epoch, _ = self._orbit_approval
+            if (self._preview_scopes != ORBIT_READ_SCOPES or epoch != ui.session.epoch
+                    or review.row_changed.is_set() or ui.closing):
+                self._dismiss_orbit()
+            else:
+                button.set_sensitive(ready)
         pending = self._pending_fits
         if pending is not None and (not readable or ui.closing or pending[1] != ui.session.epoch):
             self.dismiss_fits_review(pending[0])
@@ -541,7 +557,8 @@ class ChatFiles:
             return False
         folder, changed = self.folder, self._row_changed
         token = self.entries.get_active_id()
-        scopes = _ORBIT_READ if orbit_model else _FILE_READ
+        scopes = ORBIT_READ_SCOPES if orbit_model else _FILE_READ
+        self._dismiss_orbit()
         self._preview_scopes = ()
         self.preview.set_text("")
         try:
@@ -572,11 +589,11 @@ class ChatFiles:
             data = files.read_reviewed_bytes(folder, entry, checkpoint=check_row)
             model = parse_model(data)
             files.check_reviewed_entry(folder, entry, checkpoint=check_row)
-            return f"{entry.name}\n{model.summary()}"
+            return OrbitReview(folder, entry, model, changed)
 
         async def run(epoch):
             try:
-                text = await self.run_worker(epoch, profile_id, live, scopes, read_selected)
+                result = await self.run_worker(epoch, profile_id, live, scopes, read_selected)
             except Hold as exc:
                 if str(exc) != "orbit_invalid_model":
                     raise
@@ -587,12 +604,16 @@ class ChatFiles:
                            "mu, epoch, end_time, states=[[x,y,vx,vy],[x,y,vx,vy]].") from None
             if changed.is_set() or self.folder is not folder or self.entries.get_active_id() != token:
                 raise Hold("file_selection_changed")
-            if orbit_model:
-                text = self.tr("Reviewed: two noninteracting test particles. No simulation started.",
-                               "Gözden geçirildi: etkileşmeyen iki test parçacığı. Simülasyon başlatılmadı.",
-                               "Geprüft: zwei nicht wechselwirkende Testteilchen. Keine Simulation gestartet.") + "\n" + text
             self._preview_scopes = scopes
-            self.preview.set_text(text)
+            if orbit_model:
+                heading = self.tr("Reviewed: two noninteracting test particles. Proposed local solver settings:",
+                                  "Gözden geçirildi: etkileşmeyen iki test parçacığı. Önerilen yerel çözücü ayarları:",
+                                  "Geprüft: zwei nicht wechselwirkende Testteilchen. Vorgesehene lokale Solver-Einstellungen:")
+                self.preview.set_text("\n".join((heading, entry.name, result.model.summary(), result.settings.summary())))
+                if not changed.is_set() and self._preview_scopes == scopes and ui.session.epoch == epoch:
+                    self._offer_orbit_reservation(result, epoch, live.stamp)
+            else:
+                self.preview.set_text(result)
             self.refresh()
         if orbit_model:
             label = self.tr("Review orbit inputs", "Yörünge girdilerini gözden geçir", "Bahndaten prüfen")
@@ -600,6 +621,55 @@ class ChatFiles:
             label = self.tr("Preview local text file", "Yerel metin dosyasını önizle", "Lokale Textdatei ansehen")
         ui.submit(run, kind="file_research", label=label)
         return True
+
+    def _dismiss_orbit(self):
+        pending, self._orbit_approval = self._orbit_approval, None
+        if pending is not None and pending[0].get_parent() is self.orbit_controls:
+            self.orbit_controls.remove(pending[0])
+
+    def _offer_orbit_reservation(self, review, epoch, stamp):
+        button = self.Gtk.Button(label=self.tr(
+            "Verify and reserve once · no simulation", "Doğrula ve bir kez ayır · simülasyon yok",
+            "Einmal prüfen und reservieren · keine Simulation"))
+        button.connect("clicked", self._accept_orbit)
+        self._orbit_approval = (button, review, epoch, stamp)
+        self.orbit_controls.append(button)
+
+    def _accept_orbit(self, button):
+        ui, pending = self.ui, self._orbit_approval
+        if (pending is None or button is not pending[0] or ui.busy or ui.closing
+                or ui.owned_picker is not None or ui.analysis.dialog is not None):
+            return
+        _, review, reviewed_epoch, stamp = pending
+        self._dismiss_orbit()  # Consume before removing the widget can reenter GTK.
+        if review.row_changed.is_set() or reviewed_epoch != ui.session.epoch:
+            return
+
+        async def run(epoch):
+            if epoch != reviewed_epoch + 1 or review.row_changed.is_set() or self.folder is not review.folder:
+                raise Hold("file_selection_changed")
+            profile_id, live = self.bind("file")
+            analysis = ui.analysis
+            context = analysis._activate(ORBIT_READ_SCOPES)
+            if profile_id != context.profile_id or live.stamp != stamp or analysis.live_policy.stamp != stamp:
+                raise Hold("profile_changed")
+            grant = ("reserve_orbit", review)
+            with analysis.lock:
+                analysis.grants.add(grant)
+            try:
+                ident = await self.run_worker(epoch, profile_id, live, ORBIT_READ_SCOPES,
+                    lambda check: analysis.controller.reserve_orbit(review, checkpoint=check))
+                if review.row_changed.is_set() or self._preview_scopes != ORBIT_READ_SCOPES:
+                    raise Hold("file_selection_changed")
+                analysis._matches(context, ORBIT_READ_SCOPES)
+                released = self.tr("Released reservation", "Serbest bırakılan rezervasyon", "Freigegebene Reservierung")
+                self.preview.set_text(f"{self.preview.get_text()}\n{released}: {ident}")
+                ui.turn_outcome = self.tr("Reservation released. No simulation ran.", "Rezervasyon serbest bırakıldı. Simülasyon çalıştırılmadı.",
+                                          "Reservierung freigegeben. Keine Simulation ausgeführt.")
+            finally:
+                with analysis.lock:
+                    analysis.grants.discard(grant)
+        ui.submit(run, kind="file_research", label=button.get_label())
 
     def search(self):
         ui = self.ui

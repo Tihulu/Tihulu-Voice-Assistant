@@ -19,6 +19,7 @@ from weakref import ref
 
 from . import analysis_controller as ac, analysis_export, analysis_intent, orbit_trajectory, profiles
 from .owned_wait import finish_owned
+from .orbit_model import ORBIT_READ_SCOPES, OrbitReview
 from .selected_csv import read_selected_csv, selection_identity
 from .temperature_engine import temperature_points
 from .voice import audio
@@ -228,6 +229,9 @@ class AnalysisView:
                 return False
             if action == "selected_fits_analysis":
                 return type(target) is ac.FitsSelection and self._read_allowed(self.live_policy, FITS_READ_SCOPES)
+            if action == "reserve_orbit":
+                return (type(target) is OrbitReview and not target.row_changed.is_set()
+                        and self._read_allowed(self.live_policy, ORBIT_READ_SCOPES))
             return self._read_allowed(self.live_policy)
 
     def _profile(self, scopes=CSV_READ_SCOPES):
@@ -304,7 +308,7 @@ class AnalysisView:
         self._drop_dialog()
         with self.lock:
             self.grants = {g for g in self.grants
-                           if g[0] == "artifact_read" and g != self._pending_result_read}
+                           if g[0] in ("artifact_read", "fits_artifact_read") and g != self._pending_result_read}
             self._pending_result_read = None
         self._discard_orbit_candidate()
         self.controller.cancel()

@@ -427,9 +427,18 @@ class FolderFitsReviewTests(DesktopFixture):
         prompt = "Review the selected orbit model"
         self.text(prompt)
         self.assertIn(hashlib.sha256(ORBIT_INPUT).hexdigest(), self.view.preview.get_text())
+        button = self.view.orbit_controls.get_first_child()
+        controller = self.ui.analysis.controller
         with patch.object(self.ui.store._clock, "now", return_value=expires + 1):
+            with (patch.object(ac, "read_reviewed_bytes") as accepted_read,
+                  patch.object(controller, "_job_scope") as reserve):
+                button.emit("clicked")
+                self.until(lambda: not self.ui.busy)
+                accepted_read.assert_not_called()
+                reserve.assert_not_called()
             self.view.refresh()
             self.assertEqual(self.view.preview.get_text(), "")
+            self.assertIsNone(self.view.orbit_controls.get_first_child())
             self.assertTrue(self.view.current("file"))
             with patch.object(files, "read_reviewed_bytes") as read:
                 self.text(prompt)
@@ -443,6 +452,94 @@ class FolderFitsReviewTests(DesktopFixture):
             self.assertEqual(self.prepare(), [])
             read.assert_not_called()
         self.assertEqual(self.ui.status.get_text(), "analysis_not_authorized")
+
+    @unittest.skipUnless(importlib.util.find_spec("astropy") and importlib.util.find_spec("numpy"),
+                         "optional FITS runtime unavailable")
+    def test_solver_reservation_requires_the_current_button_row_bytes_and_grant(self):
+        self.write_images()
+        path = self.root / "c.json"
+        path.write_bytes(ORBIT_INPUT)
+        self._choose_fits_row()
+        self.text("Measure SCI,2 in the selected file")
+        note = self.view.fits_review_host.get_first_child().get_first_child()
+        self.click(note.get_next_sibling())
+        self.until(lambda: not self.ui.busy)
+        label = self.view.fits_output.get_first_child()
+        receipt = label.get_text()
+        self.assertIn("110.0 Jy", receipt)
+        analysis = self.ui.analysis
+        artifacts = tuple(analysis.controller._artifacts)
+        self.view.entries.set_active_id("2")
+
+        def offer():
+            self.text("Review the selected orbit model")
+            button = self.view.orbit_controls.get_first_child()
+            self.assertTrue(button.get_mapped())
+            return button
+
+        with (patch.object(analysis.controller, "_job_scope", wraps=analysis.controller._job_scope) as slots,
+              patch.object(analysis.controller, "run_job", wraps=analysis.controller.run_job) as engine):
+            stale = offer()
+            self.view.entries.set_active_id("0")
+            self.view.entries.set_active_id("2")
+            current = offer()
+            stale.emit("clicked")
+            slots.assert_not_called()
+            text = self.view.preview.get_text()
+            for value in (hashlib.sha256(ORBIT_INPUT).hexdigest(), "epoch: 0", "end_time: 51", "SciPy DOP853",
+                          "0.25 / 0.125", "rtol: 1e-10", "atol: 1e-12", "257", "20000", "1e-07"):
+                self.assertIn(value, text)
+            self.click(current)
+            current.emit("clicked")
+            self.until(lambda: not self.ui.busy)
+            self.assert_no_failed_turn()
+            self.assertRegex(self.view.preview.get_text()[len(text):], r": [a-f0-9]{32}$")
+            self.assertEqual(slots.call_count, 1)
+            self.assertFalse(analysis.controller.busy)
+            current.emit("clicked")
+            self.assertFalse(self.ui.busy)
+
+            read = ac.read_reviewed_bytes
+
+            for stop in ("switch row", "cancel turn"):
+                current = offer()
+                started, release = Event(), Event()
+
+                def delayed(*args, **kwargs):
+                    started.set()
+                    if not release.wait(5):
+                        raise AssertionError("orbit reservation test timeout")
+                    return read(*args, **kwargs)
+
+                with patch.object(ac, "read_reviewed_bytes", side_effect=delayed):
+                    self.click(current)
+                    try:
+                        self.until(started.is_set)
+                        if stop == "switch row":
+                            self.view.entries.set_active_id("0")
+                            self.view.entries.set_active_id("2")
+                        else:
+                            self.ui.interrupt(False)
+                    finally:
+                        release.set()
+                    self.until(lambda: not self.ui.busy)
+                self.assertNotIn("Released reservation", self.view.preview.get_text())
+                current.emit("clicked")
+                self.assertEqual(slots.call_count, 1)
+                self.assertEqual(label.get_text(), receipt)
+            current = offer()
+            replacement = self.root / "replacement"
+            replacement.write_bytes(ORBIT_INPUT)
+            replacement.replace(path)
+            self.click(current)
+            self.until(lambda: not self.ui.busy)
+            self.assertEqual(self.ui.status.get_text(), "file_changed")
+            self.assertEqual(slots.call_count, 1)
+            engine.assert_not_called()
+        self.assertEqual(tuple(analysis.controller._artifacts), artifacts)
+        self.assertEqual(label.get_text(), receipt)
+        self.assertTrue(label.get_mapped())
+        self.jan.assert_not_called()
 
     def test_row_change_during_measurement_prevents_publication(self):
         self.select()

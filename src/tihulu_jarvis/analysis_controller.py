@@ -15,6 +15,7 @@ import json
 
 from .files import Entry, Folder, check_reviewed_entry, read_reviewed_bytes
 from .fits_image import inspect_image
+from .orbit_model import OrbitReview, parse_model
 from .selected_csv import read_selected_csv
 from .temperature_engine import (
     COLORS, TemperatureSeries, analyze_temperature, render_svg,
@@ -129,7 +130,7 @@ class _Job:
     context: Context
     generation: int
     action: str
-    target: str | FitsSelection
+    target: str | FitsSelection | OrbitReview
     color: str | None
     language: str | None
     expected_identity: tuple | None
@@ -192,7 +193,7 @@ class AnalysisController:
         self._running_job = None
         self._observed = None
         self._artifacts = {}
-        self._reserved_fits = WeakSet()
+        self._reserved_reviews = WeakSet()
 
     def activate(self, context):
         """Trusted UI only. Invalidate prior jobs/results. The UI owns grant revocation."""
@@ -282,6 +283,9 @@ class AnalysisController:
         if action == "selected_fits_analysis":
             if type(target) is not FitsSelection:
                 raise Hold("file_selection_changed")
+        elif action == "reserve_orbit":
+            if type(target) is not OrbitReview:
+                raise Hold("file_selection_changed")
         else:
             if not isinstance(target, str):
                 reason = "csv_invalid_selection" if action == "selected_csv_analysis" else "analysis_artifact_not_found"
@@ -310,10 +314,11 @@ class AnalysisController:
                 if not isinstance(original, Artifact):
                     raise Hold("analysis_unsupported_artifact")
                 parent = ref(original)
-            if action == "selected_fits_analysis":
-                if target in self._reserved_fits:
-                    raise Hold("fits_selection_already_reserved")
-                self._reserved_fits.add(target)
+            if action in ("selected_fits_analysis", "reserve_orbit"):
+                if target in self._reserved_reviews:
+                    raise Hold("fits_selection_already_reserved" if action == "selected_fits_analysis"
+                               else "orbit_review_already_reserved")
+                self._reserved_reviews.add(target)
             job = _Job(uuid4().hex, self._context, self._generation,
                        action, target, color, language, identity, digest, parent)
             self._active = job
@@ -369,6 +374,31 @@ class AnalysisController:
         """Reserve one confirmed selection. Authorization must check live folder and file scope."""
         return self._job_scope("selected_fits_analysis", selection, None, None)
 
+    def reserve_orbit(self, review, *, checkpoint):
+        """Verify and release one slot. This approval never authorizes later execution."""
+        if type(review) is not OrbitReview:
+            raise Hold("file_selection_changed")
+
+        def check():
+            checkpoint()
+            if review.row_changed.is_set():
+                raise Hold("file_selection_changed")
+            with self._lock:
+                self._allow("reserve_orbit", review)
+
+        check()
+        with self._lock:
+            if review in self._reserved_reviews:
+                raise Hold("orbit_review_already_reserved")
+        data = read_reviewed_bytes(review.folder, review.entry, checkpoint=check)
+        if hashlib.sha256(data).hexdigest() != review.model.source_sha256 or parse_model(data) != review.model:
+            raise Hold("orbit_model_changed")
+        check_reviewed_entry(review.folder, review.entry, checkpoint=check)
+        with self._job_scope("reserve_orbit", review, None, None) as job:
+            check()
+            self._check(job)
+            return job.id
+
     def selected_job(self, path, *, color="blue", language="en", expected_identity=None,
                      expected_sha256=None):
         """Reserve a reviewed input before dispatch; a path alone cannot pin queued work."""
@@ -392,6 +422,8 @@ class AnalysisController:
         try:
             check = lambda: self._check(job)
             check()
+            if job.action == "reserve_orbit":
+                raise Hold("orbit_reservation_only")
             if job.action == "selected_fits_analysis":
                 selection = job.target
                 data = read_reviewed_bytes(selection.folder, selection.entry, checkpoint=check)

@@ -5,8 +5,9 @@ import json
 import sys
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from threading import Event
 
-from .files import MAX_REVIEWED_BYTES
+from .files import Entry, Folder, MAX_REVIEWED_BYTES
 from .voice.m1 import Hold
 
 
@@ -14,6 +15,7 @@ _CONVENTION = {"model": "fixed-central-mass", "frame": "central-inertial-xy", "u
 _FIELDS = _CONVENTION.keys() | {"mu", "epoch", "end_time", "states"}
 _MIN_NORMAL = Decimal.from_float(sys.float_info.min)
 _MAX_NORMAL = Decimal.from_float(sys.float_info.max)
+ORBIT_READ_SCOPES = (("folder",), ("file",), ("orbit_model",), ("folder", "file", "orbit_model"))
 
 
 def _unique(pairs):
@@ -48,6 +50,34 @@ class OrbitModel:
         for i, state in enumerate(self.states, 1):
             lines.append(f"{i} (x, y, vx, vy): " + ", ".join(map(str, state)))
         return "\n".join([*lines, f"SHA-256: {self.source_sha256}"])
+
+
+@dataclass(frozen=True)
+class SolverSettings:
+    method: str = "SciPy DOP853"
+    max_steps: tuple = (0.25, 0.125)
+    rtol: float = 1e-10
+    atol: float = 1e-12
+    samples_per_grid: int = 257
+    max_rhs_total: int = 20_000
+    position_tolerance: float = 1e-7
+
+    def summary(self):
+        coarse, fine = self.max_steps
+        return (f"{self.method} · CPU · float64\nmax_step: {coarse} / {fine} · "
+                f"rtol: {self.rtol:g} · atol: {self.atol:g}\n"
+                f"N(t), Δt = const: {self.samples_per_grid} × 2 · Σ RHS ≤ {self.max_rhs_total}\n"
+                f"max(t, body) ‖r(coarse) − r(fine)‖₂ ≤ {self.position_tolerance:g}")
+
+
+@dataclass(frozen=True, eq=False, repr=False)
+class OrbitReview:
+    """Grant target for this particular review, including the displayed settings."""
+    folder: Folder
+    entry: Entry
+    model: OrbitModel
+    row_changed: Event
+    settings: SolverSettings = SolverSettings()
 
 
 def parse_model(data):
