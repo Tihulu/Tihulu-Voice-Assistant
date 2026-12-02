@@ -3,9 +3,9 @@
 """Reading local folders the owner pointed at, bounded and behind the policy.
 
 A folder is chosen once by the owner and stored; listing it is bounded in
-entries and a preview is bounded in characters. Nothing is written, nothing is
-followed out of the chosen root, and a binary file is refused before it is
-decoded rather than shown as noise.
+entries and a preview is bounded in characters. Text previews refuse binary
+data. A reviewed folder entry can supply a bounded byte snapshot to a local
+operation. Nothing is written or followed out of the chosen root.
 """
 import os
 import re
@@ -20,6 +20,7 @@ MAX_PREVIEW = 8000
 MAX_ROOT = 4096
 MAX_SCAN = 1024
 MAX_BYTES = 262144
+MAX_REVIEWED_BYTES = 65_536
 MAX_QUERY = 128
 MAX_MATCHES = 30
 MAX_SNIPPET = 240
@@ -168,8 +169,7 @@ def list_dir(root, *, checkpoint=lambda: None):
         os.close(fd)
 
 
-def _read_text(root, name, *, expected_root=None, expected_entry=None,
-               checkpoint=lambda: None):
+def _read_bytes(root, name, *, expected_root, expected_entry, max_bytes, checkpoint):
     """Read only the pinned regular entry, never a link, device or FIFO."""
     if not _valid_name(name):
         raise Hold("invalid_local_settings")
@@ -188,7 +188,7 @@ def _read_text(root, name, *, expected_root=None, expected_entry=None,
         before = _file_identity(info)
         if expected_entry is not None and before != expected_entry:
             raise Hold("file_changed")
-        if info.st_size > MAX_BYTES:
+        if info.st_size > max_bytes:
             raise Hold("file_too_large")
         checkpoint()
         # On Linux, pin the inode with O_PATH first: opening a replaced
@@ -208,13 +208,13 @@ def _read_text(root, name, *, expected_root=None, expected_entry=None,
         if not stat.S_ISREG(opened.st_mode) or _file_identity(opened) != before:
             raise Hold("file_changed")
         chunks = bytearray()
-        while len(chunks) <= MAX_BYTES:
+        while len(chunks) <= max_bytes:
             checkpoint()
-            chunk = os.read(fd, min(65536, MAX_BYTES + 1 - len(chunks)))
+            chunk = os.read(fd, min(65536, max_bytes + 1 - len(chunks)))
             if not chunk:
                 break
             chunks.extend(chunk)
-        if len(chunks) > MAX_BYTES:
+        if len(chunks) > max_bytes:
             raise Hold("file_too_large")
         if _file_identity(os.fstat(fd)) != before or len(chunks) != opened.st_size:
             raise Hold("file_changed")
@@ -225,7 +225,24 @@ def _read_text(root, name, *, expected_root=None, expected_entry=None,
         if fd is not None:
             os.close(fd)
         os.close(folder)
-    data = bytes(chunks)
+    return bytes(chunks)
+
+
+def read_reviewed_bytes(folder: Folder, entry: Entry, *, checkpoint) -> bytes:
+    """Read one listed entry. The caller's checkpoint must raise on revoked access."""
+    if not folder.identity or not entry.identity or entry.directory or entry not in folder.entries:
+        raise Hold("file_selection_changed")
+    data = _read_bytes(folder.root, entry.name, expected_root=folder.identity,
+                       expected_entry=entry.identity, max_bytes=MAX_REVIEWED_BYTES,
+                       checkpoint=checkpoint)
+    checkpoint()
+    return data
+
+
+def _read_text(root, name, *, expected_root=None, expected_entry=None,
+               checkpoint=lambda: None):
+    data = _read_bytes(root, name, expected_root=expected_root, expected_entry=expected_entry,
+                       max_bytes=MAX_BYTES, checkpoint=checkpoint)
     if b"\x00" in data:
         raise Hold("file_not_text")
     try:

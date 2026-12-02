@@ -179,6 +179,78 @@ class SafeFolderTests(unittest.TestCase):
         self.assertTrue(finished_reading)
 
 
+class ReviewedBytesTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "selected"
+        self.root.mkdir()
+        self.path = self.root / "image.fits"
+        self.data = b"SIMPLE  =" + b"\x00" * 100
+        self.path.write_bytes(self.data)
+
+    def test_exact_limit_is_read_without_text_decoding(self):
+        data = self.data.ljust(65_536, b"\xff")
+        self.path.write_bytes(data)
+        folder = list_dir(str(self.root))
+        self.assertEqual(files.read_reviewed_bytes(folder, folder.entries[0], checkpoint=lambda: None), data)
+        with self.assertRaisesRegex(Hold, "file_not_text"):
+            preview(folder.root, self.path.name)
+
+    def test_over_limit_refused_before_read_but_text_limit_is_unchanged(self):
+        self.path.write_bytes(b"a" * 65_537)
+        folder = list_dir(str(self.root))
+        with patch.object(files.os, "read") as read, self.assertRaisesRegex(Hold, "file_too_large"):
+            files.read_reviewed_bytes(folder, folder.entries[0], checkpoint=lambda: None)
+        read.assert_not_called()
+        self.assertEqual(preview(folder.root, self.path.name, limit=3), "aaa …")
+
+    def test_replaced_directory_refused_even_for_the_same_entry(self):
+        replacement = self.root.parent / "replacement"
+        replacement.mkdir()
+        os.link(self.path, replacement / self.path.name)
+        folder = list_dir(str(self.root))
+        self.root.rename(self.root.parent / "old")
+        replacement.rename(self.root)
+        self.assertEqual(list_dir(folder.root).entries, folder.entries)
+        with patch.object(files.os, "read") as read, self.assertRaisesRegex(Hold, "folder_changed"):
+            files.read_reviewed_bytes(folder, folder.entries[0], checkpoint=lambda: None)
+        read.assert_not_called()
+
+    def test_replaced_entry_and_unpinned_listing_refused(self):
+        folder = list_dir(str(self.root))
+        entry = folder.entries[0]
+        unpinned = files.Folder(folder.root, folder.entries)
+        with self.assertRaisesRegex(Hold, "file_selection_changed"):
+            files.read_reviewed_bytes(unpinned, entry, checkpoint=lambda: None)
+        replacement = self.root / "other"
+        replacement.write_bytes(self.data)
+        replacement.replace(self.path)
+        with patch.object(files.os, "read") as read, self.assertRaisesRegex(Hold, "file_changed"):
+            files.read_reviewed_bytes(folder, entry, checkpoint=lambda: None)
+        read.assert_not_called()
+
+    def test_revocation_after_first_read_withholds_bytes(self):
+        folder = list_dir(str(self.root))
+        real_read = os.read
+        revoked = False
+
+        def read_and_revoke(fd, n):
+            nonlocal revoked
+            data = real_read(fd, n)
+            revoked = True
+            return data
+
+        def checkpoint():
+            if revoked:
+                raise Hold("revoked")
+
+        with patch.object(files.os, "read", side_effect=read_and_revoke) as read:
+            with self.assertRaisesRegex(Hold, "revoked"):
+                files.read_reviewed_bytes(folder, folder.entries[0], checkpoint=checkpoint)
+        self.assertEqual(read.call_count, 1)
+
+
 class TextSearchTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
