@@ -1108,6 +1108,29 @@ class FolderFitsReviewTests(DesktopFixture):
         self.assertEqual(buf.get_char_count(), 0)
         current = paper.diff.get_buffer()
         self.assertEqual(current.get_text(*current.get_bounds(), True), diff)
+        current.place_cursor(current.get_start_iter())
+        source.move_mark(source.get_selection_bound(), source.get_start_iter())
+        source.place_cursor(source.get_iter_at_offset(offset))  # Collapse selection at the same insert mark.
+        self.assertEqual(current.get_text(*current.get_bounds(), True), diff)
+
+        other = draft.index("é") + 1
+        source.place_cursor(source.get_iter_at_offset(other))
+        self.assertEqual(current.get_char_count(), 0)
+        self.assertNotIn("SHA-256", paper.note.get_text())
+        self.assertTrue(paper.preview_button.get_sensitive())
+        self.click(paper.preview_button)
+        moved = paper.diff.get_buffer()
+        self.assertEqual(moved.get_text(*moved.get_bounds(), True).splitlines()[3:],
+                         ["-Café Δ", "+Café", *["+" + line for line in lines], "+ Δ"])
+        inserted = "\r\n" + "\r\n".join(lines) + "\r\n"
+        after = draft[:other] + inserted + draft[other:]
+        self.assertIn(hashlib.sha256(after.encode()).hexdigest(), paper.note.get_text())
+        source.place_cursor(source.get_iter_at_offset(offset))
+        source.place_cursor(source.get_iter_at_offset(other))
+        self.assertEqual(moved.get_char_count(), 0)
+        self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
+        source.place_cursor(source.get_iter_at_offset(offset))
+        self.click(paper.preview_button)
         self.assertEqual(editor_state(), original)
         source.begin_user_action()
         source.insert_at_cursor("edit")

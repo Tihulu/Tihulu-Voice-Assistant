@@ -64,6 +64,7 @@ class ManuscriptPage:
         self.revision = 0
         self._selection = None
         self._request = None
+        self._preview_offset = None
         self._displayed = False
 
         self.widget = Gtk.ScrolledWindow(hexpand=True, vexpand=True)
@@ -89,7 +90,9 @@ class ManuscriptPage:
                               accessible_role=Gtk.AccessibleRole.STATUS)
         box.append(self.note)
 
-        self.source.get_buffer().connect("changed", self._source_changed)
+        source = self.source.get_buffer()
+        source.connect("changed", self._source_changed)
+        source.connect("mark-set", self._source_mark_set)
         self.widget.connect("map", self.check_saved_result)
         self.clear_evidence()
 
@@ -118,6 +121,7 @@ class ManuscriptPage:
 
     def _clear_preview(self, message):
         request = self._request = object()
+        self._preview_offset = None
         self._displayed = False
         self._retire_diff()
         if self._request is request and self.note.get_text() != message:
@@ -190,6 +194,14 @@ class ManuscriptPage:
                 "Tablo önizlemesi temizlendi. Sonuca erişim sona erdi.",
                 "Tabellenvorschau entfernt. Der Zugriff auf das Ergebnis ist beendet."))
 
+    def _source_mark_set(self, buffer, _location, mark):
+        if self._preview_offset is None or mark is not buffer.get_insert():
+            return
+        if buffer.get_iter_at_mark(mark).get_offset() != self._preview_offset:
+            self._clear_preview(self.tr("Cursor moved. Preview again at the current cursor.",
+                "İmleç taşındı. Güncel imleç konumunda yeniden önizleyin.",
+                "Cursor verschoben. Vorschau an der aktuellen Cursorposition erneut öffnen."))
+
     def _source_changed(self, _buffer):
         # Undo changes the revision too, even when it restores identical bytes.
         self.revision += 1
@@ -251,7 +263,8 @@ class ManuscriptPage:
             return current()
 
         buffer = self.source.get_buffer()
-        offset = buffer.get_iter_at_mark(buffer.get_insert()).get_offset()
+        # Pin before reading: cursor movement can also cancel an in-flight preview.
+        offset = self._preview_offset = buffer.get_iter_at_mark(buffer.get_insert()).get_offset()
         try:
             evidence = selection.read()
         except Hold:
