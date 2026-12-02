@@ -934,13 +934,19 @@ class AnalysisView:
         except Hold as exc:
             self.ui.set_state("ready", str(exc))
 
-    def _export_policy(self, context, ident):
-        self._matches(context)
-        profile = self._profile()
-        decision, reason = profiles.effective(profile).evaluate(
-            "filesystem_write", ("csv_analysis_export",), self.ui.store.policy_now())
-        if decision != profiles.ALLOW and reason != "no_rule_matches":
-            raise Hold("export_not_authorized")
+    def _export_policy(self, context, ident, kind):
+        if kind == "orbit":
+            if ident is None or self.ui.chat_files._orbit_result != ident:
+                raise Hold("export_not_authorized")
+            self._matches(context, ORBIT_RUN_SCOPES)
+            write_scopes = (("orbit_analysis_export",), ("file",), ("folder",), ("folder", "file", "orbit_analysis_export"))
+        else:
+            self._matches(context)
+            write_scopes = (("csv_analysis_export",),)
+        for scope in write_scopes:
+            decision, reason = self.live_policy.evaluate("filesystem_write", scope)
+            if decision != profiles.ALLOW and reason != "no_rule_matches":
+                raise Hold("export_not_authorized")
         return self.controller.get(ident)
 
     def review_for_paper(self):
@@ -1016,14 +1022,17 @@ class AnalysisView:
             return
         dialog.present()
 
-    def choose_export(self):
+    def choose_export(self, *, orbit_id=None):
         """A local save dialog grants one destination, never an overwrite."""
-        if self.ui.busy or self.dialog is not None or self.ui.owned_picker is not None or self.last is None:
+        if self.ui.busy or self.ui.closing or self.dialog is not None or self.ui.owned_picker is not None:
             return
-        context, ident = self.context, self.target
-        kind = self.export_format.get_active_id()
+        context = self.context
+        ident = self.target if orbit_id is None else orbit_id
+        kind = self.export_format.get_active_id() if orbit_id is None else "orbit"
+        if ident is None:
+            return
         try:
-            self._export_policy(context, ident)
+            pinned = ref(self._export_policy(context, ident, kind))
             if kind not in analysis_export.FORMATS:
                 raise Hold("export_invalid_format")
         except Hold as exc:
@@ -1038,37 +1047,55 @@ class AnalysisView:
         dialog.set_modal(True)
         dialog.set_current_name("jarvis-" + kind + analysis_export.FORMATS[kind])
         self.dialog = dialog
+        consumed = False
 
         def response(d, result):
-            if d is not self.dialog:
+            nonlocal consumed
+            if d is not self.dialog or consumed:
                 return
-            path = None
+            consumed = True
+            path = parent = None
             try:
                 if result == Gtk.ResponseType.ACCEPT:
                     file = d.get_file()
-                    path = file.get_path() if file is not None else None
-                    if not path:
+                    selected = file.get_path() if file is not None else None
+                    if not selected:
                         raise Hold("export_invalid_destination")
+                    if self._export_policy(context, ident, kind) is not pinned():
+                        raise Hold("analysis_invalid_lineage")
+                    if kind == "orbit":
+                        parent = analysis_export.destination_parent(selected)
+                    path = selected
             except Hold as exc:
                 self.ui.set_state("ready", str(exc))
             except Exception:
                 self.ui.set_state("ready", "export_invalid_destination")
             finally:
-                self._drop_dialog()
+                if self.dialog is d:
+                    self._drop_dialog()
+                else:
+                    path = None
                 self.ui.refresh()
             if path is not None:
-                self.save_selected(path, kind, context, ident)
+                if kind == "orbit":
+                    self.save_selected(path, kind, context, ident, expected_parent=parent, expected_artifact=pinned())
+                else:
+                    self.save_selected(path, kind, context, ident)
 
         self.handler = dialog.connect("response", response)
         dialog.show()
         self.ui.refresh()
 
-    def save_selected(self, path, kind, context, ident):
+    def save_selected(self, path, kind, context, ident, *, expected_parent=None, expected_artifact=None):
         """Trusted save acceptance only. No agent or prompt may supply a path."""
         if self.ui.busy or self.dialog is not None or self.ui.closing:
             return False
         try:
-            artifact = self._export_policy(context, ident)
+            artifact = self._export_policy(context, ident, kind)
+            if kind == "orbit" and expected_parent is None:
+                raise Hold("export_invalid_destination")
+            if kind == "orbit" and artifact is not expected_artifact:
+                raise Hold("analysis_invalid_lineage")
             def png(svg):
                 return bytes(self._texture(svg).save_to_png_bytes().get_data())
             data = analysis_export.encode(artifact, kind, png=png)
@@ -1076,15 +1103,17 @@ class AnalysisView:
             # mode changes and close cannot interleave with final publication.
             # No model or arbitrary executable runs during this operation.
             def authorized():
-                self._export_policy(context, ident)
-                return not self.ui.busy and not self.ui.closing
-            analysis_export.write_new(path, kind, data, authorized=authorized)
+                return (not self.ui.busy and not self.ui.closing
+                        and self._export_policy(context, ident, kind) is artifact)
+            analysis_export.write_new(path, kind, data, authorized=authorized, expected_parent=expected_parent)
         except Hold as exc:
             self.ui.set_state("ready", str(exc))
             return False
         except Exception:
             self.ui.set_state("ready", "export_write_failed")
             return False
+        if kind == "orbit" and self.authorized(context, "artifact_read", ident):
+            self.ui.chat_files.orbit_saved(ident, hashlib.sha256(data).hexdigest())
         self.ui.set_state("ready", self.tr(
             "New local result file saved.", "Yeni yerel sonuç dosyası kaydedildi.",
             "Neue lokale Ergebnisdatei gespeichert."))

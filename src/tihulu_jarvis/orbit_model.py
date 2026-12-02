@@ -44,6 +44,11 @@ class OrbitModel:
     end_time: Decimal
     states: tuple[tuple[Decimal, ...], ...]
 
+    def declared_inputs(self):
+        """Preserve the reviewed decimal values independently of binary64 samples."""
+        return {**_CONVENTION, "mu": str(self.mu), "epoch": str(self.epoch), "end_time": str(self.end_time),
+                "states": [[str(component) for component in state] for state in self.states]}
+
     def summary(self):
         lines = [f"{key}: {value}" for key, value in _CONVENTION.items()]
         lines += [f"mu: {self.mu}", f"epoch: {self.epoch}", f"end_time: {self.end_time}"]

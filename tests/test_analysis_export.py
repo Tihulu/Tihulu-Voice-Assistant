@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tihulu_jarvis.analysis_controller import Artifact
-from tihulu_jarvis.analysis_export import encode, write_new
+from tihulu_jarvis.analysis_export import destination_parent, encode, write_new
 from tihulu_jarvis.temperature_engine import analyze_temperature, render_svg
 from tihulu_jarvis.voice.m1 import Hold
 
@@ -135,4 +135,38 @@ class WriterTests(unittest.TestCase):
         with patch("os.write", side_effect=OSError("private canary")):
             with self.assertRaisesRegex(Hold, "^export_write_failed$"):
                 self.write()
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_changed_parent_or_late_destination_cannot_redirect_an_orbit_save(self):
+        destination = self.root / "chosen"
+        destination.mkdir(mode=0o700)
+        target = destination / "run.json"
+        moved = self.root / "old"
+        original = os.fsync
+        for change, reason in (("rename", "export_destination_changed"), ("occupy", "export_destination_exists")):
+            pin = destination_parent(str(target))
+
+            def change_after_write(fd):
+                original(fd)
+                if change == "rename":
+                    destination.rename(moved)
+                    destination.mkdir(mode=0o700)
+                else:
+                    target.write_bytes(b"untouched")
+
+            with self.subTest(change=change), patch("os.fsync", side_effect=change_after_write):
+                with self.assertRaisesRegex(Hold, reason):
+                    write_new(str(target), "orbit", b"bounded fixture", authorized=lambda: True, expected_parent=pin)
+            self.assertFalse(list(moved.iterdir()))
+        self.assertEqual(list(destination.iterdir()), [target])
+        self.assertEqual(target.read_bytes(), b"untouched")
+
+    def test_short_write_then_failure_leaves_no_artifact_or_temporary_file(self):
+        actual = os.write
+        def partial(fd, data):
+            if len(data) == len(self.data):
+                return actual(fd, data[:1])
+            raise OSError
+        with patch("os.write", side_effect=partial), self.assertRaisesRegex(Hold, "export_write_failed"):
+            self.write()
         self.assertFalse(list(self.root.iterdir()))

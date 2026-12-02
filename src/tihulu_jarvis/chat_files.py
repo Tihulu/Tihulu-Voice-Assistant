@@ -25,6 +25,7 @@ class ChatFiles:
         self._row_changed = Event()
         self._orbit_approval = None
         self._orbit_result = None
+        self._orbit_save = None
         self._fits_invalidated = Event()
         self._typed_selector = None
         self._pending_fits = self._active_fits = None
@@ -454,6 +455,8 @@ class ChatFiles:
         if self._orbit_result is not None and (not local or not ui.analysis.authorized(
                 ui.analysis.context, "artifact_read", self._orbit_result)):
             self._drop_orbit_result()
+        if self._orbit_save is not None:
+            self._orbit_save.set_sensitive(idle)
         if self._orbit_approval is not None:
             reserve, execute, review, epoch, _ = self._orbit_approval
             if (self._preview_scopes != ORBIT_READ_SCOPES or epoch != ui.session.epoch
@@ -692,12 +695,23 @@ class ChatFiles:
 
     def _drop_orbit_result(self):
         ident, self._orbit_result = self._orbit_result, None
+        button, self._orbit_save = self._orbit_save, None
+        if button is not None and button.get_parent() is self.orbit_controls:
+            self.orbit_controls.remove(button)
         if ident is not None:
             analysis = self.ui.analysis
             with analysis.lock:
                 analysis.grants.discard(("orbit_artifact_read", ident))
             self._preview_scopes = ()
             self.preview.set_text("")
+
+    def orbit_saved(self, ident, digest):
+        if self._orbit_result == ident:
+            line = self.tr("Saved file SHA-256", "Kaydedilen dosyanın SHA-256 değeri", "SHA-256 der gespeicherten Datei")
+            line = f"\n{line}: {digest}"
+            text = self.preview.get_text()
+            if not text.endswith(line):
+                self.preview.set_text(text + line)
 
     async def _execute_orbit(self, epoch, context, review):
         ui, analysis = self.ui, self.ui.analysis
@@ -729,6 +743,16 @@ class ChatFiles:
                 lines.append(self.tr("Artifact", "Çıktı", "Ergebnis-ID") + ": " + ident)
                 self._orbit_result, self._preview_scopes = ident, ORBIT_RUN_SCOPES
                 self.preview.set_text("\n".join(lines))
+                ui.session.check(epoch)
+                controller.check_publication(job, artifact)
+                button = self.Gtk.Button(label=self.tr("Save this simulation…", "Bu simülasyonu kaydet…",
+                                                       "Diese Simulation speichern…"))
+                def save(clicked):
+                    if clicked is self._orbit_save and ident == self._orbit_result:
+                        analysis.choose_export(orbit_id=ident)
+                button.connect("clicked", save)
+                self._orbit_save = button
+                self.orbit_controls.append(button)
                 ui.session.check(epoch)
                 controller.check_publication(job, artifact)
             except BaseException:

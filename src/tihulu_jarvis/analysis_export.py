@@ -3,17 +3,19 @@
 import csv
 import hashlib
 import io
+import json
 import os
 import stat
+from dataclasses import asdict
 from uuid import uuid4
 
-from .analysis_controller import Artifact, MeasurementOutput
+from .analysis_controller import Artifact, MeasurementOutput, OrbitArtifact
 from .voice.m1 import Hold
 
 MAX_EXPORT = 4 * 1024 * 1024
 FORMATS = {
     "svg": ".svg", "png": ".png",
-    "data": ".csv", "summary": ".csv",
+    "data": ".csv", "summary": ".csv", "orbit": ".json",
 }
 
 
@@ -46,8 +48,33 @@ def normalized_csv(series):
     return _bounded(_csv(("time_s", "temperature_c"), series.points))
 
 
+def _orbit_json(artifact):
+    if not isinstance(artifact, OrbitArtifact):
+        raise Hold("export_invalid_artifact")
+    solution = artifact.solution
+    payload = {
+        "schema": "tihulu-jarvis.orbit-result/1", "artifact_id": artifact.id, "job_id": artifact.task_id,
+        "source_sha256": solution.model.source_sha256, "inputs": solution.model.declared_inputs(),
+        "solver": asdict(solution.settings),
+        "runtime": {"scipy": solution.scipy_version, "numpy": solution.numpy_version, "dtype": "float64",
+                    "producer": "tihulu_jarvis.orbit_engine.integrate_orbits"},
+        "rhs_evaluations": dict(zip(("coarse", "fine"), solution.rhs_evaluations)),
+        "max_position_difference": solution.max_position_difference,
+        "grid": "fine", "columns": ["time", "body_1", "body_2"], "state_columns": ["x", "y", "vx", "vy"],
+        "samples": [[row.time, *row.states] for row in solution.samples],
+    }
+
+    def canonical(value):
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+    digest = hashlib.sha256(canonical(payload)).hexdigest()
+    return _bounded(canonical({"payload": payload, "payload_sha256": digest}) + b"\n")
+
+
 def encode(artifact, kind, *, png=None):
     """Only internal artifacts and, for PNG, a trusted native encoder."""
+    if kind == "orbit":
+        return _orbit_json(artifact)
     if not isinstance(artifact, Artifact):
         raise Hold("export_invalid_artifact")
     if hashlib.sha256(artifact.svg).hexdigest() != artifact.svg_sha256:
@@ -78,7 +105,18 @@ def encode(artifact, kind, *, png=None):
     return _bounded(data)
 
 
-def write_new(path, kind, data, *, authorized):
+def destination_parent(path):
+    """Remember the identity of the directory accepted in the local save chooser."""
+    try:
+        info = os.stat(os.path.dirname(path), follow_symlinks=False)
+    except OSError:
+        raise Hold("export_invalid_destination") from None
+    if not stat.S_ISDIR(info.st_mode):
+        raise Hold("export_invalid_destination")
+    return info.st_dev, info.st_ino
+
+
+def write_new(path, kind, data, *, authorized, expected_parent=None):
     """Publish a new private file; never replace an existing entry.
 
     Linux directory-relative traversal rejects symlink components. A temporary
@@ -119,6 +157,8 @@ def write_new(path, kind, data, *, authorized):
         if authorized() is not True:
             raise Hold("export_not_authorized")
         info = os.fstat(directory)
+        if expected_parent is not None and (info.st_dev, info.st_ino) != expected_parent:
+            raise Hold("export_destination_changed")
         if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o022:
             raise Hold("export_destination_not_private")
         name = ".jarvis-" + uuid4().hex + ".tmp"
@@ -137,6 +177,8 @@ def write_new(path, kind, data, *, authorized):
         os.fsync(fd)
         if authorized() is not True:
             raise Hold("export_not_authorized")
+        if expected_parent is not None and destination_parent(path) != expected_parent:
+            raise Hold("export_destination_changed")
         # No replace: even a symlink or directory at the target is refused.
         os.link(temp, parts[-1], src_dir_fd=directory, dst_dir_fd=directory,
                 follow_symlinks=False)

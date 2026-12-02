@@ -635,6 +635,104 @@ class FolderFitsReviewTests(DesktopFixture):
         self.assertFalse(self.ui.analysis.controller._artifacts)
 
     @unittest.skipUnless(importlib.util.find_spec("scipy"), "optional orbit runtime unavailable")
+    def test_native_save_persists_only_the_selected_run_and_all_accepted_samples(self):
+        source = self.root / "c.json"
+        source.write_bytes(ORBIT_INPUT)
+        destination = Path(self.profile_home).resolve() / "output"
+        destination.mkdir(mode=0o700)
+        self._choose_fits_row()
+        self.view.entries.set_active_id("2")
+        previous = None
+        analysis = self.ui.analysis
+        with patch.object(ac, "integrate_orbits", wraps=ac.integrate_orbits) as engine:
+            for number in (1, 2):
+                _, run = self.orbit_buttons()
+                self.click(run)
+                self.until(lambda: not self.ui.busy)
+                self.assert_no_failed_turn()
+                ident = self.view._orbit_result
+                art = analysis.controller.get(ident)
+                if previous is not None:
+                    old_button.emit("clicked")
+                    self.assertIsNone(analysis.dialog)
+                button = self.view.orbit_controls.get_first_child()
+                self.assertTrue(button.get_mapped())
+                self.click(button)
+                chooser = analysis.dialog
+                self.assertEqual(chooser.get_action(), Gtk.FileChooserAction.SAVE)
+                target = destination / f"result-{number}.json"
+                self.until(lambda: chooser.get_current_folder() is not None)
+                chooser.set_current_name(target.name)
+                self.assertTrue(chooser.set_file(Gio.File.new_for_path(str(target))))
+                self.until(lambda: chooser.get_file() is not None and chooser.get_file().get_path() == str(target))
+                self.assertFalse(target.exists())
+                # Exercise the native chooser's own response sequence under Xvfb.
+                inner, = [w for w in Gtk.Window.list_toplevels() if isinstance(w, Gtk.FileChooserDialog)
+                          and w.get_visible() and w.get_action() == Gtk.FileChooserAction.SAVE]
+                inner.response(Gtk.ResponseType.ACCEPT)
+                self.until(lambda: analysis.dialog is None)
+
+                raw = target.read_bytes()
+                digest = hashlib.sha256(raw).hexdigest()
+                self.assertIn(digest, self.view.preview.get_text())
+                saved = json.loads(raw)
+                record = saved["payload"]
+                canonical = json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+                self.assertEqual(hashlib.sha256(canonical).hexdigest(), saved["payload_sha256"])
+                self.assertEqual((record["job_id"], record["artifact_id"]), (art.task_id, art.id))
+                self.assertEqual(record["source_sha256"], hashlib.sha256(ORBIT_INPUT).hexdigest())
+                self.assertEqual(record["inputs"]["states"], [["1", "0", "0", "1"], ["4", "0", "0", "0.5"]])
+                self.assertEqual(record["inputs"]["units"], "normalized")
+                self.assertEqual(record["inputs"]["frame"], "central-inertial-xy")
+                self.assertEqual(record["solver"]["max_steps"], [0.25, 0.125])
+                self.assertEqual(record["runtime"]["scipy"], art.solution.scipy_version)
+                self.assertEqual(record["runtime"]["numpy"], art.solution.numpy_version)
+                self.assertEqual(record["rhs_evaluations"], dict(zip(("coarse", "fine"), art.solution.rhs_evaluations)))
+                self.assertEqual(record["max_position_difference"], art.solution.max_position_difference)
+                self.assertEqual(len(record["samples"]), 257)
+                self.assertEqual(record["samples"], [[s.time, *map(list, s.states)] for s in art.solution.samples])
+                self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+                if previous is not None:
+                    self.assertEqual(record["samples"], previous["samples"])
+                    self.assertNotEqual(record["job_id"], previous["job_id"])
+                    self.assertNotEqual(record["artifact_id"], previous["artifact_id"])
+                    self.assertNotEqual(digest, old_digest)
+                previous, old_button, old_digest = record, button, digest
+                self.assertEqual(engine.call_count, number)
+        self.assertEqual(source.read_bytes(), ORBIT_INPUT)
+        self.assertEqual(len(list(destination.iterdir())), 2)
+        self.assertNotIn(old_digest, "\n".join(self.bubbles()))
+        self.jan.assert_not_called()
+
+    @unittest.skipUnless(importlib.util.find_spec("scipy"), "optional orbit runtime unavailable")
+    def test_orbit_save_rechecks_write_and_result_read_after_chooser_open(self):
+        (self.root / "c.json").write_bytes(ORBIT_INPUT)
+        expires = self.ui.store._clock.now() + 300
+        self.select(profiles.Rule("filesystem_write", ("orbit_analysis_export",), profiles.ALLOW, "fixture", expires))
+        self.view.entries.set_active_id("2")
+        _, run = self.orbit_buttons()
+        self.click(run)
+        self.until(lambda: not self.ui.busy)
+        self.assert_no_failed_turn()
+        analysis = self.ui.analysis
+        target = self.root / "denied.json"
+        button = self.view.orbit_controls.get_first_child()
+        for lost in ("write", "read"):
+            self.click(button)
+            chooser = analysis.dialog
+            with patch.object(chooser, "get_file", return_value=Gio.File.new_for_path(str(target))):
+                if lost == "write":
+                    with patch.object(self.ui.store._clock, "now", return_value=expires + 1):
+                        chooser.emit("response", Gtk.ResponseType.ACCEPT)
+                else:
+                    with analysis.lock:
+                        analysis.grants.remove(("orbit_artifact_read", self.view._orbit_result))
+                    chooser.emit("response", Gtk.ResponseType.ACCEPT)
+            self.assertIsNone(analysis.dialog)
+            self.assertFalse(target.exists())
+        self.assertEqual(self.view.preview.get_text(), "")
+
+    @unittest.skipUnless(importlib.util.find_spec("scipy"), "optional orbit runtime unavailable")
     def test_lost_authority_or_changed_input_at_solver_commit_refuses_the_completed_result(self):
         path = self.root / "c.json"
         path.write_bytes(ORBIT_INPUT)
