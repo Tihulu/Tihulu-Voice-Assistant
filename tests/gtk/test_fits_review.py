@@ -393,7 +393,24 @@ class FolderFitsReviewTests(DesktopFixture):
     @unittest.skipUnless(all(importlib.util.find_spec(m) for m in ("astropy", "numpy")),
                          "optional FITS runtime unavailable")
     def test_observed_fits_table_uses_the_authorized_receipt_at_the_manuscript_cursor(self):
-        digest = hashlib.sha256(self.write_images().read_bytes()).hexdigest()
+        self._check_observed_fits_table(self.write_images(), "Jy", ((2, 5, 1, 110.0), (1, 6, 0, 2600.0)))
+
+    @unittest.skipUnless(all(importlib.util.find_spec(m) for m in ("astropy", "numpy")),
+                         "optional FITS runtime unavailable")
+    def test_signed_fits_scale_and_stored_blanks_reach_the_observed_table(self):
+        import numpy as np
+        from astropy.io import fits
+
+        # Stored 30 is missing; stored 0 is a valid physical value of 30 mJy.
+        stored = np.array([[0, 2, 30], [8, 14, 30]], dtype=np.int16)
+        image = fits.ImageHDU(data=stored, name="SCI", ver=2)
+        image.header.update({"BSCALE": -2, "BZERO": 30, "BLANK": 30, "BUNIT": "mJy"})
+        path = self.root / "a.fits"
+        fits.HDUList([fits.PrimaryHDU(), image]).writeto(path, overwrite=True)
+        self._check_observed_fits_table(path, "mJy", ((2, 4, 2, 20.0),))
+
+    def _check_observed_fits_table(self, path, unit, expected):
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
         self._choose_fits_row()
         paper, analysis = self.ui.manuscript, self.ui.analysis
         source = paper.source.get_buffer()
@@ -409,7 +426,7 @@ class FolderFitsReviewTests(DesktopFixture):
 
         original = editor_state()
         stale = None
-        for version, finite, missing, median in ((2, 5, 1, 110.0), (1, 6, 0, 2600.0)):
+        for version, finite, missing, median in expected:
             self.text(f"Measure SCI,{version} in the selected file")
             review = self.view.fits_review_host.get_first_child().get_first_child()
             self.click(review.get_next_sibling())
@@ -420,7 +437,9 @@ class FolderFitsReviewTests(DesktopFixture):
             self.assertTrue(button.get_mapped())
             grant, = analysis.grants
             artifact = analysis.controller.get(grant[1])
-            self.assertIn(artifact.task_id, label.get_text())
+            for value in (f"Median pixel value: {median} {unit}", f"Finite pixels: {finite} · Missing: {missing}",
+                          digest, artifact.task_id, artifact.id):
+                self.assertIn(value, label.get_text())
             with (patch.object(files, "read_reviewed_bytes") as reread,
                   patch.object(analysis.controller, "_job_scope") as jobs,
                   patch.object(analysis_export, "write_new") as write):
@@ -435,7 +454,7 @@ class FolderFitsReviewTests(DesktopFixture):
                 self.assertTrue(all(line.startswith("+") for line in lines[3:]))
                 block = "\r\n".join(line[1:] for line in lines[3:]) + "\r\n"
                 for value in ("Observed FITS image", "Median pixel value",
-                              f"SCI & {version} & 2 & 3 & {finite} & {missing} & {median} & Jy",
+                              f"SCI & {version} & 2 & 3 & {finite} & {missing} & {median} & {unit}",
                               digest, artifact.task_id, artifact.id):
                     self.assertIn(value, block)
                 after = draft[:offset] + block + draft[offset:]
