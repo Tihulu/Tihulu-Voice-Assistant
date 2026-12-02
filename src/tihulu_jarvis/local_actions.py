@@ -30,6 +30,10 @@ COMMANDS = {
         "Review the selected orbit model", "Seçili yörünge modelini gözden geçir",
         "Prüfe das ausgewählte Bahnmodell",
     ),
+    "reopen_orbit_result": (
+        "Reopen the selected orbit result", "Seçili yörünge sonucunu yeniden aç",
+        "Öffne das ausgewählte Bahnergebnis erneut",
+    ),
     "discover_audio_models": (
         "find existing audio models", "find local audio models",
         "mevcut ses modellerini bul", "yerel ses modellerini bul",
@@ -42,6 +46,11 @@ _LOOKUP = {fold(command): action for action, commands in COMMANDS.items()
 @dataclass(frozen=True)
 class FitsReviewRequest:
     extension: tuple[str, int]
+
+
+@dataclass(frozen=True)
+class ReopenOrbitRequest:
+    expected_sha256: str | None
 
 
 _FITS_SELECTOR = re.compile(r"([A-Za-z][A-Za-z0-9_-]{0,67})[ ]*,[ ]*([+-]?[0-9]{1,20})")
@@ -59,6 +68,10 @@ def direct(text):
     if not isinstance(text, str) or len(text) > 512:
         return None
     text = text.strip().removesuffix(".").strip()
+    parts = re.split(r"\s+SHA-256\s*:", text, maxsplit=1, flags=re.IGNORECASE)
+    if _LOOKUP.get(fold(parts[0])) == "reopen_orbit_result":
+        # Even a malformed checksum on this explicit local command stays local.
+        return ReopenOrbitRequest(parts[1].strip().lower() if len(parts) == 2 else None)
     action = _LOOKUP.get(fold(text))
     if action is not None:
         return action

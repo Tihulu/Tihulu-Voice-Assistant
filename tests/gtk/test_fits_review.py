@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from test_desktop import DesktopFixture, Gio, Gtk
-from tihulu_jarvis import analysis_controller as ac, files, profiles
+from tihulu_jarvis import analysis_controller as ac, analysis_export, desktop, files, profiles
 from tihulu_jarvis.voice.m1 import Hold
 
 
@@ -643,6 +643,7 @@ class FolderFitsReviewTests(DesktopFixture):
         self._choose_fits_row()
         self.view.entries.set_active_id("2")
         previous = None
+        receipts = []
         analysis = self.ui.analysis
         with patch.object(ac, "integrate_orbits", wraps=ac.integrate_orbits) as engine:
             for number in (1, 2):
@@ -705,11 +706,87 @@ class FolderFitsReviewTests(DesktopFixture):
                     self.assertNotEqual(record["artifact_id"], previous["artifact_id"])
                     self.assertNotEqual(digest, old_digest)
                 previous, old_button, old_digest = record, button, digest
+                receipts.append((digest, art.task_id, art.id, record["samples"][-1]))
                 self.assertEqual(engine.call_count, number)
         self.assertEqual(source.read_bytes(), ORBIT_INPUT)
         self.assertEqual(len(list(destination.iterdir())), 2)
         self.assertNotIn(old_digest, "\n".join(self.bubbles()))
         self.jan.assert_not_called()
+        self._reopen_after_close(destination, receipts)
+
+    def _reopen_after_close(self, destination, receipts):
+        self.ui.win.close()
+        self.until(lambda: not self.app.get_windows())
+        self.ui = desktop.create_window(self.app, self.loop, self.bridge)
+        self.until(lambda: self.ui.win.get_mapped())
+        self.view, self.root = self.ui.chat_files, destination
+        expires = self.ui.store._clock.now() + 300
+        profile = profiles.Profile(id="read-orbit", name="Read saved orbit", based_on_mode="LOCAL_ONLY",
+            filesystem_rules=(profiles.Rule("filesystem_read", ("orbit_result",), profiles.ALLOW, "fixture", expires),))
+        self.ui.store.save(profile)
+        self.ui.activate_profile(profile.id)
+        self._choose_fits_row()
+        request = "Reopen the selected orbit result"
+        controller = self.ui.analysis.controller
+        with (patch.object(ac, "integrate_orbits") as engine, patch.object(controller, "_job_scope") as reserve,
+              patch.object(analysis_export, "write_new") as write):
+            for index, (digest, job, artifact, last) in enumerate(receipts):
+                self.view.entries.set_active_id(str(index))
+                self.text(request)
+                self.assertIn("no reference digest supplied", self.view.preview.get_text())
+                self.text(f"{request} SHA-256: {digest}")
+                text = self.view.preview.get_text()
+                self.assertTrue(self.view.preview.get_mapped())
+                for value in (digest, job, artifact, "File matches the supplied SHA-256.", "N = 257",
+                              "SciPy", "NumPy", *(f"{v:.12g}" for state in last[1:] for v in state)):
+                    self.assertIn(value, text)
+                self.text(f"{request} SHA-256: {receipts[1-index][0]}")
+                self.assertIn("does not match", self.ui.status.get_text())
+                self.assertEqual(self.view.preview.get_text(), "")
+                self.assertNotIn(digest, "\n".join(self.bubbles()))
+
+            started, release = Event(), Event()
+            read = files.read_reviewed_bytes
+            def delayed(*args, **kwargs):
+                data = read(*args, **kwargs)
+                started.set()
+                if not release.wait(5):
+                    raise AssertionError("saved orbit read timeout")
+                return data
+            with patch.object(files, "read_reviewed_bytes", side_effect=delayed):
+                self.ui.entry.set_text(request)
+                self.click(self.ui.send)
+                try:
+                    self.until(started.is_set)
+                    self.view.entries.set_active_id("0")
+                    self.view.entries.set_active_id("1")
+                finally:
+                    release.set()
+                self.until(lambda: not self.ui.busy)
+            self.assertEqual(self.view.preview.get_text(), "")
+            self.text(request)
+            self.assertIn(receipts[1][1], self.view.preview.get_text())
+            with patch.object(self.ui.store._clock, "now", return_value=expires + 1):
+                self.view.refresh()
+                self.assertEqual(self.view.preview.get_text(), "")
+                self.assertTrue(self.view.current("file"))
+            path = destination / "result-2.json"
+            worker = self.view.run_worker
+            async def replace_after_read(*args):
+                result = await worker(*args)
+                replacement = path.with_suffix(".tmp")
+                replacement.write_bytes(path.read_bytes()[:-20])
+                replacement.replace(path)
+                return result
+            with patch.object(self.view, "run_worker", side_effect=replace_after_read):
+                self.text(request)
+            self.assertEqual(self.ui.status.get_text(), "file_changed")
+            self.assertEqual(self.view.preview.get_text(), "")
+            self.assertFalse(controller._artifacts)
+            reserve.assert_not_called()
+            engine.assert_not_called()
+            write.assert_not_called()
+            self.jan.assert_not_called()
 
     @unittest.skipUnless(importlib.util.find_spec("scipy"), "optional orbit runtime unavailable")
     def test_orbit_save_rechecks_write_and_result_read_after_chooser_open(self):

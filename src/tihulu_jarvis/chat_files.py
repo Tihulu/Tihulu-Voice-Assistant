@@ -6,15 +6,17 @@ import json
 import re
 from threading import Event
 
-from . import files, profiles
+from . import files, local_actions, profiles
 from .analysis_controller import FitsSelection
 from .analysis_ui import FITS_READ_SCOPES, ORBIT_RUN_SCOPES
 from .orbit_model import ORBIT_READ_SCOPES, OrbitReview, parse_model
+from .orbit_record import read_saved_orbit
 from .owned_wait import finish_owned
 from .voice.m1 import Hold
 
 
 _FILE_READ = ("folder", "file")
+_SAVED_ORBIT_READ = (*ORBIT_READ_SCOPES, ("orbit_result",), ("folder", "file", "orbit_model", "orbit_result"))
 
 
 class ChatFiles:
@@ -561,18 +563,21 @@ class ChatFiles:
         ui.submit(run, kind="file_research", label=self.tr("List local folder",
             "Yerel klasörü listele", "Lokalen Ordner auflisten"))
 
-    def read(self, *, orbit_model=False):
+    def read(self, *, kind="text", expected_sha256=None):
         ui = self.ui
         if ui.busy or ui.closing:
             return False
         folder, changed = self.folder, self._row_changed
         token = self.entries.get_active_id()
-        scopes = ORBIT_READ_SCOPES if orbit_model else _FILE_READ
+        scopes = {"text": _FILE_READ, "orbit_model": ORBIT_READ_SCOPES, "saved_orbit": _SAVED_ORBIT_READ}[kind]
         self._dismiss_orbit()
         self._drop_orbit_result()
         self._preview_scopes = ()
         self.preview.set_text("")
         try:
+            if expected_sha256 is not None and not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
+                raise Hold(self.tr("Enter a 64-digit hexadecimal SHA-256.", "64 onaltılık basamaklı SHA-256 girin.",
+                                   "Einen SHA-256-Wert mit 64 Hexadezimalstellen eingeben."))
             if changed.is_set() or self.folder is not folder:
                 raise Hold("file_selection_changed")
             if token is None or not self.current("file"):
@@ -594,18 +599,28 @@ class ChatFiles:
                 if changed.is_set():
                     raise Hold("file_selection_changed")
                 checkpoint()
-            if not orbit_model:
+            if kind == "text":
                 return files.preview(folder.root, entry.name, expected_root=folder.identity,
                                      expected_entry=entry.identity, checkpoint=check_row)
             data = files.read_reviewed_bytes(folder, entry, checkpoint=check_row)
-            model = parse_model(data)
+            if kind == "saved_orbit":
+                return read_saved_orbit(data, expected_sha256)
+            result = OrbitReview(folder, entry, parse_model(data), changed)
             files.check_reviewed_entry(folder, entry, checkpoint=check_row)
-            return OrbitReview(folder, entry, model, changed)
+            return result
 
         async def run(epoch):
             try:
                 result = await self.run_worker(epoch, profile_id, live, scopes, read_selected)
             except Hold as exc:
+                if str(exc) == "orbit_file_digest_mismatch":
+                    raise Hold(self.tr("File does not match the supplied SHA-256.",
+                                       "Dosya, verilen SHA-256 ile eşleşmiyor.",
+                                       "Die Datei stimmt nicht mit dem angegebenen SHA-256 überein.")) from None
+                if str(exc) == "orbit_invalid_record":
+                    raise Hold(self.tr("Invalid or inconsistent saved orbit result.",
+                                       "Kaydedilmiş yörünge sonucu geçersiz veya tutarsız.",
+                                       "Ungültiges oder inkonsistentes gespeichertes Bahnergebnis.")) from None
                 if str(exc) != "orbit_invalid_model":
                     raise
                 raise Hold(self.tr("Invalid orbit model. Required JSON fields",
@@ -615,8 +630,17 @@ class ChatFiles:
                            "mu, epoch, end_time, states=[[x,y,vx,vy],[x,y,vx,vy]].") from None
             if changed.is_set() or self.folder is not folder or self.entries.get_active_id() != token:
                 raise Hold("file_selection_changed")
+            if kind == "saved_orbit":
+                # The name can be replaced while the parsed result awaits UI delivery.
+                def check_reopen():
+                    ui.session.check(epoch)
+                    if not all(self.allowed(live, scope) for scope in scopes):
+                        raise Hold("local_file_not_authorized")
+                files.check_reviewed_entry(folder, entry, checkpoint=check_reopen)
             self._preview_scopes = scopes
-            if orbit_model:
+            if kind == "saved_orbit":
+                self.preview.set_text(self._saved_orbit_text(entry.name, result, expected_sha256 is not None))
+            elif kind == "orbit_model":
                 heading = self.tr("Reviewed: two noninteracting test particles. Proposed local solver settings:",
                                   "Gözden geçirildi: etkileşmeyen iki test parçacığı. Önerilen yerel çözücü ayarları:",
                                   "Geprüft: zwei nicht wechselwirkende Testteilchen. Vorgesehene lokale Solver-Einstellungen:")
@@ -626,12 +650,37 @@ class ChatFiles:
             else:
                 self.preview.set_text(result)
             self.refresh()
-        if orbit_model:
+        if kind == "saved_orbit":
+            label = self.tr("Reopen saved simulation", "Kaydedilmiş simülasyonu yeniden aç", "Gespeicherte Simulation öffnen")
+        elif kind == "orbit_model":
             label = self.tr("Review orbit inputs", "Yörünge girdilerini gözden geçir", "Bahndaten prüfen")
         else:
             label = self.tr("Preview local text file", "Yerel metin dosyasını önizle", "Lokale Textdatei ansehen")
         ui.submit(run, kind="file_research", label=label)
         return True
+
+    def _saved_orbit_text(self, name, record, matched):
+        solution = record.solution
+        if matched:
+            trust = self.tr("File matches the supplied SHA-256.", "Dosya, verilen SHA-256 ile eşleşiyor.",
+                            "Datei stimmt mit dem angegebenen SHA-256 überein.")
+        else:
+            trust = self.tr("Payload checksum verified. Producer and IDs as recorded; no reference digest supplied.",
+                            "İçerik sağlama toplamı doğrulandı. Üretici ve kimlikler dosyadan; referans özeti verilmedi.",
+                            "Inhaltsprüfsumme verifiziert. Erzeuger und IDs laut Datei; kein Vergleichswert angegeben.")
+        lines = [self.tr("Saved simulation · read from file", "Kaydedilmiş simülasyon · dosyadan okundu",
+                         "Gespeicherte Simulation · aus Datei gelesen"), name, trust,
+                 self.tr("File SHA-256", "Dosya SHA-256", "Datei-SHA-256") + ": " + record.file_sha256,
+                 self.tr("Job", "İş", "Auftrag") + ": " + record.job_id,
+                 self.tr("Artifact", "Çıktı", "Ergebnis-ID") + ": " + record.artifact_id,
+                 self.tr("Recorded inputs", "Kaydedilmiş girdiler", "Aufgezeichnete Eingaben"),
+                 solution.model.summary(), solution.settings.summary(),
+                 f"SciPy {solution.scipy_version} · NumPy {solution.numpy_version} · N = {len(solution.samples)}",
+                 f"RHS = {sum(solution.rhs_evaluations)} · max ‖Δr‖₂ = {solution.max_position_difference:.9g}"]
+        last = solution.samples[-1]
+        for i, state in enumerate(last.states, 1):
+            lines.append(f"t = {last.time:g} · {i} (x, y, vx, vy): " + ", ".join(f"{v:.12g}" for v in state))
+        return "\n".join(lines)
 
     def _dismiss_orbit(self):
         pending, self._orbit_approval = self._orbit_approval, None
@@ -708,7 +757,11 @@ class ChatFiles:
     def orbit_saved(self, ident, digest):
         if self._orbit_result == ident:
             line = self.tr("Saved file SHA-256", "Kaydedilen dosyanın SHA-256 değeri", "SHA-256 der gespeicherten Datei")
-            line = f"\n{line}: {digest}"
+            hint = self.tr("To reopen and compare, select the saved file and enter:",
+                           "Yeniden açıp karşılaştırmak için kaydedilen dosyayı seçip şunu yazın:",
+                           "Zum Öffnen und Vergleichen die gespeicherte Datei auswählen und eingeben:")
+            command = self.tr(*local_actions.COMMANDS["reopen_orbit_result"])
+            line = f"\n{line}: {digest}\n{hint}\n{command} SHA-256: {digest}"
             text = self.preview.get_text()
             if not text.endswith(line):
                 self.preview.set_text(text + line)

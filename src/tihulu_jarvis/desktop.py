@@ -4243,8 +4243,14 @@ def create_window(app, loop, bridge=None):
                             self.entry.set_text("")
                         self.bubble("You", text)
                     return
+                if isinstance(action, local_actions.ReopenOrbitRequest):
+                    if self.chat_files.read(kind="saved_orbit", expected_sha256=action.expected_sha256):
+                        if self.entry.get_text().strip() == text:
+                            self.entry.set_text("")
+                        self.bubble("You", tr(*local_actions.COMMANDS["reopen_orbit_result"]))
+                    return
                 if action == "review_orbit_model":
-                    if self.chat_files.read(orbit_model=True):
+                    if self.chat_files.read(kind="orbit_model"):
                         if self.entry.get_text().strip() == text:
                             self.entry.set_text("")
                         self.bubble("You", text)

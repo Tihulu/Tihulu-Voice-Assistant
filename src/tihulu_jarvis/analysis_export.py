@@ -3,13 +3,13 @@
 import csv
 import hashlib
 import io
-import json
 import os
 import stat
 from dataclasses import asdict
 from uuid import uuid4
 
 from .analysis_controller import Artifact, MeasurementOutput, OrbitArtifact
+from .orbit_record import SCHEMA, canonical_json
 from .voice.m1 import Hold
 
 MAX_EXPORT = 4 * 1024 * 1024
@@ -53,7 +53,7 @@ def _orbit_json(artifact):
         raise Hold("export_invalid_artifact")
     solution = artifact.solution
     payload = {
-        "schema": "tihulu-jarvis.orbit-result/1", "artifact_id": artifact.id, "job_id": artifact.task_id,
+        "schema": SCHEMA, "artifact_id": artifact.id, "job_id": artifact.task_id,
         "source_sha256": solution.model.source_sha256, "inputs": solution.model.declared_inputs(),
         "solver": asdict(solution.settings),
         "runtime": {"scipy": solution.scipy_version, "numpy": solution.numpy_version, "dtype": "float64",
@@ -64,11 +64,8 @@ def _orbit_json(artifact):
         "samples": [[row.time, *row.states] for row in solution.samples],
     }
 
-    def canonical(value):
-        return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-
-    digest = hashlib.sha256(canonical(payload)).hexdigest()
-    return _bounded(canonical({"payload": payload, "payload_sha256": digest}) + b"\n")
+    digest = hashlib.sha256(canonical_json(payload)).hexdigest()
+    return _bounded(canonical_json({"payload": payload, "payload_sha256": digest}) + b"\n")
 
 
 def encode(artifact, kind, *, png=None):

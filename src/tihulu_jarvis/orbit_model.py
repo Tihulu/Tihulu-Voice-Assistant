@@ -27,8 +27,8 @@ def _unique(pairs):
     return obj
 
 
-def _number(token):
-    if len(token) > 64:
+def _number(token, max_length=64):
+    if len(token) > max_length:
         raise ValueError
     value = Decimal(token)
     if not value.is_finite() or (value and not _MIN_NORMAL <= value.copy_abs() <= _MAX_NORMAL):
@@ -94,6 +94,30 @@ def parse_model(data):
                          parse_float=_number, parse_int=_number, parse_constant=_number)
     except (ValueError, InvalidOperation, OverflowError, RecursionError):
         raise Hold("orbit_invalid_model") from None
+    return _model_fields(obj, hashlib.sha256(data).hexdigest())
+
+
+def restored_model(inputs, source_sha256):
+    """Decode the decimal strings in a v1 result; the original bytes are not present."""
+    def decimal_text(value):
+        if type(value) is not str:
+            raise ValueError
+        number = _number(value, 80)
+        if str(number) != value:
+            raise ValueError
+        return number
+
+    fields = dict(inputs)
+    for key in ("mu", "epoch", "end_time"):
+        fields[key] = decimal_text(inputs[key])
+    states = inputs["states"]
+    if type(states) is not list or any(type(state) is not list for state in states):
+        raise ValueError
+    fields["states"] = [[decimal_text(value) for value in state] for state in states]
+    return _model_fields(fields, source_sha256)
+
+
+def _model_fields(obj, source_sha256):
     if type(obj) is not dict or obj.keys() != _FIELDS or any(
             obj[key] != value for key, value in _CONVENTION.items()):
         raise Hold("orbit_invalid_model")
@@ -110,4 +134,4 @@ def parse_model(data):
         if (type(state) is not list or len(state) != 4 or
                 not all(type(v) is Decimal for v in state) or state[:2] == [0, 0]):
             raise Hold("orbit_invalid_model")
-    return OrbitModel(hashlib.sha256(data).hexdigest(), mu, epoch, end, tuple(map(tuple, states)))
+    return OrbitModel(source_sha256, mu, epoch, end, tuple(map(tuple, states)))
