@@ -578,6 +578,85 @@ class FolderFitsReviewTests(DesktopFixture):
             export.assert_not_called()
         self.jan.assert_not_called()
 
+    @unittest.skipUnless(all(importlib.util.find_spec(m) for m in ("astropy", "numpy")),
+                         "optional FITS runtime unavailable")
+    def test_ambiguous_fits_selector_keeps_the_accepted_observation_and_proposal(self):
+        import numpy as np
+        from astropy.io import fits
+        from gi.repository import GLib
+
+        path = self.write_images()
+        duplicate = fits.ImageHDU(data=np.full((2, 3), 900, dtype=np.int16), name="SCI", ver=2)
+        duplicate.header["BUNIT"] = "Jy"
+        with fits.open(path, mode="append") as hdus:
+            hdus.append(duplicate)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        self._choose_fits_row()
+        folder = self.view.folder
+        ctrl, paper = self.ui.analysis.controller, self.ui.manuscript
+        page = self.ui.win.lookup_action("page")
+        draft = "Étoiles\r\nResults follow.\r\n"
+        offset = draft.index("Results")
+        source = paper.source.get_buffer()
+        source.set_text(draft)
+        source.place_cursor(source.get_iter_at_offset(offset))
+
+        def approve(version):
+            previous_attempts = attempts.call_count
+            self.text(f"Measure SCI,{version} in the selected file")
+            review = self.view.fits_review_host.get_first_child().get_first_child()
+            self.assertIn(f"EXTNAME=SCI · EXTVER={version}", review.get_text())
+            self.assertIn(digest, review.get_text())
+            self.assertEqual(attempts.call_count, previous_attempts)
+            self.click(review.get_next_sibling())
+            self.until(lambda: not self.ui.busy)
+
+        with (patch.object(ctrl, "run_job", wraps=ctrl.run_job) as attempts,
+              patch.object(ctrl, "_commit_result", wraps=ctrl._commit_result) as commits):
+            approve(1)
+            self.assert_no_failed_turn()
+            job, artifact = commits.call_args.args
+            grant = ("fits_artifact_read", artifact.id)
+            label = self.view.fits_output.get_first_child()
+            receipt = label.get_text()
+            for value in (digest, job.id, artifact.id, "EXTVER=1", "2600.0 Jy"):
+                self.assertIn(value, receipt)
+            self.click(label.get_next_sibling())
+            self.click(paper.preview_button)
+            _, before, first_hash = self._read_fits_table_proposal(draft, offset)
+            for value in (digest, job.id, artifact.id, "SCI & 1 & 2 & 3 & 6 & 0 & 2600.0 & Jy"):
+                self.assertIn(value, before)
+            page.activate(GLib.Variant("s", "conversation"))
+
+            approve(2)
+            row = self.ui.board.rows[-1]
+            self.assertEqual((row.state, row.reason), ("failed", "fits_ambiguous_extension"))
+            self.assertTrue(self.ui.status.get_mapped())
+            notice = self.ui.status.get_text()
+            activity = self.ui.activity_list.get_first_child()
+            self.assertEqual(activity.task.id, row.id)
+            self.assertTrue(activity.get_child().get_text().endswith(notice))
+            self.assertIs(self.view.folder, folder)
+            self.assertIs(self.view.fits_output.get_first_child(), label)
+            self.assertEqual(label.get_text(), receipt)
+            self.assertIs(ctrl.get(artifact.id), artifact)
+            self.assertEqual(self.ui.analysis.grants, {grant})
+            page.activate(GLib.Variant("s", "paper"))
+            _, retained, retained_hash = self._read_fits_table_proposal(draft, offset)
+            self.assertEqual((retained, retained_hash), (before, first_hash))
+            self.assertEqual(source.get_text(*source.get_bounds(), True), draft)
+            self.assertEqual(source.get_iter_at_mark(source.get_insert()).get_offset(), offset)
+            self.assertEqual([call.args[0].target.extension for call in attempts.call_args_list],
+                             [("SCI", 1), ("SCI", 2)])
+            self.assertNotEqual(job.id, attempts.call_args.args[0].id)
+            commits.assert_called_once()
+            for term in self.view.tr(
+                    ("ambiguous", "No new result", "unique EXTNAME, EXTVER pair"),
+                    ("tek bir görüntüyü tanımlamıyor", "Yeni sonuç üretilmedi", "Benzersiz bir EXTNAME, EXTVER"),
+                    ("nicht eindeutig", "kein neues Ergebnis", "eindeutige Kombination aus EXTNAME und EXTVER")):
+                self.assertIn(term, notice)
+        self.jan.assert_not_called()
+
     def test_cancel_reselection_stop_and_profile_change_invalidate_old_accept(self):
         self.select()
         reserve = self.ui.analysis.controller.selected_fits_job

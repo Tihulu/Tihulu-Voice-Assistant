@@ -172,12 +172,20 @@ def create_window(app, loop, bridge=None):
     def tr(en, tur, de):
         return {"tr":tur, "de":de}.get(lang,en)
 
-    def file_change_notice(reason):
+    def file_review_notice(reason):
         if reason in ("csv_selection_changed", "csv_changed_during_read"):
             return tr(
                 "The selected file changed. Choose it again to review the current version.",
                 "Seçilen dosya değişti. Güncel sürümü gözden geçirmek için dosyayı yeniden seçin.",
                 "Die ausgewählte Datei wurde geändert. Wählen Sie sie erneut aus, um die aktuelle Version zu prüfen.")
+        if reason == "fits_ambiguous_extension":
+            return tr(
+                "The FITS extension name and version are ambiguous. No new result was produced. "
+                "Choose a unique EXTNAME, EXTVER pair or select another file.",
+                "FITS uzantısının adı ve sürümü tek bir görüntüyü tanımlamıyor. Yeni sonuç üretilmedi. "
+                "Benzersiz bir EXTNAME, EXTVER çifti veya başka bir dosya seçin.",
+                "Name und Version der FITS-Erweiterung sind nicht eindeutig. Es wurde kein neues Ergebnis erzeugt. "
+                "Wählen Sie eine eindeutige Kombination aus EXTNAME und EXTVER oder eine andere Datei.")
         return reason
 
     class Desktop:
@@ -698,7 +706,7 @@ def create_window(app, loop, bridge=None):
                     "Connection or profile changed. End the conversation or restore the previous connection before continuing.",
                     "Bağlantı veya profil değişti. Devam etmek için sohbeti sonlandırın veya önceki bağlantıya dönün.",
                     "Verbindung oder Profil geändert. Beenden Sie das Gespräch oder stellen Sie die vorherige Verbindung wieder her.")
-            self.status.set_text(file_change_notice(detail) or state.replace("_"," ").capitalize())
+            self.status.set_text(file_review_notice(detail) or state.replace("_"," ").capitalize())
             self.refresh()
 
         def build_profiles_page(self):
@@ -2415,7 +2423,7 @@ def create_window(app, loop, bridge=None):
                 detail = "%s · %s · %s · %.0fs" % (row.kind, row.label,
                                                    states[row.state], row.elapsed())
                 if row.reason:
-                    detail += " · %s" % file_change_notice(row.reason)
+                    detail += " · %s" % file_review_notice(row.reason)
                 if row.locks:
                     detail += " · " + ",".join(row.locks)
                 if row.counted_total:
