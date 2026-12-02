@@ -409,6 +409,19 @@ class FolderFitsReviewTests(DesktopFixture):
         fits.HDUList([fits.PrimaryHDU(), image]).writeto(path, overwrite=True)
         self._check_observed_fits_table(path, "mJy", ((2, 4, 2, 20.0),))
 
+    def _read_fits_table_proposal(self, draft, offset):
+        paper = self.ui.manuscript
+        self.assertTrue(paper.diff.get_mapped())
+        buf = paper.diff.get_buffer()
+        lines = buf.get_text(*buf.get_bounds(), True).splitlines()
+        self.assertTrue(lines[2].startswith("@@ -1,0 +2,"))
+        self.assertTrue(all(line.startswith("+") for line in lines[3:]))
+        block = "\r\n".join(line[1:] for line in lines[3:]) + "\r\n"
+        after = draft[:offset] + block + draft[offset:]
+        digest = hashlib.sha256(after.encode()).hexdigest()
+        self.assertIn(digest, paper.note.get_text())
+        return buf, block, digest
+
     def _check_observed_fits_table(self, path, unit, expected):
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         self._choose_fits_row()
@@ -447,21 +460,15 @@ class FolderFitsReviewTests(DesktopFixture):
                 self.assertEqual(self.ui.stack.get_visible_child_name(), "paper")
                 self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
                 self.click(paper.preview_button)
-                self.assertTrue(paper.diff.get_mapped())
-                buf = paper.diff.get_buffer()
-                lines = buf.get_text(*buf.get_bounds(), True).splitlines()
-                self.assertTrue(lines[2].startswith("@@ -1,0 +2,"))
-                self.assertTrue(all(line.startswith("+") for line in lines[3:]))
-                block = "\r\n".join(line[1:] for line in lines[3:]) + "\r\n"
+                buf, block, proposed = self._read_fits_table_proposal(draft, offset)
                 for value in ("Observed FITS image", "Median pixel value",
                               f"SCI & {version} & 2 & 3 & {finite} & {missing} & {median} & {unit}",
                               digest, artifact.task_id, artifact.id):
                     self.assertIn(value, block)
-                after = draft[:offset] + block + draft[offset:]
                 if stale is not None:
                     stale.emit("clicked")  # Cannot reopen the old receipt or clear its successor.
                 self.assertIs(paper.diff.get_buffer(), buf)
-                self.assertIn(hashlib.sha256(after.encode()).hexdigest(), paper.note.get_text())
+                self.assertIn(proposed, paper.note.get_text())
                 self.assertEqual(analysis.grants, {grant})
                 reread.assert_not_called()
                 jobs.assert_not_called()
@@ -480,6 +487,95 @@ class FolderFitsReviewTests(DesktopFixture):
             self.assertEqual(self.ui.stack.get_visible_child_name(), "conversation")
             self.assertEqual(editor_state(), original)
             stale = button
+        self.jan.assert_not_called()
+
+    @unittest.skipUnless(all(importlib.util.find_spec(m) for m in ("astropy", "numpy")),
+                         "optional FITS runtime unavailable")
+    def test_repeated_fits_measurement_previews_only_the_selected_producer(self):
+        from gi.repository import GLib
+
+        digest = hashlib.sha256(self.write_images().read_bytes()).hexdigest()
+        self._choose_fits_row()
+        folder, session = self.view.folder, self.ui.session
+        analysis, paper = self.ui.analysis, self.ui.manuscript
+        ctrl = analysis.controller
+        source = paper.source.get_buffer()
+        draft = "Étoiles\r\nResults follow.\r\n"
+        offset = draft.index("Results")
+        source.set_text(draft)
+        source.place_cursor(source.get_iter_at_offset(offset))
+
+        def editor_state():
+            return (source.get_text(*source.get_bounds(), True), paper.revision,
+                    source.get_iter_at_mark(source.get_insert()).get_offset(),
+                    source.get_can_undo(), source.get_can_redo())
+
+        def approve(number):
+            self.text("Measure SCI,2 in the selected file")
+            review = self.view.fits_review_host.get_first_child().get_first_child()
+            self.assertIn(digest, review.get_text())
+            self.assertEqual((jobs.call_count, engine.call_count), (number - 1, number - 1))
+            self.click(review.get_next_sibling())
+            self.until(lambda: not self.ui.busy)
+            self.assert_no_failed_turn()
+            ((action, ident),) = analysis.grants
+            self.assertEqual(action, "fits_artifact_read")
+            label = self.view.fits_output.get_first_child()
+            artifact = ctrl.get(ident)
+            for value in (artifact.task_id, ident, digest, "Median pixel value: 110.0 Jy"):
+                self.assertIn(value, label.get_text())
+            return artifact, label.get_next_sibling()
+
+        original = editor_state()
+        with (patch.object(ctrl, "_job_scope", wraps=ctrl._job_scope) as jobs,
+              patch.object(ac, "inspect_image", wraps=ac.inspect_image) as engine,
+              patch.object(analysis_export, "write_new") as export):
+            first, stale_button = approve(1)
+            self.click(stale_button)
+            self.click(paper.preview_button)
+            retired, first_block, first_hash = self._read_fits_table_proposal(draft, offset)
+            first_citation = f"Measurement job: {first.task_id}; artifact: {first.id}."
+            self.assertEqual(first_block.count(first_citation), 1)
+            self.assertIn("SCI & 2 & 2 & 3 & 5 & 1 & 110.0 & Jy", first_block)
+            self.ui.win.lookup_action("page").activate(GLib.Variant("s", "conversation"))
+
+            second, current_button = approve(2)
+            self.assertEqual(first.receipt_json, second.receipt_json)
+            self.assertNotEqual(first.task_id, second.task_id)
+            self.assertNotEqual(first.id, second.id)
+            self.assertEqual(retired.get_char_count(), 0)
+            self.assertIsNone(stale_button.get_parent())
+            with self.assertRaisesRegex(Hold, "analysis_not_authorized"):
+                ctrl.get(first.id)
+            self.click(current_button)
+            self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
+
+            published = []
+
+            def click_stale_during_publication(view, _property):
+                buf = view.get_buffer()
+                if buf.get_char_count() and not published:
+                    published.append(buf)
+                    stale_button.emit("clicked")
+
+            handler = paper.diff.connect("notify::buffer", click_stale_during_publication)
+            try:
+                self.click(paper.preview_button)
+            finally:
+                paper.diff.disconnect(handler)
+            current, second_block, second_hash = self._read_fits_table_proposal(draft, offset)
+            self.assertEqual(published, [current])
+            second_citation = f"Measurement job: {second.task_id}; artifact: {second.id}."
+            self.assertEqual(second_block, first_block.replace(first_citation, second_citation))
+            self.assertNotEqual(first_hash, second_hash)
+            self.assertIs(ctrl.get(second.id), second)
+            self.assertEqual(analysis.grants, {("fits_artifact_read", second.id)})
+            self.assertEqual(editor_state(), original)
+            self.assertIs(self.view.folder, folder)
+            self.assertIs(self.ui.session, session)
+            self.assertEqual([call.args[0] for call in jobs.call_args_list], ["selected_fits_analysis"] * 2)
+            self.assertEqual(engine.call_count, 2)
+            export.assert_not_called()
         self.jan.assert_not_called()
 
     def test_cancel_reselection_stop_and_profile_change_invalidate_old_accept(self):
