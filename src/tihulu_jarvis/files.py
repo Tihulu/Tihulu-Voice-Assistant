@@ -169,6 +169,21 @@ def list_dir(root, *, checkpoint=lambda: None):
         os.close(fd)
 
 
+def _entry_stat(folder, name, expected_root, expected_entry, checkpoint):
+    if expected_root is not None and _root_identity(os.fstat(folder)) != expected_root:
+        raise Hold("folder_changed")
+    checkpoint()
+    try:
+        info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+    except OSError:
+        raise Hold("file_not_found") from None
+    if not stat.S_ISREG(info.st_mode):
+        raise Hold("file_not_found")
+    if expected_entry is not None and _file_identity(info) != expected_entry:
+        raise Hold("file_changed")
+    return info
+
+
 def _read_bytes(root, name, *, expected_root, expected_entry, max_bytes, checkpoint):
     """Read only the pinned regular entry, never a link, device or FIFO."""
     if not _valid_name(name):
@@ -176,18 +191,8 @@ def _read_bytes(root, name, *, expected_root, expected_entry, max_bytes, checkpo
     folder = _open_root(root, checkpoint)
     fd = None
     try:
-        if expected_root is not None and _root_identity(os.fstat(folder)) != expected_root:
-            raise Hold("folder_changed")
-        checkpoint()
-        try:
-            info = os.stat(name, dir_fd=folder, follow_symlinks=False)
-        except OSError:
-            raise Hold("file_not_found") from None
-        if not stat.S_ISREG(info.st_mode):
-            raise Hold("file_not_found")
+        info = _entry_stat(folder, name, expected_root, expected_entry, checkpoint)
         before = _file_identity(info)
-        if expected_entry is not None and before != expected_entry:
-            raise Hold("file_changed")
         if info.st_size > max_bytes:
             raise Hold("file_too_large")
         checkpoint()
@@ -228,10 +233,27 @@ def _read_bytes(root, name, *, expected_root, expected_entry, max_bytes, checkpo
     return bytes(chunks)
 
 
-def read_reviewed_bytes(folder: Folder, entry: Entry, *, checkpoint) -> bytes:
-    """Read one listed entry. The caller's checkpoint must raise on revoked access."""
+def _require_reviewed_entry(folder, entry):
     if not folder.identity or not entry.identity or entry.directory or entry not in folder.entries:
         raise Hold("file_selection_changed")
+    if not _valid_name(entry.name):
+        raise Hold("invalid_local_settings")
+
+
+def check_reviewed_entry(folder: Folder, entry: Entry, *, checkpoint):
+    """Revalidate the selected row before publication without reading file contents again."""
+    _require_reviewed_entry(folder, entry)
+    directory = _open_root(folder.root, checkpoint)
+    try:
+        _entry_stat(directory, entry.name, folder.identity, entry.identity, checkpoint)
+    finally:
+        os.close(directory)
+    checkpoint()
+
+
+def read_reviewed_bytes(folder: Folder, entry: Entry, *, checkpoint) -> bytes:
+    """Read one listed entry. The caller's checkpoint must raise on revoked access."""
+    _require_reviewed_entry(folder, entry)
     data = _read_bytes(folder.root, entry.name, expected_root=folder.identity,
                        expected_entry=entry.identity, max_bytes=MAX_REVIEWED_BYTES,
                        checkpoint=checkpoint)

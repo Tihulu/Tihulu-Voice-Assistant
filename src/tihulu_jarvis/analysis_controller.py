@@ -9,9 +9,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from threading import RLock
 from uuid import uuid4
-from weakref import ReferenceType, ref
+from weakref import ReferenceType, WeakSet, ref
 import hashlib
+import json
 
+from .files import Entry, Folder, check_reviewed_entry, read_reviewed_bytes
+from .fits_image import inspect_image
 from .selected_csv import read_selected_csv
 from .temperature_engine import (
     COLORS, TemperatureSeries, analyze_temperature, render_svg,
@@ -72,6 +75,39 @@ class Artifact:
     measurement_output: MeasurementOutput | None = None
 
 
+@dataclass(frozen=True, eq=False, repr=False)
+class FitsSelection:
+    """Local grant target. Even an identical new review needs its own approval."""
+    folder: Folder
+    entry: Entry
+    expected_sha256: str
+    extension: tuple[str, int]
+
+    def __post_init__(self):
+        if (not isinstance(self.folder, Folder) or not isinstance(self.entry, Entry)
+                or type(self.folder.entries) is not tuple or self.entry not in self.folder.entries
+                or self.entry.directory):
+            raise Hold("file_selection_changed")
+        for identity, length in ((self.folder.identity, 2), (self.entry.identity, 6)):
+            if (type(identity) is not tuple or len(identity) != length
+                    or any(type(value) is not int for value in identity)):
+                raise Hold("file_selection_changed")
+        if (type(self.expected_sha256) is not str or len(self.expected_sha256) != 64
+                or any(c not in "0123456789abcdef" for c in self.expected_sha256)):
+            raise Hold("fits_source_changed")
+        if (type(self.extension) is not tuple or len(self.extension) != 2
+                or type(self.extension[0]) is not str or not self.extension[0].strip()
+                or type(self.extension[1]) is not int):
+            raise Hold("fits_invalid_extension")
+
+
+@dataclass(frozen=True, repr=False)
+class FitsArtifact:
+    id: str
+    task_id: str
+    receipt_json: bytes
+
+
 @dataclass(frozen=True, repr=False)
 class PaperEvidence:
     """Local source material. Continued display requires read grants for lineage, root first."""
@@ -93,9 +129,9 @@ class _Job:
     context: Context
     generation: int
     action: str
-    target: str
-    color: str
-    language: str
+    target: str | FitsSelection
+    color: str | None
+    language: str | None
     expected_identity: tuple | None
     expected_sha256: str | None
     parent: ReferenceType | None
@@ -156,6 +192,7 @@ class AnalysisController:
         self._running_job = None
         self._observed = None
         self._artifacts = {}
+        self._reserved_fits = WeakSet()
 
     def activate(self, context):
         """Trusted UI only. Invalidate prior jobs/results. The UI owns grant revocation."""
@@ -242,13 +279,17 @@ class AnalysisController:
 
     @contextmanager
     def _job_scope(self, action, target, color, language, identity=None, digest=None):
-        if not isinstance(target, str):
-            reason = "csv_invalid_selection" if action == "selected_csv_analysis" else "analysis_artifact_not_found"
-            raise Hold(reason)
-        if not isinstance(color, str) or color not in COLORS:
-            raise Hold("chart_invalid_color")
-        if not isinstance(language, str) or language not in LANGUAGES:
-            raise Hold("analysis_invalid_language")
+        if action == "selected_fits_analysis":
+            if type(target) is not FitsSelection:
+                raise Hold("file_selection_changed")
+        else:
+            if not isinstance(target, str):
+                reason = "csv_invalid_selection" if action == "selected_csv_analysis" else "analysis_artifact_not_found"
+                raise Hold(reason)
+            if not isinstance(color, str) or color not in COLORS:
+                raise Hold("chart_invalid_color")
+            if not isinstance(language, str) or language not in LANGUAGES:
+                raise Hold("analysis_invalid_language")
         with self._lock:
             self._allow(action, target)
             if self.busy:
@@ -263,7 +304,16 @@ class AnalysisController:
                     type(digest) is not str or len(digest) != 64
                     or any(c not in "0123456789abcdef" for c in digest)):
                 raise Hold("csv_selection_changed")
-            parent = ref(self.get(target)) if action == "artifact_recolor" else None
+            parent = None
+            if action == "artifact_recolor":
+                original = self.get(target)
+                if not isinstance(original, Artifact):
+                    raise Hold("analysis_unsupported_artifact")
+                parent = ref(original)
+            if action == "selected_fits_analysis":
+                if target in self._reserved_fits:
+                    raise Hold("fits_selection_already_reserved")
+                self._reserved_fits.add(target)
             job = _Job(uuid4().hex, self._context, self._generation,
                        action, target, color, language, identity, digest, parent)
             self._active = job
@@ -302,6 +352,9 @@ class AnalysisController:
         result = Artifact(ident, job.id, parent.id if parent else None, ENGINE_VERSION,
                           series, job.color, svg, hashlib.sha256(svg).hexdigest(),
                           job.language, _summary(series, job.language), output)
+        return self._commit_result(job, result)
+
+    def _commit_result(self, job, result):
         with self._lock:
             self._check(job)
             # The commit and invalidation are ordered by the same lock.
@@ -311,6 +364,10 @@ class AnalysisController:
                 observed.publication = ref(result)
                 observed.observation._published_id = result.id
             return result.id
+
+    def selected_fits_job(self, selection):
+        """Reserve one confirmed selection. Authorization must check live folder and file scope."""
+        return self._job_scope("selected_fits_analysis", selection, None, None)
 
     def selected_job(self, path, *, color="blue", language="en", expected_identity=None,
                      expected_sha256=None):
@@ -335,6 +392,19 @@ class AnalysisController:
         try:
             check = lambda: self._check(job)
             check()
+            if job.action == "selected_fits_analysis":
+                selection = job.target
+                data = read_reviewed_bytes(selection.folder, selection.entry, checkpoint=check)
+                check()
+                receipt = inspect_image(data, selection.expected_sha256, selection.extension)
+                name, version = selection.extension
+                if (receipt.get("source_sha256") != selection.expected_sha256
+                        or receipt.get("extname") != name or type(receipt.get("extver")) is not int
+                        or receipt["extver"] != version):
+                    raise Hold("analysis_invalid_lineage")
+                encoded = json.dumps(receipt, sort_keys=True, allow_nan=False).encode("utf-8")
+                check_reviewed_entry(selection.folder, selection.entry, checkpoint=check)
+                return self._commit_result(job, FitsArtifact(uuid4().hex, job.id, encoded))
             if job.parent is not None:
                 parent = self.get(job.target)
                 if parent is not job.parent():
