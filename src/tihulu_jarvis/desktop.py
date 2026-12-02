@@ -4243,6 +4243,12 @@ def create_window(app, loop, bridge=None):
                             self.entry.set_text("")
                         self.bubble("You", text)
                     return
+                if action == "review_orbit_model":
+                    if self.chat_files.read(orbit_model=True):
+                        if self.entry.get_text().strip() == text:
+                            self.entry.set_text("")
+                        self.bubble("You", text)
+                    return
             except Hold as exc:
                 self.set_state("ready", str(exc))
                 return
@@ -4253,15 +4259,18 @@ def create_window(app, loop, bridge=None):
                     "FITS pixel values alone do not determine two planetary orbits. "
                     "Specify the gravity model and its parameters (for example GM for a fixed central mass), "
                     "each planet’s initial position and velocity at a common epoch, the reference frame and units, "
-                    "and the time interval to simulate. No simulation was started.",
+                    "and the time interval to simulate. No simulation was started. Select a separate JSON model "
+                    "and type “Review the selected orbit model”.",
                     "FITS piksel değerleri tek başına iki gezegenin yörüngesini belirlemeye yetmez. "
                     "Kütleçekim modelini ve parametrelerini (örneğin sabit bir merkezî kütle için GM), "
                     "her gezegenin aynı başlangıç anındaki konumunu ve hızını, referans sistemini, birimleri "
-                    "ve simülasyonun kapsayacağı zaman aralığını belirt. Simülasyon başlatılmadı.",
+                    "ve simülasyonun kapsayacağı zaman aralığını belirt. Simülasyon başlatılmadı. Ayrı bir JSON "
+                    "modeli seç ve “Seçili yörünge modelini gözden geçir” yaz.",
                     "FITS-Pixelwerte allein bestimmen die Umlaufbahnen zweier Planeten nicht. "
                     "Gib das Gravitationsmodell und seine Parameter an (etwa GM für eine feste Zentralmasse), "
                     "die Anfangsposition und Geschwindigkeit jedes Planeten zu einer gemeinsamen Epoche, "
-                    "das Bezugssystem, die Einheiten und den Simulationszeitraum. Es wurde keine Simulation gestartet."))
+                    "das Bezugssystem, die Einheiten und den Simulationszeitraum. Es wurde keine Simulation gestartet. "
+                    "Wähle ein separates JSON-Modell und gib „Prüfe das ausgewählte Bahnmodell“ ein."))
                 self.set_state("ready")
                 return
             if action == "transcribe_recording":

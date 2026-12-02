@@ -26,6 +26,10 @@ COMMANDS = {
         "Yalnızca seçili FITS görüntüsünü kullanarak iki gezegenin yörüngesini simüle et",
         "Simuliere die Umlaufbahnen zweier Planeten ausschließlich mit dem ausgewählten FITS-Bild",
     ),
+    "review_orbit_model": (
+        "Review the selected orbit model", "Seçili yörünge modelini gözden geçir",
+        "Prüfe das ausgewählte Bahnmodell",
+    ),
     "discover_audio_models": (
         "find existing audio models", "find local audio models",
         "mevcut ses modellerini bul", "yerel ses modellerini bul",

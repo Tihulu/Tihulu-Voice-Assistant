@@ -9,15 +9,21 @@ from threading import Event
 from . import files, profiles
 from .analysis_controller import FitsSelection
 from .analysis_ui import FITS_READ_SCOPES
+from .orbit_model import parse_model
 from .owned_wait import finish_owned
 from .voice.m1 import Hold
+
+
+_FILE_READ = ("folder", "file")
+_ORBIT_READ = (*_FILE_READ, "orbit_model", ("folder", "file", "orbit_model"))
 
 
 class ChatFiles:
     def __init__(self, ui, tools, parent, Gtk, tr):
         self.ui, self.Gtk, self.tr = ui, Gtk, tr
         self.folder = self.live = self.profile_id = None
-        self.previewed = False
+        self._preview_scopes = ()
+        self._row_changed = Event()
         self._fits_invalidated = Event()
         self._typed_selector = None
         self._pending_fits = self._active_fits = None
@@ -102,7 +108,7 @@ class ChatFiles:
         for ident in tuple(self._fits_results):
             self._drop_fits_result(ident)
         self.folder = self.live = self.profile_id = None
-        self.previewed = False
+        self._preview_scopes = ()
         self.note.set_text("")
         self.listing.set_text("")
         self.entries.remove_all()
@@ -123,8 +129,10 @@ class ChatFiles:
                 and self.allowed(self.live, "folder") and self.allowed(self.live, scope))
 
     def selection_changed(self):
+        self._row_changed.set()
+        self._row_changed = Event()
         self._invalidate_fits()
-        self.previewed = False
+        self._preview_scopes = ()
         self.preview.set_text("")
         self.search_result.set_text("")
         self.query.set_text("")
@@ -415,9 +423,13 @@ class ChatFiles:
         if self.folder is not None and not self.current("folder"):
             self.reset()
         elif self.folder is not None and not self.current("file"):
-            self.previewed = False
+            self._preview_scopes = ()
             self.preview.set_text("")
             self.search_result.set_text("")
+        elif self._preview_scopes and (not local or not all(
+                self.allowed(self.live, scope) for scope in self._preview_scopes)):
+            self._preview_scopes = ()
+            self.preview.set_text("")
         self.entries.set_sensitive(idle)
         self.close_button.set_sensitive(not ui.busy)
         ready = idle and local and self.current("file") and self.entries.get_active_id() is not None
@@ -523,37 +535,71 @@ class ChatFiles:
         ui.submit(run, kind="file_research", label=self.tr("List local folder",
             "Yerel klasörü listele", "Lokalen Ordner auflisten"))
 
-    def read(self):
+    def read(self, *, orbit_model=False):
         ui = self.ui
         if ui.busy or ui.closing:
-            return
+            return False
+        folder, changed = self.folder, self._row_changed
         token = self.entries.get_active_id()
-        self.previewed = False
+        scopes = _ORBIT_READ if orbit_model else _FILE_READ
+        self._preview_scopes = ()
         self.preview.set_text("")
         try:
+            if changed.is_set() or self.folder is not folder:
+                raise Hold("file_selection_changed")
             if token is None or not self.current("file"):
                 raise Hold("local_file_not_authorized")
-            folder = self.folder
             entry = folder.entries[int(token)]
             if entry.directory:
                 raise Hold("file_not_found")
             profile_id, live = self.bind("file")
             if profile_id != self.profile_id or live.stamp != self.live.stamp:
                 raise Hold("profile_changed")
+            if not all(self.allowed(live, scope) for scope in scopes):
+                raise Hold("local_file_not_authorized")
         except (Hold, ValueError, IndexError) as exc:
             ui.set_state("ready", str(exc) if isinstance(exc, Hold) else "file_not_found")
-            return
+            return False
+
+        def read_selected(checkpoint):
+            def check_row():
+                if changed.is_set():
+                    raise Hold("file_selection_changed")
+                checkpoint()
+            if not orbit_model:
+                return files.preview(folder.root, entry.name, expected_root=folder.identity,
+                                     expected_entry=entry.identity, checkpoint=check_row)
+            data = files.read_reviewed_bytes(folder, entry, checkpoint=check_row)
+            model = parse_model(data)
+            files.check_reviewed_entry(folder, entry, checkpoint=check_row)
+            return f"{entry.name}\n{model.summary()}"
+
         async def run(epoch):
-            text = await self.run_worker(epoch, profile_id, live, ("folder", "file"),
-                lambda checkpoint: files.preview(folder.root, entry.name,
-                    expected_root=folder.identity, expected_entry=entry.identity,
-                    checkpoint=checkpoint))
-            if self.folder is not folder or self.entries.get_active_id() != token:
+            try:
+                text = await self.run_worker(epoch, profile_id, live, scopes, read_selected)
+            except Hold as exc:
+                if str(exc) != "orbit_invalid_model":
+                    raise
+                raise Hold(self.tr("Invalid orbit model. Required JSON fields",
+                                   "Geçersiz yörünge modeli. Gerekli JSON alanları",
+                                   "Ungültiges Bahnmodell. Erforderliche JSON-Felder")
+                           + ": model=fixed-central-mass, frame=central-inertial-xy, units=normalized, "
+                           "mu, epoch, end_time, states=[[x,y,vx,vy],[x,y,vx,vy]].") from None
+            if changed.is_set() or self.folder is not folder or self.entries.get_active_id() != token:
                 raise Hold("file_selection_changed")
+            if orbit_model:
+                text = self.tr("Reviewed: two noninteracting test particles. No simulation started.",
+                               "Gözden geçirildi: etkileşmeyen iki test parçacığı. Simülasyon başlatılmadı.",
+                               "Geprüft: zwei nicht wechselwirkende Testteilchen. Keine Simulation gestartet.") + "\n" + text
+            self._preview_scopes = scopes
             self.preview.set_text(text)
-            self.previewed = True
-        ui.submit(run, kind="file_research", label=self.tr("Preview local text file",
-            "Yerel metin dosyasını önizle", "Lokale Textdatei ansehen"))
+            self.refresh()
+        if orbit_model:
+            label = self.tr("Review orbit inputs", "Yörünge girdilerini gözden geçir", "Bahndaten prüfen")
+        else:
+            label = self.tr("Preview local text file", "Yerel metin dosyasını önizle", "Lokale Textdatei ansehen")
+        ui.submit(run, kind="file_research", label=label)
+        return True
 
     def search(self):
         ui = self.ui

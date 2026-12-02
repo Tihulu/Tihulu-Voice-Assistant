@@ -13,6 +13,10 @@ from tihulu_jarvis import analysis_controller as ac, files, profiles
 from tihulu_jarvis.voice.m1 import Hold
 
 
+ORBIT_INPUT = (b'{"model":"fixed-central-mass","frame":"central-inertial-xy","units":"normalized",'
+               b'"mu":1,"epoch":0,"end_time":51,"states":[[1,0,0,1],[4,0,0,0.5]]}')
+
+
 class FolderFitsReviewTests(DesktopFixture):
     def setUp(self):
         super().setUp()
@@ -260,6 +264,68 @@ class FolderFitsReviewTests(DesktopFixture):
 
     @unittest.skipUnless(importlib.util.find_spec("astropy") and importlib.util.find_spec("numpy"),
                          "optional FITS runtime unavailable")
+    def test_selected_orbit_model_uses_its_own_bytes_and_preserves_the_fits_receipt(self):
+        self.write_images()
+        path = self.root / "c.json"
+        path.write_bytes(ORBIT_INPUT)
+        digest = hashlib.sha256(ORBIT_INPUT).hexdigest()
+        self._choose_fits_row()
+        self.text("Measure SCI,2 in the selected file")
+        note = self.view.fits_review_host.get_first_child().get_first_child()
+        self.click(note.get_next_sibling())
+        self.until(lambda: not self.ui.busy)
+        label = self.view.fits_output.get_first_child()
+        receipt = label.get_text()
+        self.assertIn("110.0 Jy", receipt)
+        prompt = "Review the selected orbit model"
+        controller = self.ui.analysis.controller
+        with (patch.object(controller, "_job_scope", wraps=controller._job_scope) as reserve,
+              patch.object(self.ui.analysis, "_view_orbit", wraps=self.ui.analysis._view_orbit) as replay):
+            self.text(prompt)  # The selected row is still the measured FITS image.
+            self.assertEqual(self.view.preview.get_text(), "")
+            self.view.entries.set_active_id("2")
+            self.text(prompt)
+            report = self.view.preview.get_text()
+            self.assertTrue(self.view.preview.get_mapped())
+            for value in (path.name, digest, "model: fixed-central-mass", "frame: central-inertial-xy",
+                          "units: normalized", "mu: 1", "epoch: 0", "end_time: 51",
+                          "1 (x, y, vx, vy): 1, 0, 0, 1", "2 (x, y, vx, vy): 4, 0, 0, 0.5"):
+                self.assertIn(value, report)
+            started, release = Event(), Event()
+            original = files.read_reviewed_bytes
+
+            def delayed(*args, **kwargs):
+                started.set()
+                if not release.wait(5):
+                    raise AssertionError("orbit review test timeout")
+                return original(*args, **kwargs)
+
+            with patch.object(files, "read_reviewed_bytes", side_effect=delayed):
+                self.ui.entry.set_text(prompt)
+                self.click(self.ui.send)
+                try:
+                    self.until(started.is_set)
+                    self.view.entries.set_active_id("0")
+                    self.view.entries.set_active_id("2")
+                finally:
+                    release.set()
+                self.until(lambda: not self.ui.busy)
+                self.assertEqual(self.ui.status.get_text(), "file_selection_changed")
+                self.assertEqual(self.view.preview.get_text(), "")
+            path.write_bytes(ORBIT_INPUT + b"\n")
+            self.text(prompt)
+            self.assertEqual(self.ui.status.get_text(), "file_changed")
+            self.assertEqual(self.view.preview.get_text(), "")
+            reserve.assert_not_called()
+            replay.assert_not_called()
+        self.assertIs(self.view.fits_output.get_first_child(), label)
+        self.assertEqual(label.get_text(), receipt)
+        self.assertNotIn(digest, "\n".join(self.bubbles()))
+        self.jan.assert_not_called()
+        self.assertEqual(self.ui.session.history, ())
+
+    @unittest.skipUnless(importlib.util.find_spec("astropy") and importlib.util.find_spec("numpy"),
+                         "optional FITS runtime unavailable")
     def test_visible_results_keep_their_own_job_and_clear_on_read_revocation(self):
         path = self.write_images()
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -352,6 +418,23 @@ class FolderFitsReviewTests(DesktopFixture):
             self.assertEqual(self.prepare(), [])
             read.assert_not_called()
         self.assertEqual(self.ui.status.get_text(), "analysis_not_authorized")
+
+    def test_expired_orbit_review_grant_clears_the_preview_and_refuses_a_second_read(self):
+        (self.root / "c.json").write_bytes(ORBIT_INPUT)
+        expires = self.ui.store._clock.now() + 300
+        self.select(profiles.Rule("filesystem_read", ("file", "orbit_model"), profiles.ALLOW, "fixture", expires))
+        self.view.entries.set_active_id("2")
+        prompt = "Review the selected orbit model"
+        self.text(prompt)
+        self.assertIn(hashlib.sha256(ORBIT_INPUT).hexdigest(), self.view.preview.get_text())
+        with patch.object(self.ui.store._clock, "now", return_value=expires + 1):
+            self.view.refresh()
+            self.assertEqual(self.view.preview.get_text(), "")
+            self.assertTrue(self.view.current("file"))
+            with patch.object(files, "read_reviewed_bytes") as read:
+                self.text(prompt)
+                read.assert_not_called()
+                self.assertEqual(self.ui.status.get_text(), "local_file_not_authorized")
 
     def test_scoped_ask_cannot_be_overridden_by_a_file_grant(self):
         self.select(profiles.Rule("filesystem_read", ("file",), profiles.ALLOW),
