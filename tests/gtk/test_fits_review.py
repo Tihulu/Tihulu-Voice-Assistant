@@ -900,6 +900,7 @@ class FolderFitsReviewTests(DesktopFixture):
                 self.assertNotIn(heading, self.view.preview.get_text())
                 old_picture = scale.get_parent().get_first_child()
                 self.assertIn("131/257", old_picture.get_alternative_text())
+                self._check_sample_table(path, expires)
                 self._check_methods_proposal(path, expires)
                 previous_scale = scale
                 playback = self.view._sample_control.playback
@@ -1064,6 +1065,77 @@ class FolderFitsReviewTests(DesktopFixture):
             self.assertIsNone(playback.tick_id)
         finally:
             settings.set_property("gtk-enable-animations", original_motion)
+
+    def _check_sample_table(self, path, expires):
+        raw = path.read_bytes()
+        payload = json.loads(raw)["payload"]
+        time, *states = payload["samples"][128]
+        paper, scale = self.ui.manuscript, self.view._sample_control.scale
+        scale.set_value(129)
+        draft = "Café Δ\r\nResults follow.\r\n"
+        offset = draft.index("Results")
+        source = paper.source.get_buffer()
+        source.set_text(draft)
+        source.place_cursor(source.get_iter_at_offset(offset))
+
+        def editor_state():
+            return (source.get_text(*source.get_bounds(), True), paper.revision,
+                    source.get_iter_at_mark(source.get_insert()).get_offset(),
+                    source.get_can_undo(), source.get_can_redo())
+
+        original = editor_state()
+        self.assertTrue(self.view.sample_table_button.get_mapped())
+        with patch.object(files, "read_reviewed_bytes") as reread:
+            self.click(self.view.sample_table_button)
+            self.assertEqual(self.ui.stack.get_visible_child_name(), "paper")
+            self.assertEqual(paper.preview_button.get_label(), "Preview table at cursor")
+            self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
+            self.click(paper.preview_button)
+            reread.assert_not_called()
+        buf = paper.diff.get_buffer()
+        diff = buf.get_text(*buf.get_bounds(), True)
+        self.assertIn("@@ -1,0 +2,", diff)
+        lines = [line[1:] for line in diff.splitlines()[3:]]
+        first = lines.index(r"Body & $x$ & $y$ & $v_x$ & $v_y$ \\") + 1
+        self.assertEqual(lines[first:lines.index(r"\end{tabular}")],
+                         [" & ".join(map(str, (body, *state))) + r" \\" for body, state in enumerate(states, 1)])
+        for value in (f"Sample 129/257 at normalized time $t={time}$", "central-inertial-xy", "normalized length",
+                      payload["job_id"], payload["artifact_id"], payload["source_sha256"], hashlib.sha256(raw).hexdigest()):
+            self.assertIn(value, diff)
+        proposed = draft[:offset] + "\r\n".join(lines) + "\r\n" + draft[offset:]
+        self.assertIn(hashlib.sha256(proposed.encode()).hexdigest(), paper.note.get_text())
+        self.assertEqual(editor_state(), original)
+        source.begin_user_action()
+        source.insert_at_cursor("edit")
+        source.end_user_action()
+        self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
+        source.undo()
+        self.assertEqual(source.get_text(*source.get_bounds(), True), draft)
+        self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
+
+        # A→B→A while GTK publishes the diff cannot revive the old proposal.
+        def reselect(view, _property):
+            if view.get_buffer().get_char_count():
+                scale.set_value(130)
+                scale.set_value(129)
+        handler = paper.diff.connect("notify::buffer", reselect)
+        try:
+            self.click(paper.preview_button)
+        finally:
+            paper.diff.disconnect(handler)
+        self.assertFalse(paper.preview_button.get_sensitive())
+        self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
+        self.ui.stack.set_visible_child_name("conversation")
+        self.click(self.view.sample_table_button)
+        self.click(paper.preview_button)
+        self.ui.stack.set_visible_child_name("conversation")
+        with patch.object(self.ui.store._clock, "now", return_value=expires + 1):
+            self.ui.stack.set_visible_child_name("paper")
+            self.assertFalse(paper.preview_button.get_sensitive())
+            self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
+        self.ui.stack.set_visible_child_name("conversation")
+        self.assertEqual(path.read_bytes(), raw)
+        scale.set_value(131)
 
     def _check_methods_proposal(self, path, expires):
         paper = self.ui.manuscript

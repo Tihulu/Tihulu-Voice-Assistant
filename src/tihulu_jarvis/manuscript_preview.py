@@ -193,10 +193,42 @@ def make_table_preview(evidence: PaperEvidence, source: str, offset: int,
     )
 
 
+def _orbit_proposal(record, source, offset, revision, lines):
+    base = _source_bytes(source, offset, revision)
+    lines.extend((
+        f"Recorded job: {record.job_id}; artifact: {record.artifact_id}.",
+        f"Model SHA-256: {record.solution.model.source_sha256}.",
+        f"Result file SHA-256: {record.file_sha256}.",
+    ))
+    staged, diff = _stage(source, offset, lines)
+    return SourcePreview(revision, offset, hashlib.sha256(base).hexdigest(),
+                         hashlib.sha256(staged).hexdigest(), staged, diff)
+
+
+def make_orbit_sample_preview(record: SavedOrbit, number: int, source: str, offset: int,
+                              revision: int) -> SourcePreview:
+    """Stage both stored states at the selected one-based sample number."""
+    samples = record.solution.samples
+    if type(number) is not int or not 1 <= number <= len(samples):
+        raise Hold("manuscript_select_saved_sample")
+    sample = samples[number - 1]
+    frame = record.solution.model.declared_inputs()["frame"]
+    lines = [
+        r"\paragraph{Simulated orbit sample}",
+        f"Sample {number}/{len(samples)} at normalized time $t={sample.time}$ in the {frame} frame.",
+        "Positions are in normalized length units; velocities are in normalized length per normalized time.",
+        r"\begin{tabular}{rrrrr}",
+        r"Body & $x$ & $y$ & $v_x$ & $v_y$ \\",
+    ]
+    for body, state in enumerate(sample.states, 1):
+        lines.append(" & ".join(map(str, (body, *state))) + r" \\")
+    lines.append(r"\end{tabular}")
+    return _orbit_proposal(record, source, offset, revision, lines)
+
+
 def make_orbit_methods_preview(record: SavedOrbit, source: str, offset: int,
                                revision: int) -> SourcePreview:
     """Describe the read-verified whole run, independently of the sample slider."""
-    base = _source_bytes(source, offset, revision)
     solution = record.solution
     inputs = solution.model.declared_inputs()
     settings = solution.settings
@@ -220,10 +252,5 @@ def make_orbit_methods_preview(record: SavedOrbit, source: str, offset: int,
         f"At {len(solution.samples)} shared output times, the maximum Euclidean position difference "
         f"over both particles was {solution.max_position_difference} (acceptance threshold "
         f"{settings.position_tolerance}). The saved states are from the fine run.",
-        f"Recorded job: {record.job_id}; artifact: {record.artifact_id}.",
-        f"Model SHA-256: {solution.model.source_sha256}.",
-        f"Result file SHA-256: {record.file_sha256}.",
     ]
-    staged, diff = _stage(source, offset, lines)
-    return SourcePreview(revision, offset, hashlib.sha256(base).hexdigest(),
-                         hashlib.sha256(staged).hexdigest(), staged, diff)
+    return _orbit_proposal(record, source, offset, revision, lines)

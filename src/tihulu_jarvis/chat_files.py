@@ -200,6 +200,10 @@ class ChatFiles:
         self.panel.append(preview_scroll)
         self.orbit_controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.panel.append(self.orbit_controls)
+        self.sample_table_button = ui.button(self.panel, tr("Review sample table in Paper Studio",
+            "Örnek tablosunu Makale Stüdyosu’nda incele", "Stützstellentabelle im Manuskriptstudio prüfen"),
+            lambda: self._review_saved_for_paper(sample_table=True))
+        self.sample_table_button.set_visible(False)
         self.methods_button = ui.button(self.panel, tr("Review simulation Methods in Paper Studio",
             "Simülasyon yöntemlerini Makale Stüdyosu’nda incele",
             "Simulationsmethoden im Manuskriptstudio prüfen"), self.review_saved_methods)
@@ -608,7 +612,10 @@ class ChatFiles:
             else:
                 self._sample_control.scale.set_sensitive(idle)
                 self._sample_control.playback.refresh()
+                self.sample_table_button.set_sensitive(idle)
                 self.methods_button.set_sensitive(idle)
+                if ui.manuscript.widget.get_mapped():
+                    ui.manuscript.check_saved_result()
         if self._orbit_approval is not None:
             reserve, execute, review, epoch, _ = self._orbit_approval
             if (self._preview_scopes != ORBIT_READ_SCOPES or epoch != ui.session.epoch
@@ -821,6 +828,7 @@ class ChatFiles:
             control.picture.set_paintable(None)
             control.picture.set_alternative_text("")
             control.legend.set_text("")
+            self.sample_table_button.set_visible(False)
             self.methods_button.set_visible(False)
             self.ui.manuscript.clear_evidence(owner=control.scale, read_access_lost=read_access_lost)
             self.preview_scroll.set_min_content_height(48)
@@ -851,18 +859,31 @@ class ChatFiles:
         return control.explain()
 
     def review_saved_methods(self):
+        self._review_saved_for_paper(sample_table=False)
+
+    def _review_saved_for_paper(self, *, sample_table):
         ui, control = self.ui, self._sample_control
         if control is None or ui.busy or ui.closing or ui.owned_picker is not None or ui.analysis.dialog is not None:
             return
+        number = int(control.scale.get_value()) if sample_table else None
+        control.playback.pause()
+
+        def read_selected():
+            record = control.read_record()
+            if number is not None and number != int(control.scale.get_value()):
+                raise Hold("file_selection_changed")
+            return record
+
         try:
-            control.read_record()
+            read_selected()
         except Hold as exc:
-            self._drop_saved_samples(read_access_lost=True)
+            if self._sample_control is control:
+                self._drop_saved_samples(read_access_lost=True)
             ui.set_state("ready", str(exc))
             return
         # The same reader checks the row, the file identity and the live grant
         # before and after the editor publishes a proposal. It never rereads bytes.
-        ui.manuscript.select_evidence(control.read_record, control.read_record, owner=control.scale,
+        ui.manuscript.select_evidence(read_selected, read_selected, owner=control.scale, sample_number=number,
             read_allowed=lambda: self.current("file") and all(self.allowed(self.live, scope) for scope in _SAVED_ORBIT_READ))
         ui.stack.set_visible_child_name("paper")
         ui.manuscript.source.grab_focus()
@@ -922,6 +943,7 @@ class ChatFiles:
             index = int(widget.get_value()) - 1
             try:
                 read_record()
+                self.ui.manuscript.saved_sample_changed(widget, index + 1)
                 text = self._saved_orbit_text(entry.name, record, matched, index, explain=explain)
                 if not explain:
                     try:
@@ -962,6 +984,7 @@ class ChatFiles:
         self.preview_scroll.set_min_content_height(self.preview_scroll.get_max_content_height())
         self.orbit_controls.append(box)
         if self._sample_control is control and select(scale):
+            self.sample_table_button.set_visible(True)
             self.methods_button.set_visible(True)
 
     def _saved_orbit_text(self, name, record, matched, index, *, explain=False):
