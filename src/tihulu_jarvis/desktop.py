@@ -17,7 +17,7 @@ from .voice.jan import MAX_TEXT as STREAM_CAP
 from . import catalog_fetch, disclosure, routing, model_discovery
 from .owned_wait import finish_owned
 from .analysis_ui import AnalysisView
-from .chat_files import ChatFiles
+from .chat_files import FOLDER_RELIST_NOTICE, ChatFiles
 from .selected_csv import selection_identity
 from . import analysis_intent, local_actions
 from . import locks, search, states
@@ -174,13 +174,7 @@ def create_window(app, loop, bridge=None):
 
     def file_review_notice(reason):
         if reason == "file_changed":
-            return tr(
-                "The selected file changed. Reopen its folder and select the file from the new listing. "
-                "In chat, accepting a new listing clears the current folder results.",
-                "Seçilen dosya değişti. Klasörü yeniden açıp dosyayı yeni listeden seçin. "
-                "Sohbette yeni listeyi kabul etmek mevcut klasör sonuçlarını temizler.",
-                "Die gewählte Datei hat sich geändert. Öffnen Sie den Ordner erneut und wählen Sie die Datei aus der neuen Liste. "
-                "Wenn Sie im Chat eine neue Liste bestätigen, werden die bisherigen Ordnerergebnisse ausgeblendet.")
+            return tr(*FOLDER_RELIST_NOTICE)
         if reason in ("csv_selection_changed", "csv_changed_during_read"):
             return tr(
                 "The selected file changed. Choose it again to review the current version.",

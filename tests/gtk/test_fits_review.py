@@ -1236,6 +1236,56 @@ class FolderFitsReviewTests(DesktopFixture):
             self.assertEqual(engine.call_count, 1)
             self.jan.assert_not_called()
 
+    @unittest.skipUnless(importlib.util.find_spec("scipy"), "optional orbit runtime unavailable")
+    def test_changed_methods_source_explains_relisting_on_the_first_notice(self):
+        (self.root / "c.json").write_bytes(ORBIT_INPUT)
+        self._choose_fits_row()
+        self.view.entries.set_active_id("2")
+        self.text("Review the selected orbit model")
+        self.click(self.view.orbit_controls.get_first_child().get_next_sibling())
+        self.until(lambda: not self.ui.busy)
+        self.assert_no_failed_turn()
+        artifact = self.ui.analysis.controller.get(self.view._orbit_result)
+        data = analysis_export.encode(artifact, "orbit")
+        digest = hashlib.sha256(data).hexdigest()
+        self.root = Path(self.profile_home) / "saved"
+        self.root.mkdir()
+        path = self.root / "result.json"
+        path.write_bytes(data)
+        paper = self.ui.manuscript
+        draft = "Étoiles Δ\r\nMethods follow.\r\n"
+        source = paper.source.get_buffer()
+        source.set_text(draft)
+        source.place_cursor(source.get_iter_at_offset(draft.index("Methods")))
+        revision = paper.revision
+        for trigger in ("paper map", "preview click", "chat map"):
+            with self.subTest(trigger=trigger):
+                self.ui.stack.set_visible_child_name("conversation")
+                self._choose_fits_row()
+                self.text(f"Reopen the selected orbit result SHA-256: {digest}")
+                self.click(self.view.methods_button)
+                self.click(paper.preview_button)
+                old = paper.diff.get_buffer()
+                self.assertIn(artifact.task_id, old.get_text(*old.get_bounds(), True))
+                if trigger != "preview click":
+                    self.ui.stack.set_visible_child_name("activity")
+                replacement = path.with_suffix(".tmp")
+                replacement.write_bytes(data)
+                replacement.replace(path)
+                if trigger == "preview click":
+                    self.click(paper.preview_button)
+                else:
+                    self.ui.stack.set_visible_child_name("paper" if trigger == "paper map" else "conversation")
+                notice = paper.note.get_text()
+                self.assertIn(FOLDER_RELIST_NOTICES[self.ui.analysis.language], notice)
+                for term in self.view.tr(("reopen the saved result", "SHA-256", "review Methods"),
+                                         ("kaydedilmiş sonucu", "SHA-256", "Yöntemleri"),
+                                         ("gespeicherte Ergebnis", "SHA-256", "Methodenvorschau")):
+                    self.assertIn(term, notice)
+                self.assertFalse(paper.preview_button.get_sensitive())
+                self.assertEqual((old.get_char_count(), paper.diff.get_buffer().get_char_count()), (0, 0))
+                self.assertEqual((source.get_text(*source.get_bounds(), True), paper.revision), (draft, revision))
+
     def save_orbit_file(self, button, target):
         # Set the test user's initial folder before GTK populates the native dialog.
         show = Gtk.FileChooserNative.show
@@ -1837,6 +1887,7 @@ class FolderFitsReviewTests(DesktopFixture):
             self.ui.stack.set_visible_child_name("paper")
             self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
             self.assertFalse(paper.preview_button.get_sensitive())
+            self.assertNotIn(FOLDER_RELIST_NOTICES[self.ui.analysis.language], paper.note.get_text())
         self.assertEqual(path.read_bytes(), raw)
         self.ui.stack.set_visible_child_name("conversation")
         # A fresh explicit selection is required after expiry.

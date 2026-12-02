@@ -4,6 +4,7 @@ from typing import Callable, NamedTuple
 
 from gi.repository import Gtk, Pango
 
+from .chat_files import FOLDER_RELIST_NOTICE
 from .voice.m1 import Hold
 
 
@@ -107,9 +108,9 @@ class ManuscriptPage:
         if selection is not None and selection.number is None:
             try:
                 selection.check_scope()
-            except Hold:
+            except Hold as exc:
                 if self._selection is selection:
-                    self.clear_evidence(owner=selection.owner, read_access_lost=True)
+                    self.clear_evidence(owner=selection.owner, read_access_lost=True, reason=str(exc))
 
     def _retire_diff(self):
         old = self.diff.get_buffer()
@@ -166,14 +167,21 @@ class ManuscriptPage:
         if selection is not None and selection.owner is owner and selection.sample_number not in (None, number):
             self.clear_evidence(owner=owner)
 
-    def clear_evidence(self, *, owner=None, read_access_lost=False, message=None):
+    def clear_evidence(self, *, owner=None, read_access_lost=False, message=None, reason=None):
         selection = self._selection
         if owner is not None and (selection is None or selection.owner is not owner):
             return
         methods = selection is not None and selection.methods
+        changed_methods_file = methods and reason == "file_changed"
         was_displayed = self._displayed
         self._selection = None
-        if read_access_lost and was_displayed and selection is not None and selection.fits_image:
+        if changed_methods_file:
+            message = self.tr(*FOLDER_RELIST_NOTICE) + " " + self.tr(
+                "In Chat & Voice, reopen the saved result using the file’s SHA-256, then review Methods again.",
+                "Sohbet ve ses sayfasında kaydedilmiş sonucu dosyanın SHA-256 değeriyle yeniden açıp Yöntemleri tekrar inceleyin.",
+                "Öffnen Sie in Chat & Sprache das gespeicherte Ergebnis mit dem SHA-256-Wert der Datei erneut "
+                "und rufen Sie die Methodenvorschau wieder auf.")
+        elif read_access_lost and was_displayed and selection is not None and selection.fits_image:
             message = self.tr(
                 "Read access to this FITS measurement ended. "
                 "In Chat & Voice, review another result or approve a new measurement.",
@@ -203,14 +211,17 @@ class ManuscriptPage:
             return
         request = self._request
         self.preview_button.set_sensitive(False)
-        if (read_access_lost and was_displayed and self._request is request
+        if ((read_access_lost or changed_methods_file) and was_displayed and self._request is request
                 and self.diff.get_buffer().get_char_count() == 0 and self.note.get_text() == message):
-            self._announce(self.tr("Methods preview cleared. Access to the result ended.",
-                "Yöntem önizlemesi temizlendi. Sonuca erişim sona erdi.",
-                "Methodenvorschau entfernt. Der Zugriff auf das Ergebnis ist beendet.") if methods else self.tr(
-                "Table preview cleared. Access to the result ended.",
-                "Tablo önizlemesi temizlendi. Sonuca erişim sona erdi.",
-                "Tabellenvorschau entfernt. Der Zugriff auf das Ergebnis ist beendet."))
+            if changed_methods_file:
+                self._announce(message)
+            else:
+                self._announce(self.tr("Methods preview cleared. Access to the result ended.",
+                    "Yöntem önizlemesi temizlendi. Sonuca erişim sona erdi.",
+                    "Methodenvorschau entfernt. Der Zugriff auf das Ergebnis ist beendet.") if methods else self.tr(
+                    "Table preview cleared. Access to the result ended.",
+                    "Tablo önizlemesi temizlendi. Sonuca erişim sona erdi.",
+                    "Tabellenvorschau entfernt. Der Zugriff auf das Ergebnis ist beendet."))
 
     def _source_mark_set(self, buffer, _location, mark):
         if self._preview_offset is None or mark is not buffer.get_insert():
@@ -265,7 +276,7 @@ class ManuscriptPage:
         def current():
             return self._request is request and self._selection is selection and self.revision == revision
 
-        def unavailable():
+        def unavailable(reason):
             if current():
                 lost = self._displayed and not selection.read_allowed()
                 message = self.tr(
@@ -273,15 +284,15 @@ class ManuscriptPage:
                     "Seçilen sonuç kullanılamıyor. Sohbet ve ses sayfasında yeniden bir sonuç seçin.",
                     "Gewähltes Ergebnis nicht verfügbar. In Chat & Sprache erneut ein Ergebnis wählen.")
                 if current():
-                    self.clear_evidence(read_access_lost=lost, message=message)
+                    self.clear_evidence(owner=selection.owner, read_access_lost=lost, message=message, reason=reason)
 
         def authorized():
             if not current():
                 return False
             try:
                 selection.check_scope()
-            except Hold:
-                unavailable()
+            except Hold as exc:
+                unavailable(str(exc))
                 return False
             return current()
 
@@ -290,8 +301,8 @@ class ManuscriptPage:
         offset = self._preview_offset = buffer.get_iter_at_mark(buffer.get_insert()).get_offset()
         try:
             evidence = selection.read()
-        except Hold:
-            unavailable()
+        except Hold as exc:
+            unavailable(str(exc))
             return
         if self._request is not request:
             return

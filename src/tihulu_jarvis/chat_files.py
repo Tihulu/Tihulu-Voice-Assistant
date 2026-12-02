@@ -22,6 +22,15 @@ from .voice.m1 import Hold
 _FILE_READ = ("folder", "file")
 _SAVED_ORBIT_READ = (*ORBIT_READ_SCOPES, ("orbit_result",), ("folder", "file", "orbit_model", "orbit_result"))
 
+FOLDER_RELIST_NOTICE = (
+    "The selected file changed. Reopen its folder and select the file from the new listing. "
+    "In chat, accepting a new listing clears the current folder results.",
+    "Seçilen dosya değişti. Klasörü yeniden açıp dosyayı yeni listeden seçin. "
+    "Sohbette yeni listeyi kabul etmek mevcut klasör sonuçlarını temizler.",
+    "Die gewählte Datei hat sich geändert. Öffnen Sie den Ordner erneut und wählen Sie die Datei aus der neuen Liste. "
+    "Wenn Sie im Chat eine neue Liste bestätigen, werden die bisherigen Ordnerergebnisse ausgeblendet.",
+)
+
 
 class _SamplePlayback:
     """Advance the existing authorized slider at most once per display frame."""
@@ -102,8 +111,9 @@ class _SamplePlayback:
         try:
             current.read_record()  # Refuse even a slider change after the file/grant is lost.
         except Hold as exc:
-            self.view._drop_saved_samples(read_access_lost=True)
-            self.view.ui.set_state("ready", str(exc))
+            if self.view._sample_control is current:
+                self.view._drop_saved_samples(read_access_lost=True, reason=str(exc))
+                self.view.ui.set_state("ready", str(exc))
             return False
         self.scale.set_value(value)
         return self.view._sample_control is current
@@ -865,7 +875,7 @@ class ChatFiles:
         ui.submit(run, kind="file_research", label=label)
         return True
 
-    def _drop_saved_samples(self, *, read_access_lost=False, during_map=False):
+    def _drop_saved_samples(self, *, read_access_lost=False, during_map=False, reason=None):
         control, self._sample_control = self._sample_control, None
         if control is not None:
             control.playback.close()
@@ -876,7 +886,7 @@ class ChatFiles:
             control.legend.set_text("")
             self.sample_table_button.set_visible(False)
             self.methods_button.set_visible(False)
-            self.ui.manuscript.clear_evidence(owner=control.scale, read_access_lost=read_access_lost)
+            self.ui.manuscript.clear_evidence(owner=control.scale, read_access_lost=read_access_lost, reason=reason)
             self.preview_scroll.set_min_content_height(48)
             self._preview_scopes = ()
             self.preview.set_text("")
@@ -924,7 +934,7 @@ class ChatFiles:
             read_selected()
         except Hold as exc:
             if self._sample_control is control:
-                self._drop_saved_samples(read_access_lost=True)
+                self._drop_saved_samples(read_access_lost=True, reason=str(exc))
             ui.set_state("ready", str(exc))
             return
         # The same reader checks the row, the file identity and the live grant
@@ -986,10 +996,10 @@ class ChatFiles:
         def recheck_map(widget):
             try:
                 read_record()
-            except Hold:
+            except Hold as exc:
                 current = self._sample_control
                 if current is not None and current.picture is widget:
-                    self._drop_saved_samples(read_access_lost=True, during_map=True)
+                    self._drop_saved_samples(read_access_lost=True, during_map=True, reason=str(exc))
 
         map_handler = picture.connect("map", recheck_map)
 
@@ -1030,7 +1040,7 @@ class ChatFiles:
                     self.preview_scroll.get_vadjustment().set_value(0)
             except Hold as exc:
                 if self._sample_control is current:
-                    self._drop_saved_samples(read_access_lost=True)
+                    self._drop_saved_samples(read_access_lost=True, reason=str(exc))
                     self.ui.set_state("ready", str(exc))
                 return False
             return True
