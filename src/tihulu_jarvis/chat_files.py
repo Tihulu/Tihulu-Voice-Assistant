@@ -21,6 +21,8 @@ _SAVED_ORBIT_READ = (*ORBIT_READ_SCOPES, ("orbit_result",), ("folder", "file", "
 
 class ChatFiles:
     def __init__(self, ui, tools, parent, Gtk, tr):
+        from gi.repository import Pango
+
         self.ui, self.Gtk, self.tr = ui, Gtk, tr
         self.folder = self.live = self.profile_id = None
         self._preview_scopes = ()
@@ -28,6 +30,7 @@ class ChatFiles:
         self._orbit_approval = None
         self._orbit_result = None
         self._orbit_save = None
+        self._sample_control = None
         self._fits_invalidated = Event()
         self._typed_selector = None
         self._pending_fits = self._active_fits = None
@@ -52,6 +55,7 @@ class ChatFiles:
         self.read_button = ui.button(self.panel, tr("Preview selected text file",
             "Seçilen metin dosyasını önizle", "Ausgewählte Textdatei ansehen"), self.read)
         self.preview = Gtk.Label(xalign=0, wrap=True, selectable=True)
+        self.preview.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         preview_scroll = Gtk.ScrolledWindow()
         preview_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         preview_scroll.set_min_content_height(48)
@@ -459,6 +463,11 @@ class ChatFiles:
             self._drop_orbit_result()
         if self._orbit_save is not None:
             self._orbit_save.set_sensitive(idle)
+        if self._sample_control is not None:
+            if self._preview_scopes != _SAVED_ORBIT_READ or ui.closing:
+                self._drop_saved_samples()
+            else:
+                self._sample_control[0].set_sensitive(idle)
         if self._orbit_approval is not None:
             reserve, execute, review, epoch, _ = self._orbit_approval
             if (self._preview_scopes != ORBIT_READ_SCOPES or epoch != ui.session.epoch
@@ -633,13 +642,16 @@ class ChatFiles:
             if kind == "saved_orbit":
                 # The name can be replaced while the parsed result awaits UI delivery.
                 def check_reopen():
-                    ui.session.check(epoch)
-                    if not all(self.allowed(live, scope) for scope in scopes):
+                    if changed.is_set() or self.folder is not folder or self.entries.get_active_id() != token:
+                        raise Hold("file_selection_changed")
+                    if (ui.closing or ui.policy.mode != "LOCAL_ONLY" or ui.cfg.get("profile") != profile_id
+                            or not all(self.allowed(live, scope) for scope in scopes)):
                         raise Hold("local_file_not_authorized")
+                ui.session.check(epoch)
                 files.check_reviewed_entry(folder, entry, checkpoint=check_reopen)
             self._preview_scopes = scopes
             if kind == "saved_orbit":
-                self.preview.set_text(self._saved_orbit_text(entry.name, result, expected_sha256 is not None))
+                self._show_saved_samples(folder, entry, result, expected_sha256 is not None, check_reopen)
             elif kind == "orbit_model":
                 heading = self.tr("Reviewed: two noninteracting test particles. Proposed local solver settings:",
                                   "Gözden geçirildi: etkileşmeyen iki test parçacığı. Önerilen yerel çözücü ayarları:",
@@ -659,7 +671,49 @@ class ChatFiles:
         ui.submit(run, kind="file_research", label=label)
         return True
 
-    def _saved_orbit_text(self, name, record, matched):
+    def _drop_saved_samples(self):
+        control, self._sample_control = self._sample_control, None
+        if control is not None:
+            scale, box, handler = control
+            scale.disconnect(handler)
+            if box.get_parent() is self.orbit_controls:
+                self.orbit_controls.remove(box)
+            self._preview_scopes = ()
+            self.preview.set_text("")
+
+    def _show_saved_samples(self, folder, entry, record, matched, check):
+        Gtk = self.Gtk
+        count = len(record.solution.samples)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        caption = self.tr("_Sample", "_Örnek", "_Stützstelle")
+        label = Gtk.Label(xalign=0, wrap=True, use_underline=True, label=f"{caption} (1–{count})")
+        scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, count, 1)
+        scale.set_digits(0)
+        scale.set_round_digits(0)
+        scale.set_draw_value(True)
+        scale.set_value(count)  # Keep the endpoint selected when first reopening.
+        label.set_mnemonic_widget(scale)
+        box.append(label)
+        box.append(scale)
+
+        def select(widget):
+            if self._sample_control is None or self._sample_control[0] is not widget:
+                return
+            try:
+                files.check_reviewed_entry(folder, entry, checkpoint=check)
+            except Hold as exc:
+                self._drop_saved_samples()
+                self.ui.set_state("ready", str(exc))
+                return
+            index = int(widget.get_value()) - 1
+            self.preview.set_text(self._saved_orbit_text(entry.name, record, matched, index))
+
+        control = self._sample_control = (scale, box, scale.connect("value-changed", select))
+        self.orbit_controls.append(box)
+        if self._sample_control is control:
+            self.preview.set_text(self._saved_orbit_text(entry.name, record, matched, count - 1))
+
+    def _saved_orbit_text(self, name, record, matched, index):
         solution = record.solution
         if matched:
             trust = self.tr("File matches the supplied SHA-256.", "Dosya, verilen SHA-256 ile eşleşiyor.",
@@ -670,16 +724,19 @@ class ChatFiles:
                             "Inhaltsprüfsumme verifiziert. Erzeuger und IDs laut Datei; kein Vergleichswert angegeben.")
         lines = [self.tr("Saved simulation · read from file", "Kaydedilmiş simülasyon · dosyadan okundu",
                          "Gespeicherte Simulation · aus Datei gelesen"), name, trust,
-                 self.tr("File SHA-256", "Dosya SHA-256", "Datei-SHA-256") + ": " + record.file_sha256,
+                 self.tr("Sample", "Örnek", "Stützstelle") + f" {index + 1}/{len(solution.samples)} · central-inertial-xy · "
+                 + self.tr("normalized units", "normalize birimler", "normierte Einheiten")]
+        sample = solution.samples[index]
+        body = self.tr("Body", "Cisim", "Körper")
+        for i, state in enumerate(sample.states, 1):
+            lines.append(f"t = {sample.time} · {body} {i} (x, y, vx, vy): " + ", ".join(map(str, state)))
+        lines += [self.tr("File SHA-256", "Dosya SHA-256", "Datei-SHA-256") + ": " + record.file_sha256,
                  self.tr("Job", "İş", "Auftrag") + ": " + record.job_id,
                  self.tr("Artifact", "Çıktı", "Ergebnis-ID") + ": " + record.artifact_id,
                  self.tr("Recorded inputs", "Kaydedilmiş girdiler", "Aufgezeichnete Eingaben"),
                  solution.model.summary(), solution.settings.summary(),
                  f"SciPy {solution.scipy_version} · NumPy {solution.numpy_version} · N = {len(solution.samples)}",
                  f"RHS = {sum(solution.rhs_evaluations)} · max ‖Δr‖₂ = {solution.max_position_difference:.9g}"]
-        last = solution.samples[-1]
-        for i, state in enumerate(last.states, 1):
-            lines.append(f"t = {last.time} · {i} (x, y, vx, vy): " + ", ".join(f"{v:.12g}" for v in state))
         return "\n".join(lines)
 
     def _dismiss_orbit(self):
@@ -743,6 +800,7 @@ class ChatFiles:
         ui.submit(run, kind="file_research", label=button.get_label())
 
     def _drop_orbit_result(self):
+        self._drop_saved_samples()
         ident, self._orbit_result = self._orbit_result, None
         button, self._orbit_save = self._orbit_save, None
         if button is not None and button.get_parent() is self.orbit_controls:

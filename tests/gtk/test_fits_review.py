@@ -766,6 +766,7 @@ class FolderFitsReviewTests(DesktopFixture):
         self._choose_fits_row()
         request = "Reopen the selected orbit result"
         controller = self.ui.analysis.controller
+        previous_scale = None
         with (patch.object(ac, "integrate_orbits") as engine, patch.object(controller, "_job_scope") as reserve,
               patch.object(analysis_export, "write_new") as write):
             for index, (digest, job, artifact, last) in enumerate(receipts):
@@ -776,8 +777,19 @@ class FolderFitsReviewTests(DesktopFixture):
                 text = self.view.preview.get_text()
                 self.assertTrue(self.view.preview.get_mapped())
                 for value in (digest, job, artifact, "File matches the supplied SHA-256.", "N = 257",
-                              "SciPy", "NumPy", *(f"{v:.12g}" for state in last[1:] for v in state)):
+                              "SciPy", "NumPy", *(str(v) for state in last[1:] for v in state)):
                     self.assertIn(value, text)
+                scale = self.view.orbit_controls.get_first_child().get_last_child()
+                if previous_scale is not None:
+                    previous_scale.set_value(3)
+                    self.assertEqual(self.view.preview.get_text(), text)
+                path = destination / f"result-{index + 1}.json"
+                self._inspect_saved_samples(scale, json.loads(path.read_bytes())["payload"]["samples"], digest, job, artifact)
+                previous_scale = scale
+                self.view.entries.set_active_id(str(1 - index))
+                scale.set_value(4)
+                self.assertEqual(self.view.preview.get_text(), "")
+                self.view.entries.set_active_id(str(index))
                 self.text(f"{request} SHA-256: {receipts[1-index][0]}")
                 self.assertIn("does not match", self.ui.status.get_text())
                 self.assertEqual(self.view.preview.get_text(), "")
@@ -804,10 +816,26 @@ class FolderFitsReviewTests(DesktopFixture):
             self.assertEqual(self.view.preview.get_text(), "")
             self.text(request)
             self.assertIn(receipts[1][1], self.view.preview.get_text())
+            scale = self.view.orbit_controls.get_first_child().get_last_child()
             with patch.object(self.ui.store._clock, "now", return_value=expires + 1):
+                scale.emit("move-slider", Gtk.ScrollType.START)
+                self.assertIsNone(self.view.orbit_controls.get_first_child())
+                self.assertEqual(self.view.preview.get_text(), "")
                 self.view.refresh()
                 self.assertEqual(self.view.preview.get_text(), "")
                 self.assertTrue(self.view.current("file"))
+            self.view.entries.set_active_id("0")
+            self.text(request)
+            scale = self.view.orbit_controls.get_first_child().get_last_child()
+            first = destination / "result-1.json"
+            replacement = first.with_suffix(".tmp")
+            replacement.write_bytes(first.read_bytes())
+            replacement.replace(first)
+            scale.emit("move-slider", Gtk.ScrollType.START)
+            self.assertEqual(self.ui.status.get_text(), "file_changed")
+            self.assertIsNone(self.view.orbit_controls.get_first_child())
+            self.assertEqual(self.view.preview.get_text(), "")
+            self.view.entries.set_active_id("1")
             path = destination / "result-2.json"
             worker = self.view.run_worker
             async def replace_after_read(*args):
@@ -825,6 +853,26 @@ class FolderFitsReviewTests(DesktopFixture):
             engine.assert_not_called()
             write.assert_not_called()
             self.jan.assert_not_called()
+
+    def _inspect_saved_samples(self, scale, rows, digest, job, artifact):
+        self.assertIsInstance(scale, Gtk.Scale)
+        self.assertIs(scale.get_prev_sibling().get_mnemonic_widget(), scale)
+        self.assertTrue(scale.get_mapped() and scale.grab_focus())
+        self.assertIs(self.ui.win.get_focus(), scale)
+        with patch.object(files, "read_reviewed_bytes") as reread:
+            for index, key_action in ((0, Gtk.ScrollType.START), (128, Gtk.ScrollType.STEP_FORWARD),
+                                      (256, Gtk.ScrollType.END)):
+                if index == 128:
+                    scale.set_value(128)  # One arrow step to the 129th stored sample.
+                scale.emit("move-slider", key_action)
+                self.assertEqual(scale.get_value(), index + 1)
+                time, *states = rows[index]
+                text = self.view.preview.get_text()
+                for value in (digest, job, artifact, f"Sample {index + 1}/257", "central-inertial-xy", "normalized units"):
+                    self.assertIn(value, text)
+                for i, state in enumerate(states, 1):
+                    self.assertIn(f"t = {time} · Body {i} (x, y, vx, vy): " + ", ".join(map(str, state)), text)
+            reread.assert_not_called()
 
     @unittest.skipUnless(importlib.util.find_spec("scipy"), "optional orbit runtime unavailable")
     def test_orbit_save_rechecks_write_and_result_read_after_chooser_open(self):
