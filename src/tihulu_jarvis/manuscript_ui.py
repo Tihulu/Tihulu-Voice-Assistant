@@ -46,8 +46,9 @@ def _new_preview_buffer():
 
 
 class _Evidence(NamedTuple):
-    number: int | None  # Numbered measurement view, or a reopened simulation.
+    number: int | None  # Only temperature views have a view number.
     sample_number: int | None  # Only sample tables follow the orbit slider.
+    fits_image: bool
     read: Callable
     check_scope: Callable
     read_allowed: Callable
@@ -55,7 +56,7 @@ class _Evidence(NamedTuple):
 
     @property
     def methods(self):
-        return self.number is None and self.sample_number is None
+        return self.number is None and self.sample_number is None and not self.fits_image
 
 
 class ManuscriptPage:
@@ -129,10 +130,15 @@ class ManuscriptPage:
         return self._request is request
 
     def select_evidence(self, read_evidence, check_scope, view_number=None, *, owner=None,
-                        read_allowed=lambda: True, sample_number=None):
+                        read_allowed=lambda: True, sample_number=None, fits_image=False):
         """Pin the live reader; only an explicit preview reads the result."""
-        selection = self._selection = _Evidence(view_number, sample_number, read_evidence, check_scope, read_allowed, owner)
-        if sample_number is not None:
+        selection = self._selection = _Evidence(view_number, sample_number, fits_image, read_evidence,
+                                                check_scope, read_allowed, owner)
+        if fits_image:
+            message = self.tr("FITS measurement selected. Place the cursor in the source to preview its table.",
+                "FITS ölçümü seçildi. Tablo için imleci kaynak metne yerleştirin.",
+                "FITS-Messung gewählt. Für die Tabellenvorschau den Cursor in den Quelltext setzen.")
+        elif sample_number is not None:
             message = self.tr("Orbit sample %d selected. Place the cursor in the source to preview its table.",
                 "%d. yörünge örneği seçildi. Tablo için imleci kaynak metne yerleştirin.",
                 "Bahnstützstelle %d gewählt. Für die Tabellenvorschau den Cursor in den Quelltext setzen.") % sample_number
@@ -172,6 +178,10 @@ class ManuscriptPage:
                 message = self.tr("To preview Methods again, reopen the saved simulation in Chat & Voice.",
                     "Yöntemleri yeniden önizlemek için kaydedilmiş simülasyonu Sohbet ve ses sayfasında yeniden açın.",
                     "Für eine neue Methodenvorschau die gespeicherte Simulation in Chat & Sprache erneut öffnen.")
+            elif selection is not None and selection.fits_image:
+                message = self.tr("To preview the observation, review a FITS measurement in Chat & Voice.",
+                    "Gözlemi önizlemek için Sohbet ve ses sayfasında bir FITS ölçümünü inceleyin.",
+                    "Für die Beobachtungsvorschau in Chat & Sprache eine FITS-Messung prüfen.")
             elif selection is not None and selection.sample_number is not None:
                 message = self.tr("Choose a saved orbit sample in Chat & Voice to review its table.",
                     "Tabloyu incelemek için Sohbet ve ses sayfasında kaydedilmiş bir yörünge örneği seçin.",
@@ -209,6 +219,11 @@ class ManuscriptPage:
             self._source_changed_note(self._selection)
 
     def _source_changed_note(self, selection):
+        if selection.fits_image:
+            self._clear_preview(self.tr("Source changed. Preview the FITS table again at the current cursor.",
+                "Kaynak değişti. FITS tablosunu güncel imleç konumunda yeniden önizleyin.",
+                "Quelltext geändert. FITS-Tabelle an der aktuellen Cursorposition erneut ansehen."))
+            return
         if selection.sample_number is not None:
             self._clear_preview(self.tr("Source changed. Preview the sample table again at the current cursor.",
                 "Kaynak değişti. Örnek tablosunu güncel imleç konumunda yeniden önizleyin.",
@@ -230,7 +245,7 @@ class ManuscriptPage:
         if selection is None:
             return
         from .manuscript_preview import (
-            MAX_SOURCE_BYTES, make_orbit_methods_preview, make_orbit_sample_preview, make_table_preview,
+            MAX_SOURCE_BYTES, make_fits_preview, make_orbit_methods_preview, make_orbit_sample_preview, make_table_preview,
         )
 
         number = selection.number
@@ -284,7 +299,9 @@ class ManuscriptPage:
             # Embedded objects have GTK offsets but are absent from get_text().
             if len(source) != buffer.get_char_count():
                 raise Hold("manuscript_plain_text_required")
-            if selection.sample_number is not None:
+            if selection.fits_image:
+                proposal = make_fits_preview(evidence, source, offset, revision)
+            elif selection.sample_number is not None:
                 proposal = make_orbit_sample_preview(evidence, selection.sample_number, source, offset, revision)
             elif selection.methods:
                 proposal = make_orbit_methods_preview(evidence, source, offset, revision)
@@ -329,7 +346,9 @@ class ManuscriptPage:
         if self.diff.get_buffer() is not staged or not intact():
             reject_display()
             return
-        if selection.sample_number is not None:
+        if selection.fits_image:
+            caption = self.tr("Observed · FITS image", "Gözlem · FITS görüntüsü", "Beobachtung · FITS-Bild")
+        elif selection.sample_number is not None:
             caption = self.tr("Simulated · sample %d", "Simülasyon · örnek %d",
                               "Simulation · Stützstelle %d") % selection.sample_number
         elif selection.methods:

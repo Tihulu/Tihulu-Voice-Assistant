@@ -2,10 +2,11 @@
 """In-memory source proposals for locally reviewed measurements and simulations."""
 import hashlib
 import io
+import json
 import re
 from dataclasses import dataclass
 
-from .analysis_controller import MeasurementOutput, PaperEvidence
+from .analysis_controller import FitsArtifact, MeasurementOutput, PaperEvidence
 from .analysis_export import encode
 from .orbit_record import SavedOrbit
 from .temperature_engine import MAX_ROWS, NUMBER
@@ -193,16 +194,45 @@ def make_table_preview(evidence: PaperEvidence, source: str, offset: int,
     )
 
 
-def _orbit_proposal(record, source, offset, revision, lines):
+def _source_proposal(source, offset, revision, lines):
     base = _source_bytes(source, offset, revision)
+    staged, diff = _stage(source, offset, lines)
+    return SourcePreview(revision, offset, hashlib.sha256(base).hexdigest(),
+                         hashlib.sha256(staged).hexdigest(), staged, diff)
+
+
+_TEX_CELL = str.maketrans({
+    "\\": r"\textbackslash{}", "{": r"\{", "}": r"\}", "&": r"\&", "%": r"\%",
+    "$": r"\$", "#": r"\#", "_": r"\_", "^": r"\textasciicircum{}", "~": r"\textasciitilde{}",
+    "<": r"\textless{}", ">": r"\textgreater{}", "|": r"\textbar{}",
+})
+
+
+def make_fits_preview(artifact: FitsArtifact, source: str, offset: int, revision: int) -> SourcePreview:
+    """Describe the approved measurement from its immutable producer receipt."""
+    receipt = json.loads(artifact.receipt_json)
+    height, width = receipt["shape_yx"]
+    cells = (receipt["extname"].translate(_TEX_CELL), receipt["extver"], height, width,
+             receipt["finite_pixels"], receipt["missing_pixels"], receipt["median"], receipt["unit"].translate(_TEX_CELL))
+    lines = [
+        r"\paragraph{Observed FITS image}",
+        r"\begin{tabular}{lrrrrrrl}",
+        r"EXTNAME & EXTVER & Rows & Columns & Finite pixels & Missing pixels & Median pixel value & Unit \\",
+        " & ".join(map(str, cells)) + r" \\",
+        r"\end{tabular}",
+        f"Measurement job: {artifact.task_id}; artifact: {artifact.id}.",
+        f"FITS input SHA-256: {receipt['source_sha256']}.",
+    ]
+    return _source_proposal(source, offset, revision, lines)
+
+
+def _orbit_proposal(record, source, offset, revision, lines):
     lines.extend((
         f"Recorded job: {record.job_id}; artifact: {record.artifact_id}.",
         f"Model SHA-256: {record.solution.model.source_sha256}.",
         f"Result file SHA-256: {record.file_sha256}.",
     ))
-    staged, diff = _stage(source, offset, lines)
-    return SourcePreview(revision, offset, hashlib.sha256(base).hexdigest(),
-                         hashlib.sha256(staged).hexdigest(), staged, diff)
+    return _source_proposal(source, offset, revision, lines)
 
 
 def make_orbit_sample_preview(record: SavedOrbit, number: int, source: str, offset: int,

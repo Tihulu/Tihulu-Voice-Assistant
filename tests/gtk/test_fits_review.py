@@ -390,6 +390,79 @@ class FolderFitsReviewTests(DesktopFixture):
         self.assertIsNone(self.view.fits_output.get_first_child())
         self.assertFalse(self.ui.analysis.grants)
 
+    @unittest.skipUnless(all(importlib.util.find_spec(m) for m in ("astropy", "numpy")),
+                         "optional FITS runtime unavailable")
+    def test_observed_fits_table_uses_the_authorized_receipt_at_the_manuscript_cursor(self):
+        digest = hashlib.sha256(self.write_images().read_bytes()).hexdigest()
+        self._choose_fits_row()
+        paper, analysis = self.ui.manuscript, self.ui.analysis
+        source = paper.source.get_buffer()
+        draft = "Étoiles\r\nResults follow.\r\n"
+        offset = draft.index("Results")
+        source.set_text(draft)
+        source.place_cursor(source.get_iter_at_offset(offset))
+
+        def editor_state():
+            return (source.get_text(*source.get_bounds(), True), paper.revision,
+                    source.get_iter_at_mark(source.get_insert()).get_offset(),
+                    source.get_can_undo(), source.get_can_redo())
+
+        original = editor_state()
+        stale = None
+        for version, finite, missing, median in ((2, 5, 1, 110.0), (1, 6, 0, 2600.0)):
+            self.text(f"Measure SCI,{version} in the selected file")
+            review = self.view.fits_review_host.get_first_child().get_first_child()
+            self.click(review.get_next_sibling())
+            self.until(lambda: not self.ui.busy)
+            self.assert_no_failed_turn()
+            label = self.view.fits_output.get_first_child()
+            button = label.get_next_sibling()
+            self.assertTrue(button.get_mapped())
+            grant, = analysis.grants
+            artifact = analysis.controller.get(grant[1])
+            self.assertIn(artifact.task_id, label.get_text())
+            with (patch.object(files, "read_reviewed_bytes") as reread,
+                  patch.object(analysis.controller, "_job_scope") as jobs,
+                  patch.object(analysis_export, "write_new") as write):
+                self.click(button)
+                self.assertEqual(self.ui.stack.get_visible_child_name(), "paper")
+                self.assertEqual(paper.diff.get_buffer().get_char_count(), 0)
+                self.click(paper.preview_button)
+                self.assertTrue(paper.diff.get_mapped())
+                buf = paper.diff.get_buffer()
+                lines = buf.get_text(*buf.get_bounds(), True).splitlines()
+                self.assertTrue(lines[2].startswith("@@ -1,0 +2,"))
+                self.assertTrue(all(line.startswith("+") for line in lines[3:]))
+                block = "\r\n".join(line[1:] for line in lines[3:]) + "\r\n"
+                for value in ("Observed FITS image", "Median pixel value",
+                              f"SCI & {version} & 2 & 3 & {finite} & {missing} & {median} & Jy",
+                              digest, artifact.task_id, artifact.id):
+                    self.assertIn(value, block)
+                after = draft[:offset] + block + draft[offset:]
+                if stale is not None:
+                    stale.emit("clicked")  # Cannot reopen the old receipt or clear its successor.
+                self.assertIs(paper.diff.get_buffer(), buf)
+                self.assertIn(hashlib.sha256(after.encode()).hexdigest(), paper.note.get_text())
+                self.assertEqual(analysis.grants, {grant})
+                reread.assert_not_called()
+                jobs.assert_not_called()
+                write.assert_not_called()
+            if version == 2:
+                with analysis.lock:
+                    analysis.grants.remove(grant)
+                self.until(lambda: not paper.preview_button.get_sensitive())
+                self.ui.stack.set_visible_child_name("conversation")
+            else:
+                self.ui.stack.set_visible_child_name("conversation")
+                self._choose_fits_row()  # A fresh snapshot withdraws the still-live receipt.
+            self.assertEqual(buf.get_char_count(), 0)
+            self.assertFalse(paper.preview_button.get_sensitive())
+            button.emit("clicked")
+            self.assertEqual(self.ui.stack.get_visible_child_name(), "conversation")
+            self.assertEqual(editor_state(), original)
+            stale = button
+        self.jan.assert_not_called()
+
     def test_cancel_reselection_stop_and_profile_change_invalidate_old_accept(self):
         self.select()
         reserve = self.ui.analysis.controller.selected_fits_job

@@ -7,6 +7,7 @@ import math
 import re
 from threading import Event
 from typing import Callable, NamedTuple
+from weakref import ref
 
 from . import files, local_actions, profiles
 from .analysis_controller import FitsSelection
@@ -510,11 +511,13 @@ class ChatFiles:
     def _drop_fits_result(self, ident):
         from .orbit_card import changing_card, release_focus
 
-        label = self._fits_results.get(ident)
-        if label is not None:
+        result = self._fits_results.get(ident)
+        if result is not None:
+            label, button = result
             analysis = self.ui.analysis
             with analysis.lock:
                 analysis.grants.discard(("fits_artifact_read", ident))
+            self.ui.manuscript.clear_evidence(owner=label, read_access_lost=True)
             if label.get_text():
                 label.set_text("")
             # A nested Stop can clear the text during map. The publishing
@@ -522,10 +525,11 @@ class ChatFiles:
             if getattr(label, "orbit_transition", False):
                 return
             self._fits_results.pop(ident, None)
-            release_focus(self.ui.win, label)
-            if label.get_parent() is self.fits_output:
-                with changing_card(label):
-                    self.fits_output.remove(label)
+            for widget in (button, label):
+                release_focus(self.ui.win, widget)
+                if widget.get_parent() is self.fits_output:
+                    with changing_card(widget):
+                        self.fits_output.remove(widget)
 
     def _show_fits_result(self, selection, artifact):
         """Only the verified publication callback can supply an artifact for display."""
@@ -546,12 +550,44 @@ class ChatFiles:
             self.tr("Artifact", "Çıktı", "Ergebnis-ID") + ": " + ident))
         label = self.Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
                                selectable=True, visible=False)
+        button = self.Gtk.Button(label=self.tr("Review FITS measurement in Paper Studio",
+            "FITS ölçümünü Makale Stüdyosu’nda incele", "FITS-Messung im Manuskriptstudio prüfen"))
+        button.get_child().set_wrap(True)
+        pinned = ref(artifact)
         previous = tuple(self._fits_results)
-        self._fits_results[ident] = label
+        self._fits_results[ident] = (label, button)
+
+        def readable():
+            displayed = self._fits_results.get(ident)
+            return (displayed is not None and displayed[0] is label and self.ui.policy.mode == "LOCAL_ONLY"
+                    and self.current("file") and analysis.authorized(context, "artifact_read", ident))
+
+        def read_selected():
+            if not readable():
+                raise Hold("analysis_not_authorized")
+            current = analysis.controller.get(ident)
+            if current is not pinned():
+                raise Hold("analysis_invalid_lineage")
+            return current
+
+        def review(_button):
+            ui = self.ui
+            if ui.busy or ui.closing or ui.owned_picker is not None or analysis.dialog is not None:
+                return
+            try:
+                read_selected()
+            except Hold:
+                self._drop_fits_result(ident)
+                return
+            ui.manuscript.select_evidence(read_selected, read_selected, owner=label, read_allowed=readable,
+                                          fits_image=True)
+            ui.stack.set_visible_child_name("paper")
+            ui.manuscript.source.grab_focus()
+
+        button.connect("clicked", review)
 
         def check():
-            if (self._active_fits is not selection or self._fits_results.get(ident) is not label
-                    or not analysis.authorized(context, "artifact_read", ident)):
+            if self._active_fits is not selection or not readable():
                 raise Hold("analysis_not_authorized")
 
         def recheck_map(widget):
@@ -568,6 +604,9 @@ class ChatFiles:
             check()
             with changing_card(label):
                 label.set_visible(True)
+            check()
+            with changing_card(label):
+                self.fits_output.append(button)
             check()
             for old in previous:
                 self._drop_fits_result(old)
@@ -627,9 +666,11 @@ class ChatFiles:
         pending = self._pending_fits
         if pending is not None and (not readable or ui.closing or pending[1] != ui.session.epoch):
             self.dismiss_fits_review(pending[0])
-        for ident in tuple(self._fits_results):
+        for ident, (_, button) in tuple(self._fits_results.items()):
             if not readable or not ui.analysis.authorized(ui.analysis.context, "artifact_read", ident):
                 self._drop_fits_result(ident)
+            else:
+                button.set_sensitive(idle)
 
     def bind(self, scope):
         ui = self.ui
