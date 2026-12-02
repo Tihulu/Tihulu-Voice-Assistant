@@ -1107,7 +1107,15 @@ class AnalysisView:
                         and self._export_policy(context, ident, kind) is artifact)
             analysis_export.write_new(path, kind, data, authorized=authorized, expected_parent=expected_parent)
         except Hold as exc:
-            self.ui.set_state("ready", str(exc))
+            detail = str(exc)
+            if detail == "export_destination_not_private":
+                detail = self.tr(
+                    "No file was saved. Choose a folder you own that only you can write to, then save this result again.",
+                    "Dosya kaydedilmedi. Bu sonucu yeniden kaydetmek için size ait, "
+                    "yalnızca sizin yazma izniniz olan bir klasör seçin.",
+                    "Es wurde keine Datei gespeichert. Um das Ergebnis erneut zu speichern, wählen Sie einen Ordner, "
+                    "der Ihnen gehört und in den nur Sie schreiben dürfen.")
+            self.ui.set_state("ready", detail)
             return False
         except Exception:
             self.ui.set_state("ready", "export_write_failed")

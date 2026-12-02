@@ -1235,6 +1235,56 @@ class FolderFitsReviewTests(DesktopFixture):
         self.until(lambda: self.ui.analysis.dialog is None)
 
     @unittest.skipUnless(importlib.util.find_spec("scipy"), "optional orbit runtime unavailable")
+    def test_refused_save_explains_how_to_retry_the_same_orbit(self):
+        (self.root / "c.json").write_bytes(ORBIT_INPUT)
+        shared = Path(self.profile_home) / "shared"
+        shared.mkdir()
+        destination = Path(self.profile_home) / "readable"
+        destination.mkdir()
+        destination.chmod(0o755)  # Other users may read the directory but cannot write to it.
+        self._choose_fits_row()
+        self.view.entries.set_active_id("2")
+        self.text("Review the selected orbit model")
+        controller = self.ui.analysis.controller
+        with (patch.object(ac, "integrate_orbits", wraps=ac.integrate_orbits) as solver,
+              patch.object(controller, "_job_scope", wraps=controller._job_scope) as jobs):
+            self.click(self.view.orbit_controls.get_first_child().get_next_sibling())
+            self.until(lambda: not self.ui.busy)
+            self.assert_no_failed_turn()
+            artifact = controller.get(self.view._orbit_result)
+            preview = self.view.preview.get_text()
+            for mode in (0o775, 0o757):
+                with self.subTest(mode=oct(mode)):
+                    shared.chmod(mode)
+                    self.save_orbit_file(self.view._orbit_save, shared / "result.json")
+                    self.assertEqual(list(shared.iterdir()), [])
+                    notice = self.ui.status.get_text()
+                    for part in self.view.tr(
+                            ("No file was saved", "folder you own", "only you can write", "save this result again"),
+                            ("Dosya kaydedilmedi", "size ait", "yalnızca sizin yazma izniniz", "yeniden kaydetmek"),
+                            ("keine Datei gespeichert", "Ihnen gehört", "nur Sie schreiben", "erneut zu speichern")):
+                        self.assertIn(part, notice)
+                    self.assertIs(controller.get(artifact.id), artifact)
+                    self.assertEqual(self.view.preview.get_text(), preview)
+
+            target = destination / "result.json"
+            self.save_orbit_file(self.view._orbit_save, target)
+            saved = target.read_bytes()
+            digest = hashlib.sha256(saved).hexdigest()
+            payload = json.loads(saved)["payload"]
+            self.assertEqual((payload["job_id"], payload["artifact_id"]), (artifact.task_id, artifact.id))
+            self.assertEqual(payload["source_sha256"], hashlib.sha256(ORBIT_INPUT).hexdigest())
+            self.root = destination
+            self._choose_fits_row()
+            self.text(f"Reopen the selected orbit result SHA-256: {digest}")
+            self.assert_no_failed_turn()
+            for value in (digest, artifact.task_id, artifact.id):
+                self.assertIn(value, self.view.preview.get_text())
+            self.assertEqual(self.view._sample_control.scale.get_value(), 257)
+            self.assertEqual((jobs.call_count, solver.call_count), (1, 1))
+        self.jan.assert_not_called()
+
+    @unittest.skipUnless(importlib.util.find_spec("scipy"), "optional orbit runtime unavailable")
     def test_changed_end_time_needs_one_new_approval_and_preserves_the_original_run(self):
         shortened = ORBIT_INPUT.replace(b'"end_time":51', b'"end_time":25.5')
         (self.root / "c.json").write_bytes(ORBIT_INPUT)
