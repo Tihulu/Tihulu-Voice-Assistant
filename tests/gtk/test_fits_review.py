@@ -148,6 +148,50 @@ class FolderFitsReviewTests(DesktopFixture):
     def test_first_typed_question_opens_review_with_an_untouched_selector(self):
         self._check_typed_question(initial_selector=None)
 
+    @unittest.skipUnless(importlib.util.find_spec("astropy") and importlib.util.find_spec("numpy"),
+                         "optional FITS runtime unavailable")
+    def test_short_median_question_stays_local_with_or_without_a_chat_model(self):
+        question = "What is the median pixel value of SCI,2?"
+        digest = hashlib.sha256(self.write_images().read_bytes()).hexdigest()
+        self.assertFalse(self.ui.inventory)
+        self.text(question)
+        self.assertEqual(self.ui.entry.get_text(), question)
+        self.assertIsNone(self.view.fits_review_host.get_first_child())
+        self._choose_fits_row()
+        controller = self.ui.analysis.controller
+        with (
+            patch.object(controller, "selected_fits_job", wraps=controller.selected_fits_job) as reserve,
+            patch.object(ac, "inspect_image", wraps=ac.inspect_image) as engine,
+            patch.object(ac, "integrate_orbits") as solver,
+        ):
+            def open_review():
+                self.text(question)
+                note = self.view.fits_review_host.get_first_child().get_first_child()
+                self.assertTrue(note.get_mapped())
+                for token in ("a.fits", "EXTNAME=SCI", "EXTVER=2", digest):
+                    self.assertIn(token, note.get_text())
+                reserve.assert_not_called()
+                engine.assert_not_called()
+                self.assertFalse(self.ui.analysis.grants)
+                return note.get_next_sibling()
+
+            offline_approve = open_review()
+            self.click(offline_approve.get_next_sibling())  # Cancel the offline review.
+            self.connect_model()
+            self.click(open_review())
+            self.until(lambda: not self.ui.busy)
+            self.assert_no_failed_turn()
+            reserve.assert_called_once()
+            engine.assert_called_once()
+            solver.assert_not_called()
+        ((action, ident),) = self.ui.analysis.grants
+        self.assertEqual(action, "fits_artifact_read")
+        artifact = controller.get(ident)
+        label = self.view.fits_output.get_first_child().get_text()
+        for token in ("110.0 Jy", digest, artifact.task_id, ident):
+            self.assertIn(token, label)
+        self.assertFalse(self.backend.requests)
+
     def _choose_fits_row(self):
         self.ui.entry.set_text("Explore a local folder")
         self.click(self.ui.send)

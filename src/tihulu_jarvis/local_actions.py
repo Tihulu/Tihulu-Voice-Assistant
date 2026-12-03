@@ -61,10 +61,13 @@ _FITS_SELECTOR = re.compile(r"([A-Za-z][A-Za-z0-9_-]{0,67})[ ]*,[ ]*([+-]?[0-9]{
 _FITS_PHRASES = {fold(phrase) for phrase in (
     "Measure {} in the selected file",
     "What is the median pixel value of {} in the selected file?",
+    "What is the median pixel value of {}?",
     "Seçili dosyadaki {} görüntüsünü ölç",
     "Seçili dosyadaki {} görüntüsünün ortanca piksel değeri nedir?",
+    "{} görüntüsünün ortanca piksel değeri nedir?",
     "Miss {} in der ausgewählten Datei",
     "Was ist der Median der Pixelwerte von {} in der ausgewählten Datei?",
+    "Was ist der Median der Pixelwerte von {}?",
 )}
 
 
