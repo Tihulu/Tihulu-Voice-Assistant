@@ -827,13 +827,7 @@ class ChatFiles:
             try:
                 result = await self.run_worker(epoch, profile_id, live, scopes, read_selected)
             except PayloadChecksumMismatch:
-                raise Hold(self.tr(
-                    "The orbit data does not match the SHA-256 checksum stored inside this file. "
-                    "No result was opened. Choose an intact saved copy.",
-                    "Yörünge verileri dosyanın içindeki SHA-256 sağlama toplamıyla eşleşmiyor. "
-                    "Sonuç açılmadı. Kaydın sağlam bir kopyasını seçin.",
-                    "Die Bahndaten stimmen nicht mit der in dieser Datei gespeicherten SHA-256-Prüfsumme überein. "
-                    "Es wurde kein Ergebnis geöffnet. Wählen Sie eine intakte Kopie.")) from None
+                raise Hold("orbit_payload_checksum_mismatch") from None
             except Hold as exc:
                 if str(exc) == "orbit_file_digest_mismatch":
                     raise Hold(self.tr("File does not match the supplied SHA-256.",

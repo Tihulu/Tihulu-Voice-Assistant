@@ -1565,7 +1565,11 @@ class FolderFitsReviewTests(DesktopFixture):
             self.view.entries.set_active_id("2")
             self.assertEqual(self.view.entries.get_active_text(), "z-inconsistent.json")
             self.text(f"{request} SHA-256: {hashlib.sha256(copy).hexdigest()}")
-            self.assertIn("checksum stored inside this file", self.ui.status.get_text())
+            notice = self.ui.status.get_text()
+            self.assertIn("checksum stored inside this file", notice)
+            activity = self.ui.activity_list.get_first_child()
+            self.assertEqual(activity.task.reason, "orbit_payload_checksum_mismatch")
+            self.assertTrue(activity.get_child().get_text().endswith(notice))
             self.assertEqual(self.view.preview.get_text(), "")
             self.assertFalse(self.ui.manuscript.preview_button.get_sensitive())
             for index, (digest, job, artifact, last) in enumerate(receipts):

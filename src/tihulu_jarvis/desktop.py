@@ -206,6 +206,14 @@ def create_window(app, loop, bridge=None):
                 "Der lokale FITS-Leser konnte Astropy oder NumPy nicht laden. Es liegt kein FITS-Messergebnis vor. "
                 "Versuchen Sie es erneut, wenn beide verfügbar sind. Um eine gespeicherte Bahn zu prüfen, "
                 "wählen Sie ihre Ergebnisdatei und öffnen Sie sie erneut mit deren SHA-256-Wert.")
+        if reason == "orbit_payload_checksum_mismatch":
+            return tr(
+                "The orbit data does not match the SHA-256 checksum stored inside this file. "
+                "No result was opened. Choose an intact saved copy.",
+                "Yörünge verileri dosyanın içindeki SHA-256 sağlama toplamıyla eşleşmiyor. "
+                "Sonuç açılmadı. Kaydın sağlam bir kopyasını seçin.",
+                "Die Bahndaten stimmen nicht mit der in dieser Datei gespeicherten SHA-256-Prüfsumme überein. "
+                "Es wurde kein Ergebnis geöffnet. Wählen Sie eine intakte Kopie.")
         if reason == "orbit_engine_unavailable":
             return tr(
                 "The local orbit solver could not load NumPy or SciPy. No new orbit was calculated. "
