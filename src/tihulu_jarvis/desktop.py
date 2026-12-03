@@ -196,6 +196,16 @@ def create_window(app, loop, bridge=None):
                 "Piksel birimi belirtilmiş bir görüntü uzantısı seçin.",
                 "Im ausgewählten FITS-Bild fehlt das Schlüsselwort BUNIT. Es liegt kein neues Messergebnis vor. "
                 "Wählen Sie eine Bilderweiterung, in der die Pixeleinheit angegeben ist.")
+        if reason == "fits_engine_unavailable":
+            return tr(
+                "The local FITS reader could not load Astropy or NumPy. No FITS measurement was produced. "
+                "Retry when both are available. To review a saved orbit, select its file and reopen it with its SHA-256.",
+                "Yerel FITS okuyucusu Astropy veya NumPy kitaplığını yükleyemedi. FITS ölçümü yapılmadı. "
+                "İkisi de kullanılabilir olduğunda yeniden deneyin. Kaydedilmiş bir yörüngeyi incelemek için "
+                "sonuç dosyasını seçip dosyanın SHA-256 değeriyle yeniden açın.",
+                "Der lokale FITS-Leser konnte Astropy oder NumPy nicht laden. Es liegt kein FITS-Messergebnis vor. "
+                "Versuchen Sie es erneut, wenn beide verfügbar sind. Um eine gespeicherte Bahn zu prüfen, "
+                "wählen Sie ihre Ergebnisdatei und öffnen Sie sie erneut mit deren SHA-256-Wert.")
         if reason == "orbit_engine_unavailable":
             return tr(
                 "The local orbit solver could not load NumPy or SciPy. No new orbit was calculated. "

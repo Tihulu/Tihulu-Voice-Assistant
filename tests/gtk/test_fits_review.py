@@ -1001,6 +1001,28 @@ class FolderFitsReviewTests(DesktopFixture):
         self.assertIn("run this simulation", run.get_label())
         return verify, run
 
+    def test_unavailable_fits_reader_explains_the_failed_measurement_in_status_and_activity(self):
+        self._choose_fits_row()
+        self.text("Measure SCI,2 in the selected file")
+        review = self.view.fits_review_host.get_first_child().get_first_child()
+        with patch.object(ac, "inspect_image", side_effect=Hold("fits_engine_unavailable")) as inspect:
+            self.click(review.get_next_sibling())
+            self.until(lambda: not self.ui.busy)
+            inspect.assert_called_once()
+
+        row = self.ui.board.rows[-1]
+        self.assertEqual((row.state, row.reason), ("failed", "fits_engine_unavailable"))
+        notice = self.ui.status.get_text()
+        self.assertNotIn(row.reason, notice)
+        for term in ("Astropy", "NumPy", "SHA-256", self.view.tr(
+                "No FITS measurement was produced", "FITS ölçümü yapılmadı", "kein FITS-Messergebnis")):
+            self.assertIn(term, notice)
+        activity = self.ui.activity_list.get_first_child()
+        self.assertEqual(activity.task.id, row.id)
+        self.assertTrue(activity.get_child().get_text().endswith(notice))
+        self.assertFalse(self.ui.analysis.grants)
+        self.assertIsNone(self.view.fits_output.get_first_child())
+
     def test_unavailable_orbit_solver_explains_how_to_reopen_a_saved_result(self):
         (self.root / "c.json").write_bytes(ORBIT_INPUT)
         self._choose_fits_row()
