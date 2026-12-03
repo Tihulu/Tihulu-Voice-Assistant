@@ -30,6 +30,10 @@ class SavedOrbit:
     solution: OrbitSolution
 
 
+class PayloadChecksumMismatch(Hold):
+    """A well-formed stored checksum disagrees with the canonical orbit data."""
+
+
 def _require(condition):
     if not condition:
         raise ValueError
@@ -78,7 +82,10 @@ def read_saved_orbit(data, expected_sha256=None):
         _require(type(envelope) is dict and envelope.keys() == {"payload", "payload_sha256"})
         p = envelope["payload"]
         _require(type(p) is dict and p.keys() == _PAYLOAD_KEYS and p["schema"] == SCHEMA)
-        _require(hashlib.sha256(canonical_json(p)).hexdigest() == envelope["payload_sha256"])
+        checksum = envelope["payload_sha256"]
+        _require(type(checksum) is str and re.fullmatch(r"[a-f0-9]{64}", checksum))
+        if hashlib.sha256(canonical_json(p)).hexdigest() != checksum:
+            raise PayloadChecksumMismatch("orbit_invalid_record")
         for key in ("job_id", "artifact_id"):
             _require(re.fullmatch(r"[a-f0-9]{32}", p[key]))
         _require(re.fullmatch(r"[a-f0-9]{64}", p["source_sha256"]))
@@ -100,6 +107,8 @@ def read_saved_orbit(data, expected_sha256=None):
         _require(type(p["inputs"]) is dict)
         model = restored_model(p["inputs"], p["source_sha256"])
         samples = _samples(p["samples"], model, settings.samples_per_grid)
+    except PayloadChecksumMismatch:
+        raise
     except (ValueError, TypeError, KeyError, OverflowError, InvalidOperation, RecursionError, Hold):
         raise Hold("orbit_invalid_record") from None
     solution = OrbitSolution(model, settings, runtime["scipy"], runtime["numpy"], counts, discrepancy, samples)

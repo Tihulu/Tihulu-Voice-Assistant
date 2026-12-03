@@ -7,7 +7,7 @@ from tihulu_jarvis import analysis_export, local_actions
 from tihulu_jarvis.analysis_controller import OrbitArtifact
 from tihulu_jarvis.orbit_engine import OrbitSample, OrbitSolution
 from tihulu_jarvis.orbit_model import SolverSettings, parse_model
-from tihulu_jarvis.orbit_record import read_saved_orbit
+from tihulu_jarvis.orbit_record import PayloadChecksumMismatch, read_saved_orbit
 from tihulu_jarvis.voice.m1 import Hold
 
 
@@ -51,6 +51,19 @@ class SavedOrbitTests(unittest.TestCase):
             doc["payload_sha256"] = hashlib.sha256(canonical).hexdigest()
             with self.subTest(path=path), self.assertRaisesRegex(Hold, "orbit_invalid_record"):
                 read_saved_orbit(json.dumps(doc).encode())
+
+    def test_matched_file_can_have_an_inconsistent_payload(self):
+        edited = self.data.replace(b'"1.11.4"', b'"1.11.5"')
+        self.assertNotEqual(edited, self.data)
+        with self.assertRaises(PayloadChecksumMismatch):
+            read_saved_orbit(edited, hashlib.sha256(edited).hexdigest())
+        with self.assertRaisesRegex(Hold, "orbit_file_digest_mismatch"):
+            read_saved_orbit(edited, hashlib.sha256(self.data).hexdigest())
+        doc = json.loads(edited)
+        doc["payload_sha256"] = None
+        with self.assertRaisesRegex(Hold, "orbit_invalid_record") as invalid:
+            read_saved_orbit(json.dumps(doc).encode())
+        self.assertNotIsInstance(invalid.exception, PayloadChecksumMismatch)
 
     def test_truncation_duplicate_keys_nonfinite_and_bad_checksum(self):
         for raw in (self.data[:-40], self.data.replace(b'"payload":', b'"payload":null,"payload":'),

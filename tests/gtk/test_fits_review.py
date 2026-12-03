@@ -1543,6 +1543,10 @@ class FolderFitsReviewTests(DesktopFixture):
         self.ui = desktop.create_window(self.app, self.loop, self.bridge)
         self.until(lambda: self.ui.win.get_mapped())
         self.view, self.root = self.ui.chat_files, destination
+        changed = json.loads((destination / "result-1.json").read_bytes())
+        changed["payload"]["samples"][128][1][0] += 0.125
+        copy = json.dumps(changed, separators=(",", ":")).encode()
+        (destination / "z-inconsistent.json").write_bytes(copy)
         expires = self.ui.store._clock.now() + 300
         profile = profiles.Profile(id="read-orbit", name="Read saved orbit", based_on_mode="LOCAL_ONLY",
             filesystem_rules=(profiles.Rule("filesystem_read", ("orbit_result",), profiles.ALLOW, "fixture", expires),))
@@ -1558,6 +1562,12 @@ class FolderFitsReviewTests(DesktopFixture):
               patch.object(analysis_export, "write_new") as write):
             self.text(explain)
             self.assertIn("Reopen a saved orbit result", self.ui.status.get_text())
+            self.view.entries.set_active_id("2")
+            self.assertEqual(self.view.entries.get_active_text(), "z-inconsistent.json")
+            self.text(f"{request} SHA-256: {hashlib.sha256(copy).hexdigest()}")
+            self.assertIn("checksum stored inside this file", self.ui.status.get_text())
+            self.assertEqual(self.view.preview.get_text(), "")
+            self.assertFalse(self.ui.manuscript.preview_button.get_sensitive())
             for index, (digest, job, artifact, last) in enumerate(receipts):
                 self.view.entries.set_active_id(str(index))
                 self.text(request)

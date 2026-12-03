@@ -13,7 +13,7 @@ from . import files, local_actions, profiles
 from .analysis_controller import FitsSelection
 from .analysis_ui import FITS_READ_SCOPES, ORBIT_RUN_SCOPES
 from .orbit_model import ORBIT_READ_SCOPES, OrbitReview, parse_model
-from .orbit_record import SavedOrbit, read_saved_orbit
+from .orbit_record import PayloadChecksumMismatch, SavedOrbit, read_saved_orbit
 from .orbit_trajectory import SavedOrbitPlot
 from .owned_wait import finish_owned
 from .voice.m1 import Hold
@@ -826,6 +826,14 @@ class ChatFiles:
         async def run(epoch):
             try:
                 result = await self.run_worker(epoch, profile_id, live, scopes, read_selected)
+            except PayloadChecksumMismatch:
+                raise Hold(self.tr(
+                    "The orbit data does not match the SHA-256 checksum stored inside this file. "
+                    "No result was opened. Choose an intact saved copy.",
+                    "Yörünge verileri dosyanın içindeki SHA-256 sağlama toplamıyla eşleşmiyor. "
+                    "Sonuç açılmadı. Kaydın sağlam bir kopyasını seçin.",
+                    "Die Bahndaten stimmen nicht mit der in dieser Datei gespeicherten SHA-256-Prüfsumme überein. "
+                    "Es wurde kein Ergebnis geöffnet. Wählen Sie eine intakte Kopie.")) from None
             except Hold as exc:
                 if str(exc) == "orbit_file_digest_mismatch":
                     raise Hold(self.tr("File does not match the supplied SHA-256.",
