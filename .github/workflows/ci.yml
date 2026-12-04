@@ -92,7 +92,7 @@ jobs:
                      -o Acquire::AllowInsecureRepositories=false
                      -o Acquire::AllowDowngradeToInsecureRepositories=false)
           sudo apt-get "${apt_scope[@]}" update -qq
-          sudo apt-get "${apt_scope[@]}" install --no-install-recommends -y python3-gi gir1.2-gtk-4.0 gir1.2-gdkpixbuf-2.0 librsvg2-common xvfb xauth dbus-x11
+          sudo apt-get "${apt_scope[@]}" install --no-install-recommends -y desktop-file-utils python3-gi gir1.2-gtk-4.0 gir1.2-gdkpixbuf-2.0 librsvg2-common xvfb xauth dbus-x11
       - name: Build sdist and wheel, then verify the installed package
         env:
           PYTHONDONTWRITEBYTECODE: '1'
@@ -168,10 +168,20 @@ jobs:
             echo "package ships tests"; exit 1
           fi
           echo "package file list verified: $(wc -l < .release-work/deb-files.txt) entries"
-      - name: Extract and exercise the actual Debian launcher
+      - name: Validate the packaged desktop entries
         run: |
           mkdir -p .release-work/root
           dpkg-deb -x .release-work/tihulu-jarvis.deb .release-work/root
+          entry=share/applications/io.github.Tihulu.Jarvis.desktop
+          log=.release-work/desktop-validation.log
+          # Some category errors print diagnostics but return success.
+          if ! desktop-file-validate ".runvenv/$entry" ".release-work/root/usr/$entry" >"$log" 2>&1 || [ -s "$log" ]; then
+            cat "$log" >&2
+            echo "Packaged desktop entries must validate without diagnostics." >&2
+            exit 1
+          fi
+      - name: Exercise the actual Debian launcher
+        run: |
           python3 tools/owner_preview.py --root .release-work/root --commit "$(git rev-parse HEAD)"
           launcher="$GITHUB_WORKSPACE/.release-work/root/usr/bin/tihulu-jarvis"
           runtime="$GITHUB_WORKSPACE/.release-work/root/usr/share/tihulu-jarvis/python"

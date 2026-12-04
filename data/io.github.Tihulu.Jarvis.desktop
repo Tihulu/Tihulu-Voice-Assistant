@@ -7,5 +7,5 @@ Comment[de]=Lokaler mehrsprachiger Chat und Sprache
 Exec=tihulu-jarvis
 Icon=io.github.Tihulu.Jarvis
 Terminal=false
-Categories=Utility;Audio;
+Categories=Utility;
 StartupNotify=true
