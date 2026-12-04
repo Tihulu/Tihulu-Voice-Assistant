@@ -267,7 +267,12 @@ class ChatFiles:
             "Bir FITS görüntüsünü ölç", "Ein FITS-Bild messen"))
         self.panel.append(self.fits_options)
         fits_fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        self.fits_options.set_child(fits_fields)
+        # GTK 4.14 traverses an unrooted child when tabbing past a collapsed expander.
+        # Retain the selector and pending review, attaching them only while expanded.
+        self.fits_options.connect(
+            "notify::expanded",
+            lambda panel, _: panel.set_child(fits_fields if panel.get_expanded() else None),
+        )
         prompt = Gtk.Label(xalign=0, wrap=True, use_underline=True, label=tr(
             "_Image extension (EXTNAME, EXTVER)", "_Görüntü uzantısı (EXTNAME, EXTVER)",
             "_Bilderweiterung (EXTNAME, EXTVER)"))

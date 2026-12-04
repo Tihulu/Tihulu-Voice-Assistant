@@ -112,6 +112,36 @@ class FolderFitsReviewTests(DesktopFixture):
         note = self.view.fits_review_host.get_first_child().get_first_child()
         return note, note.get_next_sibling(), note.get_next_sibling().get_next_sibling()
 
+    def test_collapsed_measurement_focus_preserves_pending_review(self):
+        self.select()
+        panel = self.view.fits_options
+        self.assertFalse(panel.get_expanded())
+        self.assertTrue(self.view.close_button.grab_focus())
+        self.assertTrue(self.ui.win.child_focus(Gtk.DirectionType.TAB_BACKWARD))
+        self.assertIs(self.ui.win.get_focus(), panel)
+        self.assertTrue(self.ui.win.child_focus(Gtk.DirectionType.TAB_FORWARD))
+        self.assertIs(self.ui.win.get_focus(), self.view.close_button)
+
+        note, approve, _ = self.open_review("SCI,2")
+        fields = panel.get_child()
+        panel.set_expanded(False)
+        self.assertFalse(approve.get_mapped())
+        panel.set_expanded(True)
+        self.assertIs(panel.get_child(), fields)
+        self.assertIs(fields.get_first_child().get_mnemonic_widget(), self.view.fits_selector)
+        self.assertEqual(self.view.fits_selector.get_text(), "SCI,2")
+        self.assertIs(self.view.fits_review_host.get_first_child().get_first_child(), note)
+        self.assertTrue(approve.get_mapped())
+
+        panel.set_expanded(False)
+        self.view.entries.set_active_id("1")
+        self.view.entries.set_active_id("0")
+        panel.set_expanded(True)
+        self.assertIsNone(self.view.fits_review_host.get_first_child())
+        approve.emit("clicked")
+        self.assertFalse(self.ui.busy)
+        self.assertFalse(self.ui.analysis.controller._artifacts)
+
     def test_dismissed_row_or_selector_review_cannot_accept_a_new_review(self):
         self.select()
         self.view.fits_selector.set_text("SCI,2.5")
