@@ -108,6 +108,26 @@ print(json.dumps({"orbit": digest(orbit), "orbit_bytes": len(orbit),
 """
 
 
+# The temperature sample table's rendered cell text and derived statistics are
+# what a user reads, so they are what must be identical between the trees.
+TABLE_DIGEST_PROGRAM = """
+import hashlib, json, sys
+from tihulu_jarvis.temperature_engine import analyze_temperature
+series = analyze_temperature(sys.stdin.buffer.read())
+headers = ("Time (s)", "Temperature (\u00b0C)")
+# The shipped table renders each point with this exact cell formatting.
+cells = [str(value).removesuffix(".0") for point in series.points for value in point]
+report = {"headers": list(headers), "rows": len(series.points), "cells": cells,
+          "input_sha256": series.input_sha256,
+          "count": series.count, "mean_c": series.mean_c,
+          "minimum_c": series.minimum_c, "maximum_c": series.maximum_c,
+          "delta_c": series.delta_c, "duration_s": series.duration_s}
+digest = hashlib.sha256(json.dumps(report, sort_keys=True,
+                                   separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+print(json.dumps({"digest": digest, "report": report, "bytes": len(series.points)}))
+"""
+
+
 def run_in_tree(program, python_root, stdin=b"", argument=None):
     """Run one digest program inside an interpreter that owns that tree.
 
@@ -147,6 +167,8 @@ def main(argv=None):
     parser.add_argument("--record", type=Path)
     parser.add_argument("--orbit-record", type=Path, dest="record_path",
                         help="a verified saved orbit record to export from both trees")
+    parser.add_argument("--table-series", type=Path, dest="table_series",
+                        help="a synthetic temperature series whose table must match both trees")
     options = parser.parse_args(argv)
     gate = Gate()
     if not (options.prefix or options.package):
@@ -210,6 +232,23 @@ def verify(gate, prefix, options):
         gate.check("%s export parity" % label, run)
 
     capture("temperature")
+    if options.table_series is not None:
+        series_bytes = options.table_series.read_bytes()
+        def table():
+            packaged = run_in_tree(TABLE_DIGEST_PROGRAM, packaged_root,
+                                   stdin=series_bytes)
+            source = run_in_tree(TABLE_DIGEST_PROGRAM, source_root,
+                                 stdin=series_bytes)
+            if packaged["digest"] != source["digest"]:
+                raise AssertionError("table digests differ: packaged %s vs source %s"
+                                     % (packaged["digest"], source["digest"]))
+            digests["table"] = packaged
+            return "table identical from both trees: %s rows, digest %s" % (
+                packaged["report"]["rows"], packaged["digest"][:16])
+        gate.check("temperature sample-table parity", table)
+    else:
+        gate.record("temperature sample-table parity", "UNKNOWN",
+                    "no synthetic series was supplied with --table-series")
     if options.record_path is not None:
         def orbit():
             packaged = orbit_digests(packaged_root, options.record_path)

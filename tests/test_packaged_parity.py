@@ -24,6 +24,7 @@ import packaged_parity as gate_mod  # noqa: E402
 # The verified synthetic short record the packaged cold runs reopen and explain;
 # the test refuses to run if this fixture ever stops being the accepted bytes.
 ORBIT_RECORD = Path(__file__).with_name("orbit_record_short.json")
+TABLE_SERIES = Path(__file__).with_name("temperature_series_short.csv")
 ORBIT_RECORD_SHA256 = "c63e8c754ca475d27b32179722fcac3ebfd1bdb5ad7b5470ba50571a92d90199"
 PACKAGED_ROOT = Path("usr/share/tihulu-jarvis/python/tihulu_jarvis")
 ENGINE_MODULES = ("temperature_engine.py", "analysis_export.py")
@@ -78,12 +79,12 @@ class PackagedParityTests(unittest.TestCase):
 
     def test_untampered_package_reports_identity_and_temperature_parity(self):
         deb = build_package(self.work)
-        # Without a verified saved record the orbit check is UNKNOWN, so the
-        # gate reports UNKNOWN overall; the structural and temperature checks
-        # are what must be clean here.
+        # Without the two optional fixtures the orbit and table checks are
+        # UNKNOWN, so the gate reports UNKNOWN overall; the structural and
+        # temperature checks are what must be clean here.
         result, payload = run_gate(deb, self.work)
         self.assertEqual(payload["counts"].get("FAIL", 0), 0)
-        self.assertEqual(payload["counts"].get("UNKNOWN", 0), 1)
+        self.assertEqual(payload["counts"].get("UNKNOWN", 0), 2)
         self.assertIn("Packaged parity UNKNOWN", result.stdout)
         self.assertEqual(payload["counts"]["total"], len(payload["checks"]))
         names = [c["name"] for c in payload["checks"]]
@@ -92,11 +93,15 @@ class PackagedParityTests(unittest.TestCase):
         digests = payload["digests"]["temperature"]
         self.assertEqual(sorted(digests), ["data", "summary", "svg"])
 
-    def test_untampered_package_with_a_verified_record_passes_outright(self):
+    def test_untampered_package_with_both_optional_fixtures_passes_outright(self):
         deb = build_package(self.work)
         record = self.work / "short.json"
         shutil.copyfile(ORBIT_RECORD, record)
-        result, payload = run_gate(deb, self.work, extra=["--orbit-record", str(record)])
+        series = self.work / "series.csv"
+        shutil.copyfile(TABLE_SERIES, series)
+        result, payload = run_gate(deb, self.work,
+                                   extra=["--orbit-record", str(record),
+                                          "--table-series", str(series)])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(payload["counts"].get("PASS"), payload["counts"]["total"])
         self.assertEqual(payload["counts"].get("UNKNOWN", 0), 0)
@@ -124,8 +129,13 @@ class PackagedParityTests(unittest.TestCase):
         deb = build_package(self.work)
         record = self.work / "short.json"
         shutil.copyfile(ORBIT_RECORD, record)
-        result, payload = run_gate(deb, self.work, extra=["--orbit-record", str(record)])
+        series = self.work / "series.csv"
+        shutil.copyfile(TABLE_SERIES, series)
+        result, payload = run_gate(deb, self.work,
+                                   extra=["--orbit-record", str(record),
+                                          "--table-series", str(series)])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(payload["counts"].get("UNKNOWN", 0), 0)
         orbit = payload["digests"]["orbit"]
         self.assertEqual(orbit["job"], gate_mod.EXPECTED_ORBIT_JOB)
         self.assertEqual(orbit["artifact"], gate_mod.EXPECTED_ORBIT_ARTIFACT)
@@ -150,6 +160,38 @@ class PackagedParityTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         orbit = [c for c in payload["checks"] if c["name"] == "orbit export parity"][0]
         self.assertEqual(orbit["outcome"], "FAIL")
+
+    def test_table_series_parity_and_the_missing_case(self):
+        deb = build_package(self.work)
+        series = self.work / "series.csv"
+        shutil.copyfile(TABLE_SERIES, series)
+        result, payload = run_gate(deb, self.work, extra=["--table-series", str(series)])
+        self.assertEqual(payload["counts"].get("FAIL", 0), 0)
+        table = [c for c in payload["checks"]
+                 if c["name"] == "temperature sample-table parity"][0]
+        self.assertEqual(table["outcome"], "PASS")
+        digests = payload["digests"]["table"]
+        self.assertEqual(sorted(digests["report"]),
+                         ["cells", "count", "delta_c", "duration_s", "headers",
+                          "input_sha256", "maximum_c", "mean_c", "minimum_c", "rows"])
+        self.assertEqual(digests["report"]["rows"], 5)
+        self.assertEqual(len(digests["report"]["cells"]), 10)
+        # The rendered cells use the shipped formatting, trailing ".0" removed.
+        self.assertEqual(digests["report"]["cells"][:4], ["0", "20", "10", "22.5"])
+        # A missing series stays UNKNOWN rather than a silent pass.
+        _, missing = run_gate(deb, self.work)
+        unknown = [c for c in missing["checks"]
+                   if c["name"] == "temperature sample-table parity"][0]
+        self.assertEqual(unknown["outcome"], "UNKNOWN")
+
+    def test_tampered_engine_breaks_table_parity(self):
+        deb = build_package(self.work, tamper=("temperature_engine.py",))
+        series = self.work / "series.csv"
+        shutil.copyfile(TABLE_SERIES, series)
+        result, payload = run_gate(deb, self.work, extra=["--table-series", str(series)])
+        table = [c for c in payload["checks"]
+                 if c["name"] == "temperature sample-table parity"][0]
+        self.assertEqual(table["outcome"], "FAIL")
 
     def test_source_tree_is_the_reference(self):
         # The gate compares against this tree; if the reference itself lacks the
