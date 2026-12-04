@@ -1794,9 +1794,19 @@ class FolderFitsReviewTests(DesktopFixture):
                     first = self.view._sample_control.box.get_last_child()
                     self.assertIsInstance(first, Gtk.Button)
                     self.assertEqual(first.get_label(), "Use as first result")
+                    hints = [label for label in self.ui.entry.list_mnemonic_labels()
+                             if label.is_ancestor(self.view._sample_control.box)]
+                    self.assertEqual([label.get_text() for label in hints], ["Focus the message field (Alt+M)"])
+                    hint, = hints
                     with patch.object(files, "read_reviewed_bytes") as reread:
+                        self.ui.entry.set_text("Unsent question")
+                        self.assertTrue(hint.mnemonic_activate(False))
+                        self.assertTrue(self.ui.win.get_focus().is_ancestor(self.ui.entry))
+                        self.assertEqual(self.ui.entry.get_text(), "Unsent question")
+                        self.assertEqual(self.view._sample_control.scale.get_value(), 257)
                         self.click(first)
                         self.view.entries.set_active_id("1")
+                        self.assertIsNone(hint.get_mnemonic_widget())
                         self.assertEqual(self.view.first_result_note.get_text(), "First result: result-1.json")
                         reread.assert_not_called()
                     self.text(f"{request} SHA-256: {receipts[1][0]}")

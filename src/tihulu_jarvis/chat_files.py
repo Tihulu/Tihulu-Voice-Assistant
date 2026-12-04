@@ -165,6 +165,7 @@ class _SampleControl(NamedTuple):
     box: object
     picture: object
     legend: object
+    message_label: object
     handler: int
     map_handler: int
     playback: _SamplePlayback
@@ -1059,6 +1060,7 @@ class ChatFiles:
             self._clear_comparison()
         control, self._sample_control = self._sample_control, None
         if control is not None:
+            control.message_label.set_mnemonic_widget(None)
             control.playback.close()
             control.scale.disconnect(control.handler)
             control.picture.disconnect(control.map_handler)
@@ -1160,6 +1162,10 @@ class ChatFiles:
                        "Linie und Kreis. Körper 2: gestrichelte Linie und Quadrat.")
         box.append(picture)
         box.append(legend)
+        message_label = Gtk.Label(xalign=0, wrap=True, use_underline=True, label=self.tr(
+            "Focus the _message field (Alt+M)", "_Mesaj alanına git (Alt+M)", "Zum _Nachrichtenfeld (Alt+N)"))
+        message_label.set_mnemonic_widget(self.ui.entry)
+        box.append(message_label)
         caption = self.tr("_Sample", "_Örnek", "_Stützstelle")
         shortcut = self.tr("Space: play/pause", "Boşluk: oynat/duraklat", "Leertaste: Wiedergabe/Pause")
         label = Gtk.Label(xalign=0, wrap=True, use_underline=True, label=f"{caption} (1–{count}) · {shortcut}")
@@ -1269,7 +1275,7 @@ class ChatFiles:
             return True
 
         control = self._sample_control = _SampleControl(
-            scale, box, picture, legend, scale.connect("value-changed", select), map_handler, playback,
+            scale, box, picture, legend, message_label, scale.connect("value-changed", select), map_handler, playback,
             lambda: select(scale, explain=True), read_record, file_check, first_button,
             _OrbitPin(folder, entry, record.file_sha256, self.live) if matched else None)
         self.preview_scroll.set_min_content_height(self.preview_scroll.get_max_content_height())
