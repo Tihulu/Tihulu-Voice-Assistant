@@ -1153,7 +1153,20 @@ class ChatFiles:
                     offset = origin - inner_scroll.get_value()
                     outer_scroll = outer.get_vadjustment()
                     height = min(bottom - top, inner_scroll.get_page_size(), outer_scroll.get_page_size())
-                    outer_scroll.clamp_page(offset + top, offset + top + height)
+                    page_top = offset + top
+                    outer_scroll.clamp_page(page_top, page_top + height)
+                    if current():  # Keep the focused composer inside the same page when it fits.
+                        composer = self.ui.entry
+                        focus = self.win.get_focus()
+                        if focus is composer or focus is composer.get_delegate():
+                            placed = composer.translate_coordinates(outer.get_child(), 0, 0)
+                            if placed is not None:
+                                page = outer_scroll.get_page_size()
+                                # The answer's first line may never leave the visible page.
+                                limit = min(page_top, max(outer_scroll.get_upper() - page, 0.0))
+                                needed = placed[1] + composer.get_height() - page + 4
+                                if outer_scroll.get_value() < needed <= limit:
+                                    outer_scroll.clamp_page(needed, needed + page)
             except Hold as exc:
                 if self._sample_control is control:
                     self._drop_saved_samples(read_access_lost=True, reason=str(exc))
