@@ -22,6 +22,10 @@ from .voice.m1 import Hold
 
 _FILE_READ = ("folder", "file")
 _SAVED_ORBIT_READ = (*ORBIT_READ_SCOPES, ("orbit_result",), ("folder", "file", "orbit_model", "orbit_result"))
+_INTERPRETATION = ("Interpretation of this simulated sample", "Bu simülasyon örneğinin yorumu",
+                   "Interpretation dieser simulierten Stützstelle")
+_SEPARATION = ("Distance between the bodies (normalized length)", "Cisimler arası uzaklık (normalize uzunluk)",
+               "Abstand zwischen den Körpern (normierte Länge)")
 
 FOLDER_RELIST_NOTICE = (
     "The selected file changed. Reopen its folder and select the file from the new listing. "
@@ -194,6 +198,7 @@ class ChatFiles:
         self._orbit_result = None
         self._orbit_save = None
         self._sample_control = None
+        self._explanation_reveal = None
         self._first_result = None
         self._comparison = None
         self._fits_invalidated = Event()
@@ -231,6 +236,7 @@ class ChatFiles:
         # Leave room for glyphs whose ink extends beyond their logical width.
         self.preview = Gtk.Label(xalign=0, wrap=True, selectable=True, margin_start=6, margin_end=6)
         self.preview.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.preview.connect("unmap", lambda *_: self._cancel_explanation_reveal())
         preview_scroll = self.preview_scroll = Gtk.ScrolledWindow()
         preview_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         preview_scroll.set_min_content_height(48)
@@ -1056,6 +1062,7 @@ class ChatFiles:
         return True
 
     def _drop_saved_samples(self, *, read_access_lost=False, during_map=False, reason=None):
+        self._cancel_explanation_reveal()
         if self._comparison is not None:
             self._clear_comparison()
         control, self._sample_control = self._sample_control, None
@@ -1096,6 +1103,69 @@ class ChatFiles:
                                "Zuerst ein gespeichertes Bahnergebnis öffnen und eine Stützstelle auswählen."))
         control.playback.pause()
         return control.explain()
+
+    def _cancel_explanation_reveal(self):
+        pending, self._explanation_reveal = self._explanation_reveal, None
+        if pending is not None:
+            clock, handler = pending
+            clock.disconnect(handler)
+
+    def _reveal_explanation(self, control, index, text):
+        from gi.repository import Gdk, Pango
+
+        label = self.preview
+        # A reentrant label notification may already have queued a newer publication.
+        if not label.get_mapped() or self._explanation_reveal is not None:
+            return
+        inner = self.preview_scroll.get_child()
+        outer = self.preview_scroll.get_ancestor(self.Gtk.Viewport)
+        if outer is None:
+            return
+
+        def current():
+            if (self._explanation_reveal != pending or self._sample_control is not control
+                    or int(control.scale.get_value()) != index + 1 or label.get_text() != text):
+                return False
+            # The original reopen checks the directory entry and its live grant without reading the payload.
+            control.read_record()
+            return True
+
+        def after_paint(_clock):
+            try:
+                if not current():
+                    return
+                layout = label.get_layout()
+                if layout.get_text() != text:
+                    return
+                # The name precedes the summary and can itself contain newlines. Use the published paragraphs.
+                distance = text.rindex("\n" + self.tr(*_SEPARATION) + ": ")
+                first = text.rindex("\n" + self.tr(*_INTERPRETATION) + " ·", 0, distance) + 1
+                last = text.index("\n", distance + 1) - 1
+                start = layout.index_to_pos(len(text[:first].encode()))
+                end = layout.index_to_pos(len(text[:last].encode()))
+                _, offset = label.get_layout_offsets()
+                top = offset + start.y / Pango.SCALE
+                bottom = offset + (end.y + end.height) / Pango.SCALE
+                inner_scroll = inner.get_vadjustment()
+                inner_scroll.clamp_page(top, min(bottom, top + inner_scroll.get_page_size()))
+                if current():  # An adjustment listener can select a different row or revoke access.
+                    _, origin = inner.translate_coordinates(outer.get_child(), 0, 0)
+                    offset = origin - inner_scroll.get_value()
+                    outer_scroll = outer.get_vadjustment()
+                    height = min(bottom - top, inner_scroll.get_page_size(), outer_scroll.get_page_size())
+                    outer_scroll.clamp_page(offset + top, offset + top + height)
+            except Hold as exc:
+                if self._sample_control is control:
+                    self._drop_saved_samples(read_access_lost=True, reason=str(exc))
+                    self.ui.set_state("ready", str(exc))
+            finally:
+                if self._explanation_reveal == pending:
+                    self._cancel_explanation_reveal()
+
+        # Text wrapping and both scroll ranges are allocated by the next paint.
+        clock = label.get_frame_clock()
+        pending = self._explanation_reveal = (clock, clock.connect_after("after-paint", after_paint))
+        clock.request_phase(Gdk.FrameClockPhase.AFTER_PAINT)
 
     def review_saved_methods(self, *, preview_at_cursor=False):
         return self.review_saved_for_paper(sample_table=False, preview_at_cursor=preview_at_cursor)
@@ -1236,6 +1306,7 @@ class ChatFiles:
             current = self._sample_control
             if current is None or current.scale is not widget:
                 return False
+            self._cancel_explanation_reveal()
             index = int(widget.get_value()) - 1
             try:
                 read_record()
@@ -1266,7 +1337,7 @@ class ChatFiles:
                 if explain:
                     if self.preview.get_text() != text:
                         return False
-                    self.preview_scroll.get_vadjustment().set_value(0)
+                    self._reveal_explanation(current, index, text)
             except Hold as exc:
                 if self._sample_control is current:
                     self._drop_saved_samples(read_access_lost=True, reason=str(exc))
@@ -1293,8 +1364,7 @@ class ChatFiles:
         sample = solution.samples[index]
         body = self.tr("Body", "Cisim", "Körper")
         if explain:
-            lines += [self.tr("Interpretation of this simulated sample", "Bu simülasyon örneğinin yorumu",
-                              "Interpretation dieser simulierten Stützstelle") + f" · t = {sample.time}",
+            lines += [self.tr(*_INTERPRETATION) + f" · t = {sample.time}",
                       self.tr("Radius is distance from the fixed center in normalized length units. "
                               "Speed is the magnitude of velocity in normalized length per normalized time.",
                               "Yarıçap, sabit merkeze normalize uzunluk birimiyle uzaklıktır. "
@@ -1309,9 +1379,7 @@ class ChatFiles:
 
             first, second = sample.states
             distance = magnitude(first[0] - second[0], first[1] - second[1])
-            label = self.tr("Distance between the bodies (normalized length)",
-                            "Cisimler arası uzaklık (normalize uzunluk)",
-                            "Abstand zwischen den Körpern (normierte Länge)")
+            label = self.tr(*_SEPARATION)
             lines.append(f"{label}: {distance}")
             radius = self.tr("radius", "yarıçap", "Radius")
             speed = self.tr("speed", "sürat", "Tempo")

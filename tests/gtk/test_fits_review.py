@@ -1840,7 +1840,7 @@ class FolderFitsReviewTests(DesktopFixture):
                 self._check_sample_playback(rows, digest, job, artifact, ("24", "60")[index])
                 scale.set_value(129)
                 with patch.object(files, "read_reviewed_bytes") as reread:
-                    self.text(explain)
+                    self._check_explanation_visibility(explain, rows[128], digest, job, artifact)
                     reread.assert_not_called()
                 text = self.view.preview.get_text()
                 for value in (heading + " · t = 25.5", "Sample 129/257", digest, job, artifact, "normalized length"):
@@ -1918,6 +1918,7 @@ class FolderFitsReviewTests(DesktopFixture):
             self.assertEqual(self.view.preview.get_text(), "")
             self.text(request)
             self.assertIn(receipts[1][1], self.view.preview.get_text())
+            self._check_stale_explanation_reveals(request, explain, expires)
             now = [expires - 1]
             def revoke_on_explanation(label, _property):
                 if heading in label.get_text():
@@ -2242,6 +2243,96 @@ class FolderFitsReviewTests(DesktopFixture):
             current = paper.diff.get_buffer()
             self.assertEqual(current.get_text(*current.get_bounds(), True), diff)
             self.ui.stack.set_visible_child_name("conversation")
+
+    def _check_explanation_visibility(self, command, sample, digest, job, artifact):
+        from gi.repository import Pango
+
+        label = self.view.preview
+        inner = self.view.preview_scroll.get_child()
+        outer = self.view.preview_scroll.get_ancestor(Gtk.Viewport)
+        entry = self.ui.entry
+        self.ui.win.set_default_size(920, 650)
+        self.until(lambda: self.ui.win.get_height() == 650 and outer.get_height() > inner.get_height())
+        self.assertTrue(entry.grab_focus())
+        focus = self.ui.win.get_focus()
+        self.assertTrue(focus.is_ancestor(entry))
+        scroll = outer.get_vadjustment()
+        scroll.set_value(scroll.get_upper())
+        self.until(lambda: inner.translate_coordinates(outer, 0, inner.get_height())[1] <= 0)
+        inner.get_vadjustment().set_value(inner.get_vadjustment().get_upper())
+        entry.set_text(command)
+        entry.emit("activate")  # Same entry action as Return. No more input before checking both lines.
+        epoch, first, second = sample
+        separation = math.hypot(first[0] - second[0], first[1] - second[1])
+        paragraphs = (f"Interpretation of this simulated sample · t = {epoch}",
+                      f"Distance between the bodies (normalized length): {separation}")
+
+        def lines_visible():
+            layout = label.get_layout()
+            text = layout.get_text().encode()
+            _, offset = label.get_layout_offsets()
+            for paragraph in paragraphs:
+                target = paragraph.encode()
+                if target not in text:
+                    return False
+                first_byte = text.index(target)
+                last_byte = first_byte + len(target)
+                it = layout.get_iter()
+                while True:
+                    line = it.get_line_readonly()
+                    start = line.get_start_index()
+                    if start < last_byte and first_byte < start + line.get_length():
+                        _, bounds = it.get_line_extents()
+                        for viewport in (inner, outer):
+                            x, y = label.translate_coordinates(viewport, 0, offset)
+                            x += label.get_layout_offsets()[0] + bounds.x / Pango.SCALE
+                            y += bounds.y / Pango.SCALE
+                            if not (0 <= x and x + bounds.width / Pango.SCALE <= viewport.get_width()
+                                    and 0 <= y and y + bounds.height / Pango.SCALE <= viewport.get_height()):
+                                return False
+                    if not it.next_line():
+                        break
+            return True
+
+        self.until(lines_visible)
+        self.assertIs(self.ui.win.get_focus(), focus)
+        self.assertEqual(self.view._sample_control.scale.get_value(), 129)
+        for value in (digest, job, artifact):
+            self.assertIn(value, label.get_text())
+
+    def _check_stale_explanation_reveals(self, reopen, explain, expires):
+        from gi.repository import Gdk
+
+        label = self.view.preview
+        outer = self.view.preview_scroll.get_ancestor(Gtk.Viewport).get_vadjustment()
+        inner = self.view.preview_scroll.get_vadjustment()
+        for change in ("sample", "entry", "grant", "grant during inner scroll"):
+            with self.subTest(change=change):
+                scale = self.view._sample_control.scale
+                clock = label.get_frame_clock()
+                frame = clock.get_frame_counter()
+                now = [expires - 1]
+                def scroll_inner(*args):
+                    if change == "grant during inner scroll":
+                        now[0] = expires + 1
+                with (patch.object(self.ui.store._clock, "now", side_effect=lambda: now[0]),
+                      patch.object(inner, "clamp_page", side_effect=scroll_inner) as inner_write,
+                      patch.object(outer, "clamp_page") as outer_write):
+                    self.ui.entry.set_text(explain)
+                    self.ui.entry.emit("activate")
+                    self.assertIn("Interpretation of this simulated sample", label.get_text())
+                    if change == "sample":
+                        scale.set_value(1)
+                    elif change == "entry":
+                        self.view.entries.set_active_id("0")
+                    elif change == "grant":
+                        now[0] = expires + 1
+                    clock.request_phase(Gdk.FrameClockPhase.AFTER_PAINT)
+                    self.until(lambda: clock.get_frame_counter() > frame)
+                    outer_write.assert_not_called()
+                    self.assertEqual(inner_write.call_count, int(change == "grant during inner scroll"))
+                self.view.entries.set_active_id("1")
+                self.text(reopen)
 
     def _check_sample_widths(self, scale, rows, digest, job, artifact):
         win, panel, preview = self.ui.win, self.view.panel, self.view.preview
