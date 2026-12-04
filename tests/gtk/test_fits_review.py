@@ -246,6 +246,64 @@ class FolderFitsReviewTests(DesktopFixture):
             self.assertIn(token, label)
         self.assertFalse(self.backend.requests)
 
+    @unittest.skipUnless(all(importlib.util.find_spec(m) for m in ("astropy", "numpy")),
+                         "optional FITS runtime unavailable")
+    def test_compound_question_retires_confirmations_and_keeps_the_accepted_measurement(self):
+        prompt = ("Measure the second science image in this folder. Using the separate orbit inputs, "
+                  "simulate the two orbits, show me the difference, and draft Methods.")
+        self.write_images()
+        (self.root / "c.json").write_bytes(ORBIT_INPUT)
+        self._choose_fits_row()
+        _, approve, _ = self.open_review("SCI,1")
+        self.click(approve)
+        self.until(lambda: not self.ui.busy)
+        result = self.view.fits_output.get_first_child().get_text()
+        self.assertIn("2600.0 Jy", result)
+        _, stale_fits, _ = self.open_review("SCI,2")
+        ctrl = self.ui.analysis.controller
+
+        def clarify(stale_buttons):
+            with (patch.object(files, "read_reviewed_bytes") as review_read,
+                  patch.object(ac, "read_reviewed_bytes") as job_read, patch.object(ctrl, "_job_scope") as reserve,
+                  patch.object(ac, "inspect_image") as measure, patch.object(ac, "integrate_orbits") as solver):
+                self.text(prompt)
+                self.assert_no_failed_turn()
+                user, reply = self.bubbles()[-2:]
+                self.assertEqual(user, "You\n" + prompt)
+                localized = self.view.tr(
+                    ("gravity model", "position and velocity", "separate approval", "Methods"),
+                    ("Kütleçekim", "konumunu ve hızını", "ayrı onay", "Yöntemler"),
+                    ("Gravitationsmodell", "Geschwindigkeit", "eigene Genehmigung", "Methodenabschnitt"))
+                for term in ("JARVIS\n", "EXTNAME, EXTVER", "GM", "JSON", *localized):
+                    self.assertIn(term, reply)
+                for button in stale_buttons:
+                    button.emit("clicked")
+                self.assertFalse(self.ui.busy)
+                self.assertEqual(self.ui.entry.get_text(), "")
+                for observer in (review_read, job_read, reserve, measure, solver):
+                    observer.assert_not_called()
+                self.assertFalse(self.backend.requests)
+
+        self.assertFalse(self.ui.inventory)
+        clarify([stale_fits])
+        self.assertIsNone(self.view.fits_review_host.get_first_child())
+        self.assertEqual(self.view.fits_selector.get_text(), "")
+        self.assertEqual(self.view.fits_output.get_first_child().get_text(), result)
+        self.connect_model()
+        self.view.entries.set_active_id("2")
+        self.text("Review the selected orbit model")
+        reserve = self.view.orbit_controls.get_first_child()
+        execute = reserve.get_next_sibling()
+        self.assertTrue(execute.get_mapped())
+        clarify([reserve, execute])
+        self.assertIsNone(self.view.orbit_controls.get_first_child())
+        self.view.entries.set_active_id("0")
+        _, fresh, _ = self.open_review("SCI,2")
+        self.click(fresh)
+        self.until(lambda: not self.ui.busy)
+        self.assert_no_failed_turn()
+        self.assertIn("110.0 Jy", self.view.fits_output.get_first_child().get_text())
+
     def _choose_fits_row(self):
         self.ui.entry.set_text("Explore a local folder")
         self.click(self.ui.send)

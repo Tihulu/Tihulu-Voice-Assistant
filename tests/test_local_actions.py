@@ -83,3 +83,19 @@ class LocalActionTests(unittest.TestCase):
             self.assertEqual(local_actions.direct(text), "explain_orbit_sample")
         for text in ('"Explain the selected orbit sample"', "Explain the selected orbit sample and write Methods"):
             self.assertIsNone(local_actions.direct(text))
+
+    def test_compound_image_and_orbit_question_is_a_whole_clarification_only(self):
+        question = ("Measure the second science image in this folder. Using the separate orbit inputs, "
+                    "simulate the two orbits, show me the difference, and draft Methods")
+        for text in (question + ".",
+                     "Bu klasördeki ikinci bilim görüntüsünü ölç. Ayrı yörünge girdilerini kullanarak "
+                     "iki yörüngeyi simüle et, farkı göster ve Yöntemler bölümünü taslak olarak yaz.",
+                     "Miss das zweite wissenschaftliche Bild in diesem Ordner. Simuliere mit den separaten "
+                     "Bahndaten die beiden Umlaufbahnen, zeige mir den Unterschied und entwirf den Methodenabschnitt."):
+            with self.subTest(text=text):
+                self.assertEqual(local_actions.direct(text), "clarify_fits_and_orbits")
+        for text in (f'"{question}"', "Task: " + question, question + " and save it",
+                     question + ". Approve and run this simulation once.",
+                     question.replace("second science image", "SCI,2"), question.replace("this folder", "/tmp/data")):
+            with self.subTest(text=text):
+                self.assertIsNone(local_actions.direct(text))

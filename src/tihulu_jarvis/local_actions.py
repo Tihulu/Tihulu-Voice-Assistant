@@ -26,6 +26,14 @@ COMMANDS = {
         "Yalnızca seçili FITS görüntüsünü kullanarak iki gezegenin yörüngesini simüle et",
         "Simuliere die Umlaufbahnen zweier Planeten ausschließlich mit dem ausgewählten FITS-Bild",
     ),
+    "clarify_fits_and_orbits": (
+        "Measure the second science image in this folder. Using the separate orbit inputs, "
+        "simulate the two orbits, show me the difference, and draft Methods",
+        "Bu klasördeki ikinci bilim görüntüsünü ölç. Ayrı yörünge girdilerini kullanarak "
+        "iki yörüngeyi simüle et, farkı göster ve Yöntemler bölümünü taslak olarak yaz",
+        "Miss das zweite wissenschaftliche Bild in diesem Ordner. Simuliere mit den separaten "
+        "Bahndaten die beiden Umlaufbahnen, zeige mir den Unterschied und entwirf den Methodenabschnitt",
+    ),
     "review_orbit_model": (
         "Review the selected orbit model", "Seçili yörünge modelini gözden geçir",
         "Prüfe das ausgewählte Bahnmodell",

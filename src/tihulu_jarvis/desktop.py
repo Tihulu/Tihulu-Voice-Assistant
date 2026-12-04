@@ -4312,10 +4312,10 @@ def create_window(app, loop, bridge=None):
             except Hold as exc:
                 self.set_state("ready", str(exc))
                 return
-            if action == "explain_fits_orbit_inputs":
+            if action in ("explain_fits_orbit_inputs", "clarify_fits_and_orbits"):
                 self.entry.set_text("")
                 self.bubble("You", text)
-                self.bubble("JARVIS", tr(
+                reply = tr(
                     "FITS pixel values alone do not determine two planetary orbits. "
                     "Specify the gravity model and its parameters (for example GM for a fixed central mass), "
                     "each planet’s initial position and velocity at a common epoch, the reference frame and units, "
@@ -4330,7 +4330,22 @@ def create_window(app, loop, bridge=None):
                     "Gib das Gravitationsmodell und seine Parameter an (etwa GM für eine feste Zentralmasse), "
                     "die Anfangsposition und Geschwindigkeit jedes Planeten zu einer gemeinsamen Epoche, "
                     "das Bezugssystem, die Einheiten und den Simulationszeitraum. Es wurde keine Simulation gestartet. "
-                    "Wähle ein separates JSON-Modell und gib „Prüfe das ausgewählte Bahnmodell“ ein."))
+                    "Wähle ein separates JSON-Modell und gib „Prüfe das ausgewählte Bahnmodell“ ein.")
+                if action == "clarify_fits_and_orbits":
+                    target = self.chat_files.clarify_fits_target(dismiss_orbit_review=True)
+                    measurement = tr(
+                        "Review and approve the image to measure its median pixel value.",
+                        "Ortanca piksel değerini ölçmek için görüntüyü gözden geçirip onayla.",
+                        "Prüfe das Bild und genehmige die Messung des Medians seiner Pixelwerte.")
+                    follow_up = tr(
+                        "The simulation needs separate approval. Compare the trajectories and draft Methods "
+                        "once the saved results are available.",
+                        "Simülasyon için ayrı onay gerekir. Sonuçlar kaydedildikten sonra yörüngeleri "
+                        "karşılaştırabilir ve Yöntemler bölümünü hazırlayabilirsin.",
+                        "Die Simulation braucht eine eigene Genehmigung. Sobald die Ergebnisse gespeichert sind, "
+                        "kannst du die Bahnen vergleichen und den Methodenabschnitt entwerfen.")
+                    reply = f"{target} {measurement}\n\n{reply}\n\n{follow_up}"
+                self.bubble("JARVIS", reply)
                 self.set_state("ready")
                 return
             if action == "transcribe_recording":
