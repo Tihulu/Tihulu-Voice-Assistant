@@ -46,6 +46,11 @@ COMMANDS = {
         "Explain the selected orbit sample", "Seçili yörünge örneğini açıkla",
         "Erkläre die ausgewählte Bahnstützstelle",
     ),
+    "compare_orbit_sample": (
+        "How far apart are the two bodies at the selected sample?",
+        "Seçili örnekte iki cisim birbirinden ne kadar uzakta?",
+        "Wie weit sind die beiden Körper an der ausgewählten Stützstelle voneinander entfernt?",
+    ),
     "discover_audio_models": (
         "find existing audio models", "find local audio models",
         "mevcut ses modellerini bul", "yerel ses modellerini bul",

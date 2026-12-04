@@ -1107,6 +1107,12 @@ class ChatFiles:
                 return str(value) if math.isfinite(value) else self.tr(
                     "outside float64 range", "float64 aralığı dışında", "außerhalb des float64-Bereichs")
 
+            first, second = sample.states
+            distance = magnitude(first[0] - second[0], first[1] - second[1])
+            label = self.tr("Distance between the bodies (normalized length)",
+                            "Cisimler arası uzaklık (normalize uzunluk)",
+                            "Abstand zwischen den Körpern (normierte Länge)")
+            lines.append(f"{label}: {distance}")
             radius = self.tr("radius", "yarıçap", "Radius")
             speed = self.tr("speed", "sürat", "Tempo")
             for i, (x, y, vx, vy) in enumerate(sample.states, 1):
@@ -1122,8 +1128,9 @@ class ChatFiles:
                   f"RHS = {sum(solution.rhs_evaluations)} · max ‖Δr‖₂ = {solution.max_position_difference:.9g}"]
         if not explain:
             command = self.tr(*local_actions.COMMANDS["explain_orbit_sample"])
-            lines.append(self.tr("To see radius and speed, type:", "Yarıçap ve sürat için şunu yazın:",
-                                 "Für Radius und Tempo eingeben:") + " " + command)
+            lines.append(self.tr("For radius, speed and the distance between the bodies, type:",
+                                 "Yarıçap, sürat ve cisimler arası uzaklık için şunu yazın:",
+                                 "Für Radius, Tempo und den Abstand zwischen den Körpern eingeben:") + " " + command)
         return "\n".join(lines)
 
     def _dismiss_orbit(self):

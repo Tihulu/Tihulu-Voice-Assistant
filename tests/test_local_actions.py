@@ -84,6 +84,15 @@ class LocalActionTests(unittest.TestCase):
         for text in ('"Explain the selected orbit sample"', "Explain the selected orbit sample and write Methods"):
             self.assertIsNone(local_actions.direct(text))
 
+    def test_distance_question_only_matches_the_selected_sample(self):
+        question = "How far apart are the two bodies at the selected sample?"
+        for text in (question, "Seçili örnekte iki cisim birbirinden ne kadar uzakta?",
+                     "Wie weit sind die beiden Körper an der ausgewählten Stützstelle voneinander entfernt?"):
+            self.assertEqual(local_actions.direct(text), "compare_orbit_sample")
+        for text in (f'"{question}"', "Task: " + question, question + " Start a new simulation.",
+                     question.replace("selected sample", "next epoch"), "Show me the difference"):
+            self.assertIsNone(local_actions.direct(text))
+
     def test_compound_image_and_orbit_question_is_a_whole_clarification_only(self):
         question = ("Measure the second science image in this folder. Using the separate orbit inputs, "
                     "simulate the two orbits, show me the difference, and draft Methods")

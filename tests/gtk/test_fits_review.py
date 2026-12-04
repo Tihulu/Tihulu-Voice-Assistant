@@ -1774,6 +1774,17 @@ class FolderFitsReviewTests(DesktopFixture):
                     self.assertAlmostEqual(float(speed), math.sqrt(vx*vx + vy*vy), places=14)
                 self.assertNotIn(heading, "\n".join(self.bubbles()))
                 self.assertNotIn(job, "\n".join(self.bubbles()))
+                scale.set_value(128)
+                with patch.object(files, "read_reviewed_bytes") as reread:
+                    self.text("How far apart are the two bodies at the selected sample?")
+                    reread.assert_not_called()
+                text = self.view.preview.get_text()
+                prefix = "Distance between the bodies (normalized length): "
+                distance, = [line[len(prefix):] for line in text.splitlines() if line.startswith(prefix)]
+                time, first, second = rows[127]
+                self.assertAlmostEqual(float(distance), math.dist(first[:2], second[:2]), places=14)
+                for value in (f"t = {time}", "Sample 128/257", digest, job, artifact):
+                    self.assertIn(value, text)
                 scale.set_value(130)
                 self.assertNotIn(heading, self.view.preview.get_text())
                 # Change the selection during GTK publication, before Send returns.
