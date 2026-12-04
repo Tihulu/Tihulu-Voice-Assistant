@@ -317,7 +317,14 @@ def create_window(app, loop, bridge=None):
             chat = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=10)
             chat_page = Gtk.ScrolledWindow()
             chat_page.set_child(chat)
-            self.stack.add_titled(chat_page,"conversation",tr("Chat & Voice","Sohbet ve ses","Chat & Sprache"))
+            chat_page.set_vexpand(True)
+            chat_column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            chat_column.append(chat_page)
+            self.stack.add_titled(chat_column,"conversation",tr("Chat & Voice","Sohbet ve ses","Chat & Sprache"))
+            # The composer never scrolls away: after a long answer the author must
+            # still see and reach the field they are typing into.
+            composer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            chat_column.append(composer)
             self.setup = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             chat.append(self.setup)
             self.setup_note = Gtk.Label(xalign=0, wrap=True)
@@ -383,22 +390,22 @@ def create_window(app, loop, bridge=None):
             send_actions = Gtk.Box(spacing=8)
             entryrow.append(send_actions)
             self.disclosure_note = Gtk.Label(xalign=0, wrap=True)
-            chat.append(self.disclosure_note)
+            composer.append(self.disclosure_note)
             self.send = self.button(send_actions,tr("Send","Gönder","Senden"),self.send_text)
             self.attach = self.button(send_actions,tr("Attach a file","Dosya ekle","Datei anhängen"),self.attach_file)
             self.entry.connect("activate",lambda *_:self.send_text())
             self.entry.connect("changed", lambda *_: self.refresh_send())
             self.attachment_note = Gtk.Label(xalign=0, wrap=True)
             self.talk = self.button(send_actions, tr("Talk", "Konuş", "Sprechen"), self.voice)
-            chat.append(entryrow)
-            chat.append(self.attachment_note)
+            composer.append(entryrow)
+            composer.append(self.attachment_note)
             self.attachment = None
             self.attachment_invalidated = False
-            self.remove_attachment_button = self.button(chat, tr(
+            self.remove_attachment_button = self.button(composer, tr(
                 "Remove attachment", "Eki kaldır", "Anhang entfernen"), self.remove_attachment)
             self.remove_attachment_button.set_visible(False)
             controls = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6,row_spacing=4)
-            chat.append(controls)
+            composer.append(controls)
             self.finish_btn = self.button(controls,tr("Finish recording","Kaydı bitir","Aufnahme beenden"),lambda:self.finish.set() if self.finish else None)
             self.stop = self.button(controls,tr("Stop speaking","Sesi durdur","Wiedergabe stoppen"),self.stop_speaking)
             # Muting suppresses audio output, never the answer: the reply is
