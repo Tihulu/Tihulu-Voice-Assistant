@@ -135,8 +135,9 @@ class ManuscriptPage:
         return self._request is request
 
     def select_evidence(self, read_evidence, check_scope, view_number=None, *, owner=None,
-                        read_allowed=lambda: True, sample_number=None, fits_image=False, file_check=None):
-        """Pin the live reader; only an explicit preview reads the result."""
+                         read_allowed=lambda: True, sample_number=None, fits_image=False, file_check=None,
+                         preview_at_cursor=False):
+        """Pin the live reader; a composer draft request also asks for the read-only preview."""
         selection = self._selection = _Evidence(view_number, sample_number, fits_image, read_evidence,
                                                 check_scope, read_allowed, owner, file_check)
         if fits_image:
@@ -161,6 +162,8 @@ class ManuscriptPage:
             self._set_action(self.methods_action if selection.methods else self.table_action)
         if self._selection is selection:
             self.preview_button.set_sensitive(True)
+        if preview_at_cursor and self._selection is selection:
+            self._preview()
 
     def _announce(self, message):
         if self.widget.get_mapped() and hasattr(Gtk.Accessible, "announce"):
@@ -263,7 +266,7 @@ class ManuscriptPage:
             "Quelltext geändert. Tabelle für Ansicht %d an der aktuellen Cursorposition erneut ansehen."
         ) % selection.number)
 
-    def _preview(self, _button):
+    def _preview(self, _button=None):
         selection = self._selection
         if selection is None:
             return

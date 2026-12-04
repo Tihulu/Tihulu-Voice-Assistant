@@ -936,10 +936,14 @@ class ChatFiles:
         control.playback.pause()
         return control.explain()
 
-    def review_saved_methods(self):
-        self._review_saved_for_paper(sample_table=False)
+    def review_saved_methods(self, *, preview_at_cursor=False):
+        if preview_at_cursor and self._sample_control is None:
+            raise Hold(self.tr("Reopen a saved simulation to preview its Methods.",
+                               "Yöntemleri önizlemek için kaydedilmiş bir simülasyonu yeniden açın.",
+                               "Für die Methodenvorschau eine gespeicherte Simulation erneut öffnen."))
+        return self._review_saved_for_paper(sample_table=False, preview_at_cursor=preview_at_cursor)
 
-    def _review_saved_for_paper(self, *, sample_table):
+    def _review_saved_for_paper(self, *, sample_table, preview_at_cursor=False):
         ui, control = self.ui, self._sample_control
         if control is None or ui.busy or ui.closing or ui.owned_picker is not None or ui.analysis.dialog is not None:
             return
@@ -962,10 +966,11 @@ class ChatFiles:
         # The same reader checks the row, the file identity and the live grant
         # before and after the editor publishes a proposal. It never rereads bytes.
         ui.manuscript.select_evidence(read_selected, read_selected, owner=control.scale, sample_number=number,
-            file_check=control.file_check,
+            file_check=control.file_check, preview_at_cursor=preview_at_cursor,
             read_allowed=lambda: self.current("file") and all(self.allowed(self.live, scope) for scope in _SAVED_ORBIT_READ))
         ui.stack.set_visible_child_name("paper")
         ui.manuscript.source.grab_focus()
+        return True
 
     def _show_saved_samples(self, folder, entry, record, matched, check):
         Gtk = self.Gtk

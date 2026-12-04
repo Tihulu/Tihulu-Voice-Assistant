@@ -1339,6 +1339,11 @@ class FolderFitsReviewTests(DesktopFixture):
             self.text(f"Reopen the selected orbit result SHA-256: {fits_digest}")
             self.assertIn("does not match", self.ui.status.get_text())
             self.assertIsNone(self.view._sample_control)
+            methods = "Draft Methods for the selected saved simulation."
+            self.text(methods)
+            self.assertEqual(self.ui.stack.get_visible_child_name(), "conversation")
+            self.assertIn("Reopen a saved simulation", self.ui.status.get_text())
+            self.assertEqual(self.ui.entry.get_text(), methods)
             self.text(command)
             control = self.view._sample_control
             self.assertEqual(control.scale.get_value(), 257)
@@ -1371,6 +1376,15 @@ class FolderFitsReviewTests(DesktopFixture):
             self.assertIs(self.view._sample_control, control)
             self.assertIsNone(control.playback.tick_id)
             self.assertIsNone(self.view.fits_output.get_first_child())
+            with patch.object(files, "read_reviewed_bytes") as reread:
+                self.text(methods)
+                reread.assert_not_called()
+            self.assertTrue(paper.diff.get_mapped())
+            preview = paper.diff.get_buffer()
+            self.assertEqual(preview.get_text(*preview.get_bounds(), True), diff)
+            self.assertEqual(self.ui.entry.get_text(), "")
+            self.assertEqual((source.get_text(*source.get_bounds(), True), paper.revision), (draft, revision))
+            self.assertEqual(source.get_iter_at_mark(source.get_insert()).get_offset(), offset)
             assert_jobs("selected_fits_analysis", "run_orbit")
             self.assertIs(self.ui.session, session)
             self.jan.assert_not_called()

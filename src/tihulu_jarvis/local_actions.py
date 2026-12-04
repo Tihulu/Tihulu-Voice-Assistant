@@ -51,6 +51,11 @@ COMMANDS = {
         "Seçili örnekte iki cisim birbirinden ne kadar uzakta?",
         "Wie weit sind die beiden Körper an der ausgewählten Stützstelle voneinander entfernt?",
     ),
+    "draft_orbit_methods": (
+        "Draft Methods for the selected saved simulation",
+        "Seçili kaydedilmiş simülasyon için Yöntemler bölümünü taslak olarak yaz",
+        "Entwirf den Methodenabschnitt für die ausgewählte gespeicherte Simulation",
+    ),
     "discover_audio_models": (
         "find existing audio models", "find local audio models",
         "mevcut ses modellerini bul", "yerel ses modellerini bul",

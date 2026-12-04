@@ -4294,6 +4294,12 @@ def create_window(app, loop, bridge=None):
                             self.entry.set_text("")
                         self.bubble("You", tr(*local_actions.COMMANDS["reopen_orbit_result"]))
                     return
+                if action == "draft_orbit_methods":
+                    if self.chat_files.review_saved_methods(preview_at_cursor=True):
+                        if self.entry.get_text().strip() == text:
+                            self.entry.set_text("")
+                        self.bubble("You", text)
+                    return
                 if action in ("explain_orbit_sample", "compare_orbit_sample"):
                     if self.chat_files.explain_saved_sample():
                         if self.entry.get_text().strip() == text:

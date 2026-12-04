@@ -93,6 +93,15 @@ class LocalActionTests(unittest.TestCase):
                      question.replace("selected sample", "next epoch"), "Show me the difference"):
             self.assertIsNone(local_actions.direct(text))
 
+    def test_only_the_selected_saved_simulation_methods_request_is_local(self):
+        phrase = "Draft Methods for the selected saved simulation"
+        for text in (phrase + ".", "Seçili kaydedilmiş simülasyon için Yöntemler bölümünü taslak olarak yaz.",
+                     "Entwirf den Methodenabschnitt für die ausgewählte gespeicherte Simulation."):
+            self.assertEqual(local_actions.direct(text), "draft_orbit_methods")
+        for text in (f'"{phrase}"', "Task: " + phrase, phrase + " and insert it",
+                     "Draft Methods for my study", phrase.replace("selected saved simulation", "attached file")):
+            self.assertIsNone(local_actions.direct(text))
+
     def test_compound_image_and_orbit_question_is_a_whole_clarification_only(self):
         question = ("Measure the second science image in this folder. Using the separate orbit inputs, "
                     "simulate the two orbits, show me the difference, and draft Methods")
