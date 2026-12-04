@@ -4322,22 +4322,18 @@ def create_window(app, loop, bridge=None):
             except Hold as exc:
                 self.set_state("ready", str(exc))
                 return
-            if action == "clarify_saved_orbit_comparison":
+            if isinstance(action, local_actions.CompareOrbitRequest):
                 self.entry.set_text("")
                 self.bubble("You", text)
+                if self.chat_files.compare_saved_orbits(action.time):
+                    return
                 self.bubble("JARVIS", tr(
-                    "Chat reviews one saved orbit result at a time. Select each file in turn and reopen it with "
-                    "its own SHA-256. At the requested time t, note each body's position and velocity. Row numbers "
-                    "can differ. Compare the values only if both files contain that time and use the same frame and units.",
-                    "Sohbette kaydedilmiş yörünge sonuçları tek tek incelenir. Her dosyayı sırayla seçip kendi "
-                    "SHA-256 özetiyle yeniden aç. İstenen t anında her cismin konumunu ve hızını not et. Satır "
-                    "numaraları farklı olabilir. Değerleri yalnızca bu zaman her iki dosyada da kayıtlıysa ve "
-                    "referans sistemi ile birimler aynıysa karşılaştır.",
-                    "Im Chat lässt sich jeweils ein gespeichertes Bahnergebnis prüfen. Wähle die Dateien nacheinander "
-                    "aus und öffne jede mit ihrem eigenen SHA-256-Wert erneut. Notiere für den gewünschten Zeitpunkt t "
-                    "Position und Geschwindigkeit jedes Körpers. Die Zeilennummern können abweichen. Vergleiche die "
-                    "Werte nur, wenn beide Dateien diesen Zeitpunkt enthalten und dasselbe Bezugssystem und dieselben "
-                    "Einheiten verwenden."))
+                    "Reopen one saved orbit result at a time with its own SHA-256. Choose “Use as first result”, "
+                    "reopen a different result from the same folder listing, then ask for a time recorded in both.",
+                    "Her yörünge sonucunu kendi SHA-256 özetiyle yeniden aç. “İlk sonuç olarak seç” düğmesine bas, "
+                    "aynı klasör listesinden farklı bir sonucu yeniden aç ve ikisinde de kayıtlı bir zaman için karşılaştırma iste.",
+                    "Öffne jedes Bahnergebnis mit seinem eigenen SHA-256-Wert. Wähle „Als erstes Ergebnis auswählen“, "
+                    "öffne ein anderes Ergebnis aus derselben Ordnerliste und frage nach einem in beiden gespeicherten Zeitpunkt."))
                 self.set_state("ready")
                 return
             if action in ("explain_fits_orbit_inputs", "clarify_fits_and_orbits"):

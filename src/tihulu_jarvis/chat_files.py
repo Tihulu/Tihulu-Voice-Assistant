@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import re
+from decimal import Decimal
 from threading import Event
 from typing import Callable, NamedTuple
 from weakref import ref
@@ -152,6 +153,13 @@ class _SamplePlayback:
                 self.pause()
 
 
+class _OrbitPin(NamedTuple):
+    folder: files.Folder
+    entry: files.Entry
+    digest: str
+    live: profiles.LivePolicy
+
+
 class _SampleControl(NamedTuple):
     scale: object
     box: object
@@ -164,13 +172,13 @@ class _SampleControl(NamedTuple):
     read_record: Callable[[], SavedOrbit]
     file_check: str
     first_button: object | None
+    pin: _OrbitPin | None
 
 
-class _FirstOrbitResult(NamedTuple):
-    folder: files.Folder
-    entry: files.Entry
-    digest: str
-    live: profiles.LivePolicy
+class _Comparison(NamedTuple):
+    first: _OrbitPin
+    second: _OrbitPin
+    text: str
 
 
 class ChatFiles:
@@ -186,6 +194,7 @@ class ChatFiles:
         self._orbit_save = None
         self._sample_control = None
         self._first_result = None
+        self._comparison = None
         self._fits_invalidated = Event()
         self._typed_selector = None
         self._pending_fits = self._active_fits = None
@@ -211,6 +220,11 @@ class ChatFiles:
         self.first_result_note.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         self.first_result_note.connect("map", lambda *_: self._check_first_result())
         self.panel.append(self.first_result_note)
+        self.comparison_note = Gtk.Label(xalign=0, wrap=True, visible=False)
+        self.comparison_note.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.comparison_note.connect("map", lambda *_: self._check_comparison(show=True))
+        self.comparison_note.connect("unmap", lambda label: label.set_text(""))
+        self.panel.append(self.comparison_note)
         self.read_button = ui.button(self.panel, tr("Preview selected text file",
             "Seçilen metin dosyasını önizle", "Ausgewählte Textdatei ansehen"), self.read)
         # Leave room for glyphs whose ink extends beyond their logical width.
@@ -669,21 +683,120 @@ class ChatFiles:
         self.first_result_note.set_text("")
         self.first_result_note.set_visible(False)
 
-    def _check_first_result(self):
-        mark = self._first_result
-        if mark is None:
-            return
-
+    def _validate_pin(self, mark):
         def check():
             if (self.ui.closing or self.ui.policy.mode != "LOCAL_ONLY"
                     or self.folder is not mark.folder or self.live is not mark.live
                     or self.ui.cfg.get("profile") != self.profile_id
                     or not all(self.allowed(mark.live, scope) for scope in _SAVED_ORBIT_READ)):
                 raise Hold("local_file_not_authorized")
+        files.check_reviewed_entry(mark.folder, mark.entry, checkpoint=check)
+
+    def _check_first_result(self):
+        if self._first_result is None:
+            return
         try:
-            files.check_reviewed_entry(mark.folder, mark.entry, checkpoint=check)
+            self._validate_pin(self._first_result)
         except Hold:
             self._clear_first_result()
+
+    def _clear_comparison(self):
+        self._comparison = None
+        self.comparison_note.set_text("")
+        self.comparison_note.set_visible(False)
+
+    def _validate_pair(self, first, second):
+        if self._sample_control is None or self._sample_control.pin is not second:
+            raise Hold("file_selection_changed")
+        self._validate_pin(first)
+        self._validate_pin(second)
+
+    def _check_comparison(self, *, show):
+        pair = self._comparison
+        if pair is None:
+            return
+        try:
+            self._validate_pair(pair.first, pair.second)
+            if show and self.comparison_note.get_text() != pair.text:
+                self.comparison_note.set_text(pair.text)
+                if self._comparison is pair:
+                    self._validate_pair(pair.first, pair.second)
+        except Hold:
+            if self._comparison is pair:
+                self._clear_comparison()
+
+    def compare_saved_orbits(self, time):
+        self._clear_comparison()
+        self._check_first_result()
+        first, control = self._first_result, self._sample_control
+        if first is None or control is None or control.pin is None:
+            return False
+        second = control.pin
+        if first.digest == second.digest or first.entry.identity[:2] == second.entry.identity[:2]:
+            return False
+        try:
+            control.read_record()
+        except Hold as exc:
+            self._drop_saved_samples(read_access_lost=True, reason=str(exc))
+            return False
+        changed, profile = self._row_changed, self.profile_id
+        self._clear_first_result()
+
+        def read_pair(checkpoint):
+            def check():
+                if changed.is_set():
+                    raise Hold("file_selection_changed")
+                checkpoint()
+            return tuple(read_saved_orbit(files.read_reviewed_bytes(pin.folder, pin.entry, checkpoint=check), pin.digest)
+                         for pin in (first, second))
+
+        async def run(epoch):
+            records = await self.run_worker(epoch, profile, second.live, _SAVED_ORBIT_READ, read_pair)
+            self.ui.session.check(epoch)
+            self._validate_pair(first, second)
+            text = self._comparison_text(time, (first, second), records)
+            self._comparison = _Comparison(first, second, text)
+            self.comparison_note.set_visible(True)
+            self._check_comparison(show=self.comparison_note.get_mapped())
+
+        self.ui.submit(run, kind="file_research", label=self.tr("Compare saved orbit results",
+            "Kaydedilmiş yörünge sonuçlarını karşılaştır", "Gespeicherte Bahnergebnisse vergleichen"))
+        return True
+
+    def _comparison_text(self, time, pins, records):
+        if (records[0].job_id, records[0].artifact_id) == (records[1].job_id, records[1].artifact_id):
+            raise Hold(self.tr("Select two different saved runs.", "İki farklı kayıtlı çalıştırma seç.",
+                               "Wähle zwei verschiedene gespeicherte Läufe."))
+        lines = [self.tr("Second minus first", "İkinci eksi birinci", "Zweites minus erstes")
+                 + f" · t = {time} · central-inertial-xy"]
+        states = []
+        for number, (pin, record) in enumerate(zip(pins, records), 1):
+            samples = record.solution.samples
+            for index, sample in enumerate(samples, 1):
+                if Decimal(str(sample.time)) == time:
+                    break
+            else:
+                raise Hold(self.tr("The requested time is not recorded in both files.",
+                                   "İstenen zaman her iki dosyada da kayıtlı değil.",
+                                   "Der angefragte Zeitpunkt ist nicht in beiden Dateien gespeichert."))
+            states.append(sample.states)
+            lines += [f"{number}. {pin.entry.name} · {index}/{len(samples)}",
+                      self.tr("Recorded job / artifact", "Kayıtlı iş / çıktı", "Aufgezeichneter Auftrag / Ergebnis")
+                      + f": {record.job_id} / {record.artifact_id}",
+                      f"Model SHA-256: {record.solution.model.source_sha256}",
+                      self.tr("File SHA-256", "Dosya SHA-256", "Datei-SHA-256") + ": " + pin.digest]
+        lines.append(self.tr("Position: normalized length; velocity: normalized length/time.",
+                             "Konum: normalize uzunluk; hız: normalize uzunluk/zaman.",
+                             "Position: normierte Länge; Geschwindigkeit: normierte Länge/Zeit."))
+        for body, (left, right) in enumerate(zip(*states), 1):
+            dx, dy, dvx, dvy = (b - a for a, b in zip(left, right))
+            dr, dv = math.hypot(dx, dy), math.hypot(dvx, dvy)
+            if not math.isfinite(dr) or not math.isfinite(dv):
+                raise Hold(self.tr("Difference outside float64 range.", "Fark float64 aralığı dışında.",
+                                   "Differenz außerhalb des float64-Bereichs."))
+            lines.append(self.tr("Body", "Cisim", "Körper") + f" {body}: Δx, Δy = {dx}, {dy}; ‖Δr‖ = {dr}"
+                         + f"; Δvx, Δvy = {dvx}, {dvy}; ‖Δv‖ = {dv}")
+        return "\n".join(lines)
 
     def refresh(self):
         ui = self.ui
@@ -692,6 +805,7 @@ class ChatFiles:
         local = getattr(ui, "policy", None) is not None and ui.policy.mode == "LOCAL_ONLY"
         self.choose_button.set_sensitive(idle and local)
         self._check_first_result()
+        self._check_comparison(show=self.comparison_note.get_mapped())
         if self.folder is not None and not self.current("folder"):
             self.reset()
         elif self.folder is not None and not self.current("file"):
@@ -936,6 +1050,8 @@ class ChatFiles:
         return True
 
     def _drop_saved_samples(self, *, read_access_lost=False, during_map=False, reason=None):
+        if self._comparison is not None:
+            self._clear_comparison()
         control, self._sample_control = self._sample_control, None
         if control is not None:
             control.playback.close()
@@ -1076,14 +1192,15 @@ class ChatFiles:
                     or ui.owned_picker is not None or ui.analysis.dialog is not None):
                 return
             try:
-                digest = read_record().file_sha256
+                read_record()
             except Hold as exc:
                 self._drop_saved_samples(read_access_lost=True, reason=str(exc))
                 self._check_first_result()
                 ui.set_state("ready", str(exc))
                 return
             # The mark survives a row switch. It owns neither the playback control nor its samples.
-            mark = self._first_result = _FirstOrbitResult(folder, entry, digest, self.live)
+            self._clear_comparison()
+            mark = self._first_result = current.pin
             self.first_result_note.set_text(self.tr("First result: %s", "İlk sonuç: %s", "Erstes Ergebnis: %s") % entry.name)
             if self._first_result is mark:
                 self.first_result_note.set_visible(True)
@@ -1148,7 +1265,8 @@ class ChatFiles:
 
         control = self._sample_control = _SampleControl(
             scale, box, picture, legend, scale.connect("value-changed", select), map_handler, playback,
-            lambda: select(scale, explain=True), read_record, file_check, first_button)
+            lambda: select(scale, explain=True), read_record, file_check, first_button,
+            _OrbitPin(folder, entry, record.file_sha256, self.live) if matched else None)
         self.preview_scroll.set_min_content_height(self.preview_scroll.get_max_content_height())
         self.orbit_controls.append(box)
         if self._sample_control is control and select(scale):

@@ -98,7 +98,10 @@ class LocalActionTests(unittest.TestCase):
         for text in (prefix + "t=25.5.", prefix + "t = -1.2e+3", prefix + "t=0",
                      "Kaydedilmiş iki yörünge sonucunu t=25,5 anında karşılaştır.",
                      "Vergleiche die beiden gespeicherten Bahnergebnisse bei t=25,5."):
-            self.assertEqual(local_actions.direct(text), "clarify_saved_orbit_comparison")
+            request = local_actions.direct(text)
+            self.assertIsInstance(request, local_actions.CompareOrbitRequest)
+            self.assertEqual(request.time, -1200 if "e+" in text else 0 if text.endswith("=0") else 25.5)
+        self.assertNotEqual(local_actions.direct(prefix + "t=1e-400").time, 0)
         for text in (f'"{prefix}t=2"', "Explain: " + prefix + "t=2", prefix + "row 2",
                      prefix + "t=2 and export", prefix + "t=2 /tmp/save.json", prefix + "{}",
                      prefix + "t=NaN", prefix + "t=1e999", prefix + "t=1.2.3"):

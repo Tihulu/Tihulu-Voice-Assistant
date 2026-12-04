@@ -7,6 +7,7 @@ or fuzzy matching. Recognizing a request cannot approve an operation.
 import math
 import re
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 
 from .voice.m1 import fold
 
@@ -81,6 +82,11 @@ class ReopenOrbitRequest:
     expected_sha256: str | None
 
 
+@dataclass(frozen=True)
+class CompareOrbitRequest:
+    time: Decimal
+
+
 _FITS_SELECTOR = re.compile(r"([A-Za-z][A-Za-z0-9_-]{0,67})[ ]*,[ ]*([+-]?[0-9]{1,20})")
 _ORBIT_TIME = re.compile(r"t *= *([+-]?(?:[0-9]+(?:[.,][0-9]+)?|[.,][0-9]+)(?:e[+-]?[0-9]+)?)",
                          re.IGNORECASE | re.ASCII)
@@ -124,8 +130,12 @@ def direct(text):
     time = _ORBIT_TIME.search(text)
     if time is not None:
         phrase = text[:time.start()] + "{}" + text[time.end():]
-        if fold(phrase) in _ORBIT_COMPARISON_PHRASES and math.isfinite(float(time[1].replace(",", "."))):
-            return "clarify_saved_orbit_comparison"
+        token = time[1].replace(",", ".")
+        if fold(phrase) in _ORBIT_COMPARISON_PHRASES and math.isfinite(float(token)):
+            try:
+                return CompareOrbitRequest(Decimal(token))
+            except InvalidOperation:
+                return None
     match = _FITS_SELECTOR.search(text)
     if match is not None:
         # Fold the natural language only: the file's EXTNAME is an exact identifier.
