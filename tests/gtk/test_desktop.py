@@ -3433,6 +3433,25 @@ class KeyboardTests(DesktopTests):
         self.assertTrue(self.ui.search_entry.get_can_focus())
         self.assertTrue(self.ui.search_panel.get_expanded())
 
+    def test_reverse_focus_into_conversation_search(self):
+        ui = self.ui
+        self.assertFalse(ui.search_panel.get_expanded())
+        self.assertTrue(ui.tool_panel.grab_focus())
+        self.assertTrue(ui.win.child_focus(Gtk.DirectionType.TAB_BACKWARD))
+        self.assertIs(ui.win.get_focus(), ui.search_panel)
+
+        self.assertTrue(ui.run_focus_search())
+        self.assertTrue(ui.win.get_focus().is_ancestor(ui.search_entry))
+        ui.search_entry.set_text("unsubmitted query")
+        self.assertTrue(ui.tool_panel.grab_focus())
+        self.assertTrue(ui.win.child_focus(Gtk.DirectionType.TAB_BACKWARD))
+        self.assertIs(ui.win.get_focus(), ui.search_clear)
+
+        ui.search_panel.set_expanded(False)
+        self.assertTrue(ui.run_focus_search())
+        self.assertEqual(ui.search_entry.get_text(), "unsubmitted query")
+        self.assertEqual(ui.cfg["search_history"], [])
+
 
 class ReceiptUITests(EscalationConsentTests):
     """A decision is a receipt, never a bubble that could be mistaken for one."""

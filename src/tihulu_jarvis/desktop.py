@@ -337,8 +337,13 @@ def create_window(app, loop, bridge=None):
                 "Find in conversation", "Sohbette bul", "Im Gespräch suchen"))
             self.search_panel.get_label_widget().set_wrap(True)
             searchbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            self.search_panel.set_child(searchbox)
-            self.search_panel.connect("notify::expanded", lambda *_: self.run_search())
+
+            def update_search_panel(panel, _):
+                # GTK 4.14 traverses an unrooted child on Shift+Tab into a collapsed expander.
+                panel.set_child(searchbox if panel.get_expanded() else None)
+                self.run_search()
+
+            self.search_panel.connect("notify::expanded", update_search_panel)
             chat.append(self.search_panel)
             searchrow = Gtk.Box(spacing=8)
             self.search_entry = Gtk.Entry(hexpand=True,placeholder_text=tr("Search this conversation…","Bu sohbette ara…","In diesem Gespräch suchen…"))
