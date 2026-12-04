@@ -163,6 +163,14 @@ class _SampleControl(NamedTuple):
     explain: Callable[[], bool]
     read_record: Callable[[], SavedOrbit]
     file_check: str
+    first_button: object | None
+
+
+class _FirstOrbitResult(NamedTuple):
+    folder: files.Folder
+    entry: files.Entry
+    digest: str
+    live: profiles.LivePolicy
 
 
 class ChatFiles:
@@ -177,6 +185,7 @@ class ChatFiles:
         self._orbit_result = None
         self._orbit_save = None
         self._sample_control = None
+        self._first_result = None
         self._fits_invalidated = Event()
         self._typed_selector = None
         self._pending_fits = self._active_fits = None
@@ -198,6 +207,10 @@ class ChatFiles:
         self.panel.append(scroll)
         self.entries = Gtk.ComboBoxText()
         self.panel.append(self.entries)
+        self.first_result_note = Gtk.Label(xalign=0, wrap=True, visible=False)
+        self.first_result_note.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.first_result_note.connect("map", lambda *_: self._check_first_result())
+        self.panel.append(self.first_result_note)
         self.read_button = ui.button(self.panel, tr("Preview selected text file",
             "Seçilen metin dosyasını önizle", "Ausgewählte Textdatei ansehen"), self.read)
         # Leave room for glyphs whose ink extends beyond their logical width.
@@ -269,6 +282,7 @@ class ChatFiles:
         return decision == profiles.ALLOW or reason == "no_rule_matches"
 
     def reset(self):
+        self._clear_first_result()
         self._row_changed.set()
         self._row_changed = Event()
         self._dismiss_orbit()
@@ -650,12 +664,34 @@ class ChatFiles:
             self._drop_fits_result(ident)
             raise
 
+    def _clear_first_result(self):
+        self._first_result = None
+        self.first_result_note.set_text("")
+        self.first_result_note.set_visible(False)
+
+    def _check_first_result(self):
+        mark = self._first_result
+        if mark is None:
+            return
+
+        def check():
+            if (self.ui.closing or self.ui.policy.mode != "LOCAL_ONLY"
+                    or self.folder is not mark.folder or self.live is not mark.live
+                    or self.ui.cfg.get("profile") != self.profile_id
+                    or not all(self.allowed(mark.live, scope) for scope in _SAVED_ORBIT_READ)):
+                raise Hold("local_file_not_authorized")
+        try:
+            files.check_reviewed_entry(mark.folder, mark.entry, checkpoint=check)
+        except Hold:
+            self._clear_first_result()
+
     def refresh(self):
         ui = self.ui
         idle = not ui.busy and not ui.closing and ui.owned_picker is None
         idle = idle and (not hasattr(ui, "analysis") or ui.analysis.dialog is None)
         local = getattr(ui, "policy", None) is not None and ui.policy.mode == "LOCAL_ONLY"
         self.choose_button.set_sensitive(idle and local)
+        self._check_first_result()
         if self.folder is not None and not self.current("folder"):
             self.reset()
         elif self.folder is not None and not self.current("file"):
@@ -686,6 +722,8 @@ class ChatFiles:
             else:
                 self._sample_control.scale.set_sensitive(idle)
                 self._sample_control.playback.refresh()
+                if self._sample_control.first_button is not None:
+                    self._sample_control.first_button.set_sensitive(idle)
                 self.sample_table_button.set_sensitive(idle)
                 self.methods_button.set_sensitive(idle)
                 if ui.manuscript.widget.get_mapped():
@@ -1032,6 +1070,30 @@ class ChatFiles:
             files.check_reviewed_entry(folder, entry, checkpoint=check)
             return record
 
+        def mark_first():
+            ui, current = self.ui, self._sample_control
+            if (current is None or current.scale is not scale or ui.busy or ui.closing
+                    or ui.owned_picker is not None or ui.analysis.dialog is not None):
+                return
+            try:
+                digest = read_record().file_sha256
+            except Hold as exc:
+                self._drop_saved_samples(read_access_lost=True, reason=str(exc))
+                self._check_first_result()
+                ui.set_state("ready", str(exc))
+                return
+            # The mark survives a row switch. It owns neither the playback control nor its samples.
+            mark = self._first_result = _FirstOrbitResult(folder, entry, digest, self.live)
+            self.first_result_note.set_text(self.tr("First result: %s", "İlk sonuç: %s", "Erstes Ergebnis: %s") % entry.name)
+            if self._first_result is mark:
+                self.first_result_note.set_visible(True)
+                self._check_first_result()
+
+        first_button = None
+        if matched:
+            first_button = self.ui.button(box, self.tr("Use as first result", "İlk sonuç olarak seç",
+                                                      "Als erstes Ergebnis auswählen"), mark_first)
+
         def recheck_map(widget):
             try:
                 read_record()
@@ -1086,7 +1148,7 @@ class ChatFiles:
 
         control = self._sample_control = _SampleControl(
             scale, box, picture, legend, scale.connect("value-changed", select), map_handler, playback,
-            lambda: select(scale, explain=True), read_record, file_check)
+            lambda: select(scale, explain=True), read_record, file_check, first_button)
         self.preview_scroll.set_min_content_height(self.preview_scroll.get_max_content_height())
         self.orbit_controls.append(box)
         if self._sample_control is control and select(scale):

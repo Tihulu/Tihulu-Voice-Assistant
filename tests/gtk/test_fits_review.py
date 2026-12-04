@@ -1747,6 +1747,7 @@ class FolderFitsReviewTests(DesktopFixture):
                 self.text(request)
                 recorded = "Payload checksum verified. Producer and IDs as recorded; no reference digest supplied."
                 self.assertIn(recorded, self.view.preview.get_text().splitlines())
+                self.assertIsNone(getattr(self.view._sample_control, "first_button", None))
                 self.view._sample_control.scale.set_value(129)
                 paper = self.ui.manuscript
                 self.click(self.view.sample_table_button)
@@ -1759,6 +1760,21 @@ class FolderFitsReviewTests(DesktopFixture):
                 self.text(f"{request} SHA-256: {digest}")
                 self.assertEqual(old_table.get_char_count(), 0)
                 self.assertNotIn(recorded, paper.note.get_text())
+                if index == 0:
+                    first = self.view._sample_control.box.get_last_child()
+                    self.assertIsInstance(first, Gtk.Button)
+                    self.assertEqual(first.get_label(), "Use as first result")
+                    with patch.object(files, "read_reviewed_bytes") as reread:
+                        self.click(first)
+                        self.view.entries.set_active_id("1")
+                        self.assertEqual(self.view.first_result_note.get_text(), "First result: result-1.json")
+                        reread.assert_not_called()
+                    self.text(f"{request} SHA-256: {receipts[1][0]}")
+                    self.click(self.view._sample_control.first_button)
+                    first.emit("clicked")
+                    self.assertEqual(self.view.first_result_note.get_text(), "First result: result-2.json")
+                    self.view.entries.set_active_id("0")
+                    self.text(f"{request} SHA-256: {digest}")
                 text = self.view.preview.get_text()
                 self.assertTrue(self.view.preview.get_mapped())
                 for value in (digest, job, artifact, "File matches the supplied SHA-256.", "N = 257",
