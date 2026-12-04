@@ -93,6 +93,17 @@ class LocalActionTests(unittest.TestCase):
                      question.replace("selected sample", "next epoch"), "Show me the difference"):
             self.assertIsNone(local_actions.direct(text))
 
+    def test_two_saved_orbits_accepts_only_a_whole_comparison_request(self):
+        prefix = "Compare the two saved orbit results at "
+        for text in (prefix + "t=25.5.", prefix + "t = -1.2e+3", prefix + "t=0",
+                     "Kaydedilmiş iki yörünge sonucunu t=25,5 anında karşılaştır.",
+                     "Vergleiche die beiden gespeicherten Bahnergebnisse bei t=25,5."):
+            self.assertEqual(local_actions.direct(text), "clarify_saved_orbit_comparison")
+        for text in (f'"{prefix}t=2"', "Explain: " + prefix + "t=2", prefix + "row 2",
+                     prefix + "t=2 and export", prefix + "t=2 /tmp/save.json", prefix + "{}",
+                     prefix + "t=NaN", prefix + "t=1e999", prefix + "t=1.2.3"):
+            self.assertIsNone(local_actions.direct(text))
+
     def test_only_the_selected_saved_simulation_methods_request_is_local(self):
         phrase = "Draft Methods for the selected saved simulation"
         for text in (phrase + ".", "Seçili kaydedilmiş simülasyon için Yöntemler bölümünü taslak olarak yaz.",

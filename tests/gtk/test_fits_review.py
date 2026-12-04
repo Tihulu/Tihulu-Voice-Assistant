@@ -2026,6 +2026,14 @@ class FolderFitsReviewTests(DesktopFixture):
         current = paper.diff.get_buffer()
         self.assertEqual(current.get_text(*current.get_bounds(), True), diff)
         self.ui.stack.set_visible_child_name("conversation")
+        previous = self.view.preview.get_text()
+        with patch.object(files, "read_reviewed_bytes") as reread:
+            self.text("Compare the two saved orbit results at t=25.5.")
+            reread.assert_not_called()
+        self.assertIn("one saved orbit result at a time", self.bubbles()[-1])
+        self.assertEqual(self.view.preview.get_text(), previous)
+        self.assertEqual(current.get_text(*current.get_bounds(), True), diff)
+        self.assertEqual(editor_state(), original)
         with patch.object(files, "read_reviewed_bytes") as reread:
             self.text("Draft a table for the selected saved orbit sample.")
             reread.assert_not_called()
