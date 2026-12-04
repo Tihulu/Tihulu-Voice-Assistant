@@ -4300,6 +4300,9 @@ def create_window(app, loop, bridge=None):
                         if self.entry.get_text().strip() == text:
                             self.entry.set_text("")
                         self.bubble("You", text)
+                        self.set_state("ready", tr("Opened Paper Studio for review. See the preview note.",
+                            "İnceleme için Makale Stüdyosu açıldı. Önizleme notuna bakın.",
+                            "Das Manuskriptstudio wurde zur Prüfung geöffnet. Details stehen im Vorschauhinweis."))
                     return
                 if action in ("explain_orbit_sample", "compare_orbit_sample"):
                     if self.chat_files.explain_saved_sample():

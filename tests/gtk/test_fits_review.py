@@ -2030,6 +2030,7 @@ class FolderFitsReviewTests(DesktopFixture):
             self.text("Draft a table for the selected saved orbit sample.")
             reread.assert_not_called()
         self.assertEqual(self.ui.stack.get_visible_child_name(), "paper")
+        self.assertEqual(self.ui.status.get_text(), "Opened Paper Studio for review. See the preview note.")
         self.assertEqual(self.ui.entry.get_text(), "")
         self.assertEqual(current.get_char_count(), 0)
         current = paper.diff.get_buffer()
