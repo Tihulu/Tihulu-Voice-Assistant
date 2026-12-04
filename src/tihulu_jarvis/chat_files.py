@@ -1157,7 +1157,7 @@ class ChatFiles:
                     outer_scroll.clamp_page(page_top, page_top + height)
                     if current():  # Keep the focused composer inside the same page when it fits.
                         composer = self.ui.entry
-                        focus = self.win.get_focus()
+                        focus = self.ui.win.get_focus()
                         if focus is composer or focus is composer.get_delegate():
                             placed = composer.translate_coordinates(outer.get_child(), 0, 0)
                             if placed is not None:
