@@ -32,6 +32,9 @@ import tempfile
 from pathlib import Path
 
 SERIES = b"time_s,temperature_c\n0,20\n10,22\n20,24\n30,26\n40,28\n"
+# The verified synthetic short record the packaged cold runs reopen and explain.
+EXPECTED_ORBIT_JOB = "abc7627aa774490da2f9fe80bd3ce9bc"
+EXPECTED_ORBIT_ARTIFACT = "4e822cb42bdc4530946cf939b457c67b"
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGED_RELATIVE = Path("usr/share/tihulu-jarvis/python")
 
@@ -84,24 +87,57 @@ print(json.dumps({"svg": digest(encode(artifact, "svg")),
                   "summary": digest(encode(artifact, "summary"))}))
 """
 
+# The orbit path is checked from a verified saved record, so the export is
+# compared for a real solution rather than a fixture.
+ORBIT_DIGEST_PROGRAM = """
+import hashlib, json, sys
+from tihulu_jarvis.orbit_record import read_saved_orbit
+from tihulu_jarvis.analysis_controller import OrbitArtifact
+from tihulu_jarvis.analysis_export import encode
+data = open(sys.argv[1], "rb").read()
+record = read_saved_orbit(data)
+artifact = OrbitArtifact("parity", record.job_id, record.solution)
+orbit = encode(artifact, "orbit")
+digest = lambda value: hashlib.sha256(value).hexdigest()
+print(json.dumps({"orbit": digest(orbit), "orbit_bytes": len(orbit),
+                  "job": record.job_id, "artifact": record.artifact_id,
+                  "file_sha256": record.file_sha256,
+                  "samples": len(record.solution.samples),
+                  "rhs": list(record.solution.rhs_evaluations),
+                  "max_position_difference": record.solution.max_position_difference}))
+"""
 
-def export_digests(python_root):
-    """Render one synthetic series inside one interpreter that owns that tree.
+
+def run_in_tree(program, python_root, stdin=b"", argument=None):
+    """Run one digest program inside an interpreter that owns that tree.
 
     Each tree is loaded in its own subprocess because a single process cannot
-    import two different copies of the same package name.
+    import two different copies of the same package name. The tree under test is
+    injected as an explicit sys.path entry inside the program, so no environment
+    setting decides which copy is imported.
     """
-    # The tree under test is injected as an explicit sys.path entry inside the
-    # program, so no environment setting decides which copy is imported.
-    program = DIGEST_PROGRAM.replace("import hashlib, json, sys",
-                                     "import hashlib, json, sys\nsys.path.insert(0, %r)" % str(python_root))
-    result = subprocess.run([sys.executable, "-I", "-B", "-c", program],
-                            input=SERIES, capture_output=True, timeout=180,
-                            cwd=str(ROOT), env=dict(PATH=os.environ.get("PATH", "/usr/bin:/bin")))
+    sourced = program.replace("import hashlib, json, sys",
+                              "import hashlib, json, sys\nsys.path.insert(0, %r)" % str(python_root))
+    command = [sys.executable, "-I", "-B", "-c", sourced]
+    if argument is not None:
+        command.append(str(argument))
+    result = subprocess.run(command, input=stdin, capture_output=True, timeout=300,
+                            cwd=str(ROOT),
+                            env=dict(PATH=os.environ.get("PATH", "/usr/bin:/bin")))
     if result.returncode:
-        raise AssertionError("export subprocess failed: %s"
+        raise AssertionError("subprocess failed: %s"
                              % (result.stderr or result.stdout).decode(errors="replace")[-300:])
     return json.loads(result.stdout.decode())
+
+
+def export_digests(python_root):
+    """Render one synthetic series through one pair of modules."""
+    return run_in_tree(DIGEST_PROGRAM, python_root, stdin=SERIES)
+
+
+def orbit_digests(python_root, record_path):
+    """Read one verified saved orbit record and export it through one tree."""
+    return run_in_tree(ORBIT_DIGEST_PROGRAM, python_root, argument=record_path)
 
 
 def main(argv=None):
@@ -109,6 +145,8 @@ def main(argv=None):
     parser.add_argument("--prefix", type=Path)
     parser.add_argument("--package", type=Path)
     parser.add_argument("--record", type=Path)
+    parser.add_argument("--orbit-record", type=Path, dest="record_path",
+                        help="a verified saved orbit record to export from both trees")
     options = parser.parse_args(argv)
     gate = Gate()
     if not (options.prefix or options.package):
@@ -121,14 +159,14 @@ def main(argv=None):
                        check=True, timeout=120)
         gate.record("fresh extraction", "PASS", "extracted to a disposable directory")
     try:
-        verify(gate, prefix)
+        verify(gate, prefix, options)
     finally:
         if own:
             shutil.rmtree(prefix.parent, ignore_errors=True)
     return report(gate, options, prefix)
 
 
-def verify(gate, prefix):
+def verify(gate, prefix, options):
     packaged_root = prefix / PACKAGED_RELATIVE
     source_root = ROOT / "src"
 
@@ -172,6 +210,23 @@ def verify(gate, prefix):
         gate.check("%s export parity" % label, run)
 
     capture("temperature")
+    if options.record_path is not None:
+        def orbit():
+            packaged = orbit_digests(packaged_root, options.record_path)
+            source = orbit_digests(source_root, options.record_path)
+            if packaged != source:
+                raise AssertionError("orbit digests differ: packaged %s vs source %s"
+                                     % (packaged, source))
+            if packaged["job"] != EXPECTED_ORBIT_JOB or packaged["artifact"] != EXPECTED_ORBIT_ARTIFACT:
+                raise AssertionError("orbit identifiers changed: %s/%s"
+                                     % (packaged["job"], packaged["artifact"]))
+            digests["orbit"] = packaged
+            return "orbit identical from both trees: %s bytes, job %s, artifact %s" % (
+                packaged["orbit_bytes"], packaged["job"], packaged["artifact"])
+        gate.check("orbit export parity", orbit)
+    else:
+        gate.record("orbit export parity", "UNKNOWN",
+                    "no verified saved orbit record was supplied")
     gate.last_digests = digests
 
 

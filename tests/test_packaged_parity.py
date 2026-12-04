@@ -6,6 +6,7 @@ are real copies of the source modules, then run the shipped gate against it. A
 missing prefix, a module whose packaged bytes were edited, and a tree that fails
 to import must each surface as a recorded FAIL rather than a silent pass.
 """
+import hashlib
 import json
 import shutil
 import subprocess
@@ -17,6 +18,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 GATE = ROOT / "tools" / "packaged_parity.py"
 SOURCE = ROOT / "src" / "tihulu_jarvis"
+sys.path.insert(0, str(ROOT / "tools"))
+import packaged_parity as gate_mod  # noqa: E402
+
+# The verified synthetic short record the packaged cold runs reopen and explain;
+# the test refuses to run if this fixture ever stops being the accepted bytes.
+ORBIT_RECORD = Path(__file__).with_name("orbit_record_short.json")
+ORBIT_RECORD_SHA256 = "c63e8c754ca475d27b32179722fcac3ebfd1bdb5ad7b5470ba50571a92d90199"
 PACKAGED_ROOT = Path("usr/share/tihulu-jarvis/python/tihulu_jarvis")
 ENGINE_MODULES = ("temperature_engine.py", "analysis_export.py")
 
@@ -63,20 +71,35 @@ def run_gate(deb, work, extra=()):
 
 class PackagedParityTests(unittest.TestCase):
     def setUp(self):
+        digest = hashlib.sha256(ORBIT_RECORD.read_bytes()).hexdigest()
+        assert digest == ORBIT_RECORD_SHA256, "orbit fixture drifted: " + digest
         self.work = Path(tempfile.mkdtemp(prefix="jarvis-parity-test-"))
         self.addCleanup(shutil.rmtree, self.work, ignore_errors=True)
 
-    def test_untampered_package_reports_identity_and_parity(self):
+    def test_untampered_package_reports_identity_and_temperature_parity(self):
         deb = build_package(self.work)
+        # Without a verified saved record the orbit check is UNKNOWN, so the
+        # gate reports UNKNOWN overall; the structural and temperature checks
+        # are what must be clean here.
         result, payload = run_gate(deb, self.work)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(payload["counts"].get("FAIL", 0), 0)
+        self.assertEqual(payload["counts"].get("UNKNOWN", 0), 1)
+        self.assertIn("Packaged parity UNKNOWN", result.stdout)
         self.assertEqual(payload["counts"]["total"], len(payload["checks"]))
-        self.assertEqual(payload["counts"].get("PASS"), payload["counts"]["total"])
         names = [c["name"] for c in payload["checks"]]
         self.assertIn("packaged modules match the source bytes", names)
         self.assertIn("temperature export parity", names)
         digests = payload["digests"]["temperature"]
         self.assertEqual(sorted(digests), ["data", "summary", "svg"])
+
+    def test_untampered_package_with_a_verified_record_passes_outright(self):
+        deb = build_package(self.work)
+        record = self.work / "short.json"
+        shutil.copyfile(ORBIT_RECORD, record)
+        result, payload = run_gate(deb, self.work, extra=["--orbit-record", str(record)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(payload["counts"].get("PASS"), payload["counts"]["total"])
+        self.assertEqual(payload["counts"].get("UNKNOWN", 0), 0)
 
     def test_tampered_module_is_a_recorded_failure(self):
         deb = build_package(self.work, tamper=("temperature_engine.py",))
@@ -94,6 +117,39 @@ class PackagedParityTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("use --prefix or --package", result.stdout)
         self.assertIn("target given", result.stdout)
+
+    def test_orbit_record_is_optional_and_the_identifiers_are_checked(self):
+        # A verified saved record must round-trip through both trees, and its
+        # recorded job/artifact identifiers are part of the comparison.
+        deb = build_package(self.work)
+        record = self.work / "short.json"
+        shutil.copyfile(ORBIT_RECORD, record)
+        result, payload = run_gate(deb, self.work, extra=["--orbit-record", str(record)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        orbit = payload["digests"]["orbit"]
+        self.assertEqual(orbit["job"], gate_mod.EXPECTED_ORBIT_JOB)
+        self.assertEqual(orbit["artifact"], gate_mod.EXPECTED_ORBIT_ARTIFACT)
+        self.assertEqual(orbit["samples"], 257)
+        self.assertEqual(orbit["rhs"], [1637, 3077])
+        self.assertAlmostEqual(orbit["max_position_difference"], 8.968307548322919e-10,
+                               delta=1e-18)
+
+    def test_orbit_check_without_a_record_is_unknown_not_silent(self):
+        deb = build_package(self.work)
+        result, payload = run_gate(deb, self.work)
+        orbit = [c for c in payload["checks"] if c["name"] == "orbit export parity"]
+        self.assertEqual(len(orbit), 1)
+        self.assertEqual(orbit[0]["outcome"], "UNKNOWN")
+        self.assertIn("no verified saved orbit record", orbit[0]["detail"])
+
+    def test_tampered_orbit_module_breaks_the_orbit_check(self):
+        deb = build_package(self.work, tamper=("analysis_export.py",))
+        record = self.work / "short.json"
+        shutil.copyfile(ORBIT_RECORD, record)
+        result, payload = run_gate(deb, self.work, extra=["--orbit-record", str(record)])
+        self.assertEqual(result.returncode, 1)
+        orbit = [c for c in payload["checks"] if c["name"] == "orbit export parity"][0]
+        self.assertEqual(orbit["outcome"], "FAIL")
 
     def test_source_tree_is_the_reference(self):
         # The gate compares against this tree; if the reference itself lacks the
