@@ -180,6 +180,32 @@ jobs:
             echo "Packaged desktop entries must validate without diagnostics." >&2
             exit 1
           fi
+      - name: Verify the relocated Python file list against the extracted Debian payload
+        run: |
+          python3 -I - <<'CHECK'
+          import base64, csv, hashlib, io, os
+          from importlib.metadata import distributions
+          from pathlib import Path
+
+          prefix = Path(".release-work/root/usr")
+          runtime = prefix / "share/tihulu-jarvis/python"
+          dist, = distributions(path=[str(runtime)])
+          rows = list(csv.reader(io.StringIO(dist.read_text("RECORD"))))
+          files = {os.path.relpath(p, runtime): p for p in prefix.rglob("*") if p.is_file()}
+          listed = {name for name, _, _ in rows}
+          assert len(rows) == len(listed), "duplicate RECORD paths"
+          assert listed == files.keys(), f"RECORD path mismatch: {listed ^ files.keys()}"
+          record, = runtime.glob("tihulu_jarvis-*.dist-info/RECORD")
+          for name, digest, size in rows:
+              path = dist.locate_file(name)
+              if files[name] == record:
+                  assert (digest, size) == ("", ""), "RECORD must not hash itself"
+                  continue
+              data = path.read_bytes()
+              actual = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+              assert (digest, size) == ("sha256=" + actual, str(len(data))), f"RECORD content mismatch: {name}"
+          print(f"Verified {len(rows)} Debian RECORD paths")
+          CHECK
       - name: Exercise the actual Debian launcher
         run: |
           python3 tools/owner_preview.py --root .release-work/root --commit "$(git rev-parse HEAD)"

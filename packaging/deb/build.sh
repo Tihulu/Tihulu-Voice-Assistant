@@ -42,4 +42,6 @@ install -m 0644 "$root/data/io.github.Tihulu.Jarvis.desktop" \
     "$work/usr/share/applications/io.github.Tihulu.Jarvis.desktop"
 install -m 0644 "$root/data/io.github.Tihulu.Jarvis.svg" \
     "$work/usr/share/icons/hicolor/scalable/apps/io.github.Tihulu.Jarvis.svg"
+# pip's RECORD still describes its generated script and pre-relocation paths.
+python3 -I -B "$root/packaging/deb/write_record.py" "$work/usr"
 dpkg-deb --root-owner-group --build "$work" "$root/.release-work/tihulu-jarvis.deb"
