@@ -102,6 +102,15 @@ class LocalActionTests(unittest.TestCase):
                      "Draft Methods for my study", phrase.replace("selected saved simulation", "attached file")):
             self.assertIsNone(local_actions.direct(text))
 
+    def test_only_the_selected_saved_orbit_sample_table_request_is_local(self):
+        phrase = "Draft a table for the selected saved orbit sample"
+        for text in (phrase + ".", "Kaydedilmiş yörüngenin seçili örneği için bir tablo taslağı hazırla.",
+                     "Entwirf eine Tabelle für die ausgewählte Stützstelle der gespeicherten Bahn."):
+            self.assertEqual(local_actions.direct(text), "draft_orbit_sample_table")
+        for text in (f'"{phrase}"', "Explain: " + phrase, phrase + " and insert it",
+                     "Draft a table for the attached file", phrase.replace("selected", "next")):
+            self.assertIsNone(local_actions.direct(text))
+
     def test_compound_image_and_orbit_question_is_a_whole_clarification_only(self):
         question = ("Measure the second science image in this folder. Using the separate orbit inputs, "
                     "simulate the two orbits, show me the difference, and draft Methods")

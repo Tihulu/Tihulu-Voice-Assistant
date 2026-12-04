@@ -56,6 +56,11 @@ COMMANDS = {
         "Seçili kaydedilmiş simülasyon için Yöntemler bölümünü taslak olarak yaz",
         "Entwirf den Methodenabschnitt für die ausgewählte gespeicherte Simulation",
     ),
+    "draft_orbit_sample_table": (
+        "Draft a table for the selected saved orbit sample",
+        "Kaydedilmiş yörüngenin seçili örneği için bir tablo taslağı hazırla",
+        "Entwirf eine Tabelle für die ausgewählte Stützstelle der gespeicherten Bahn",
+    ),
     "discover_audio_models": (
         "find existing audio models", "find local audio models",
         "mevcut ses modellerini bul", "yerel ses modellerini bul",

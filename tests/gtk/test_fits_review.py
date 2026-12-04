@@ -2025,6 +2025,16 @@ class FolderFitsReviewTests(DesktopFixture):
         self.assertEqual(buf.get_char_count(), 0)
         current = paper.diff.get_buffer()
         self.assertEqual(current.get_text(*current.get_bounds(), True), diff)
+        self.ui.stack.set_visible_child_name("conversation")
+        with patch.object(files, "read_reviewed_bytes") as reread:
+            self.text("Draft a table for the selected saved orbit sample.")
+            reread.assert_not_called()
+        self.assertEqual(self.ui.stack.get_visible_child_name(), "paper")
+        self.assertEqual(self.ui.entry.get_text(), "")
+        self.assertEqual(current.get_char_count(), 0)
+        current = paper.diff.get_buffer()
+        self.assertEqual(current.get_text(*current.get_bounds(), True), diff)
+        self.assertEqual(editor_state(), original)
         current.place_cursor(current.get_start_iter())
         source.move_mark(source.get_selection_bound(), source.get_start_iter())
         source.place_cursor(source.get_iter_at_offset(offset))  # Collapse selection at the same insert mark.

@@ -214,7 +214,7 @@ class ChatFiles:
         self.panel.append(self.orbit_controls)
         self.sample_table_button = ui.button(self.panel, tr("Review sample table in Paper Studio",
             "Örnek tablosunu Makale Stüdyosu’nda incele", "Stützstellentabelle im Manuskriptstudio prüfen"),
-            lambda: self._review_saved_for_paper(sample_table=True))
+            lambda: self.review_saved_for_paper(sample_table=True))
         self.sample_table_button.set_visible(False)
         self.methods_button = ui.button(self.panel, tr("Review simulation Methods in Paper Studio",
             "Simülasyon yöntemlerini Makale Stüdyosu’nda incele",
@@ -937,14 +937,18 @@ class ChatFiles:
         return control.explain()
 
     def review_saved_methods(self, *, preview_at_cursor=False):
-        if preview_at_cursor and self._sample_control is None:
+        return self.review_saved_for_paper(sample_table=False, preview_at_cursor=preview_at_cursor)
+
+    def review_saved_for_paper(self, *, sample_table, preview_at_cursor=False):
+        ui, control = self.ui, self._sample_control
+        if preview_at_cursor and control is None:
+            if sample_table:
+                raise Hold(self.tr("Reopen a saved orbit result and select a sample to preview its table.",
+                                   "Tablosunu önizlemek için kaydedilmiş bir yörünge sonucunu yeniden açıp bir örnek seçin.",
+                                   "Für die Tabellenvorschau ein gespeichertes Bahnergebnis öffnen und eine Stützstelle auswählen."))
             raise Hold(self.tr("Reopen a saved simulation to preview its Methods.",
                                "Yöntemleri önizlemek için kaydedilmiş bir simülasyonu yeniden açın.",
                                "Für die Methodenvorschau eine gespeicherte Simulation erneut öffnen."))
-        return self._review_saved_for_paper(sample_table=False, preview_at_cursor=preview_at_cursor)
-
-    def _review_saved_for_paper(self, *, sample_table, preview_at_cursor=False):
-        ui, control = self.ui, self._sample_control
         if control is None or ui.busy or ui.closing or ui.owned_picker is not None or ui.analysis.dialog is not None:
             return
         number = int(control.scale.get_value()) if sample_table else None
