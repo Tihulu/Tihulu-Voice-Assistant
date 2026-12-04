@@ -245,7 +245,7 @@ class ChatFiles:
             "_Image extension (EXTNAME, EXTVER)", "_Görüntü uzantısı (EXTNAME, EXTVER)",
             "_Bilderweiterung (EXTNAME, EXTVER)"))
         fits_fields.append(prompt)
-        self.fits_selector = Gtk.Entry(max_length=150, placeholder_text="SCI, 2")
+        self.fits_selector = Gtk.Entry(max_length=150, placeholder_text="EXTNAME, EXTVER")
         prompt.set_mnemonic_widget(self.fits_selector)
         fits_fields.append(self.fits_selector)
         self.fits_review_button = ui.button(fits_fields, tr("Review measurement",
@@ -394,7 +394,21 @@ class ChatFiles:
         return f"{selection.entry.name}\nEXTNAME={name} · EXTVER={version}\nSHA-256: {selection.expected_sha256}"
 
     def review_from_chat(self, extension, draft):
+        """Return whether the composer can consume the request, including a clarification."""
         ui = self.ui
+        if extension is None:
+            self._invalidate_fits()
+            self.fits_selector.set_text("")
+            if self.fits_selector.get_sensitive():
+                self.fits_options.set_expanded(True)
+            ui.set_state("ready", self.tr(
+                "Which FITS file and image extension? Select the file in the local folder list, then enter "
+                "EXTNAME, EXTVER under “Measure a FITS image”. Image order does not determine EXTVER.",
+                "Hangi FITS dosyası ve hangi görüntü uzantısı? Yerel klasör listesinden dosyayı seçip "
+                "“Bir FITS görüntüsünü ölç” alanına EXTNAME, EXTVER değerlerini gir. Görüntünün sırası EXTVER değerini belirlemez.",
+                "Welche FITS-Datei und welche Bilderweiterung sind gemeint? Wähle die Datei in der lokalen Ordnerliste "
+                "und gib unter „Ein FITS-Bild messen“ EXTNAME, EXTVER ein. Die Bildreihenfolge bestimmt EXTVER nicht."))
+            return True
         if self.folder is None or self.entries.get_active_id() is None:
             ui.set_state("ready", self.tr("Select a file in the chat's local folder first.",
                 "Önce sohbetin yerel klasöründen bir dosya seç.", "Zuerst eine Datei im lokalen Chat-Ordner auswählen."))

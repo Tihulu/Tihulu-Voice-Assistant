@@ -57,11 +57,23 @@ class LocalActionTests(unittest.TestCase):
         for text in ('"Measure SCI,2 in the selected file"', "Task: measure SCI,2 in the selected file",
                      "Measure SCI,2.1 in the selected file", "Measure SCI,1 or SCI,2 in the selected file",
                      "Measure SCI,2 in /tmp/private.fits", "Measure SCI,2 in the selected file and export it",
-                     "Measure SCI,\n2 in the selected file", "Measure the second science image",
+                     "Measure SCI,\n2 in the selected file",
                      '"What is the median pixel value of SCI,2?"',
                      "What is the median pixel value of SCI,2.1?",
                      "What is the median pixel value of SCI,1 or SCI,2?",
                      "What is the median pixel value of SCI,2? Also run an orbit."):
+            with self.subTest(text=text):
+                self.assertIsNone(local_actions.direct(text))
+
+    def test_second_science_image_asks_for_a_selector_without_choosing_one(self):
+        question = "Measure the second science image in this folder"
+        for text in (question + ".", "Measure the second science image",
+                     "Bu klasördeki ikinci bilim görüntüsünü ölç.",
+                     "Miss das zweite wissenschaftliche Bild in diesem Ordner."):
+            with self.subTest(text=text):
+                self.assertEqual(local_actions.direct(text), local_actions.FitsReviewRequest(None))
+        for text in (f'"{question}"', question + " and run a simulation",
+                     question + " /tmp/example.fits", "Explain the phrase: " + question):
             with self.subTest(text=text):
                 self.assertIsNone(local_actions.direct(text))
 

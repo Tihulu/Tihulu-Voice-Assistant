@@ -192,6 +192,60 @@ class FolderFitsReviewTests(DesktopFixture):
             self.assertIn(token, label)
         self.assertFalse(self.backend.requests)
 
+    @unittest.skipUnless(importlib.util.find_spec("astropy") and importlib.util.find_spec("numpy"),
+                         "optional FITS runtime unavailable")
+    def test_second_image_clarifies_without_reading_or_reusing_a_review(self):
+        from astropy.io import fits
+
+        question = self.view.tr("Measure the second science image in this folder.",
+            "Bu klasördeki ikinci bilim görüntüsünü ölç.",
+            "Miss das zweite wissenschaftliche Bild in diesem Ordner.")
+        self.text(question)  # No folder or chat model yet.
+        self.assertIn("EXTNAME", self.ui.status.get_text())
+        self.assertIsNone(self.ui.owned_picker)
+        path = self.write_images()
+        with fits.open(path, mode="update") as images:
+            images[1].header["EXTVER"] = 2  # First science image: 2600 Jy.
+            images[2].header["EXTVER"] = 7  # Second science image: 110 Jy.
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        self._choose_fits_row()
+        _, approve, _ = self.open_review("SCI,2")
+        self.click(approve)
+        self.until(lambda: not self.ui.busy)
+        first = self.view.fits_output.get_first_child().get_text()
+        self.assertIn("2600.0 Jy", first)
+        grants = self.ui.analysis.grants.copy()
+        _, old_approve, _ = self.open_review("SCI,2")
+        self.connect_model()
+        with (patch.object(files, "read_reviewed_bytes") as review_read,
+              patch.object(ac, "read_reviewed_bytes") as job_read,
+              patch.object(self.ui.analysis.controller, "_job_scope") as reserve,
+              patch.object(ac, "inspect_image") as measure, patch.object(ac, "integrate_orbits") as solve):
+            self.text(question)
+            self.assertTrue(self.ui.status.get_mapped())
+            for term in ("FITS", "EXTNAME", "EXTVER"):
+                self.assertIn(term, self.ui.status.get_text())
+            self.assertIsNone(self.view.fits_review_host.get_first_child())
+            self.assertEqual(self.view.fits_selector.get_text(), "")
+            self.assertFalse(self.view.fits_review_button.get_sensitive())
+            old_approve.emit("clicked")
+            self.assertFalse(self.ui.busy)
+            self.assertEqual(self.ui.analysis.grants, grants)
+            self.assertEqual(self.view.fits_output.get_first_child().get_text(), first)
+            for observer in (review_read, job_read, reserve, measure, solve):
+                observer.assert_not_called()
+        _, approve, _ = self.open_review("SCI,7")
+        self.assertEqual(self.view.fits_output.get_first_child().get_text(), first)
+        self.click(approve)
+        self.until(lambda: not self.ui.busy)
+        self.assert_no_failed_turn()
+        ((_, ident),) = self.ui.analysis.grants
+        result = self.ui.analysis.controller.get(ident)
+        label = self.view.fits_output.get_first_child().get_text()
+        for token in ("EXTVER=7", "110.0 Jy", digest, result.task_id, ident):
+            self.assertIn(token, label)
+        self.assertFalse(self.backend.requests)
+
     def _choose_fits_row(self):
         self.ui.entry.set_text("Explore a local folder")
         self.click(self.ui.send)

@@ -49,7 +49,7 @@ _LOOKUP = {fold(command): action for action, commands in COMMANDS.items()
 
 @dataclass(frozen=True)
 class FitsReviewRequest:
-    extension: tuple[str, int]
+    extension: tuple[str, int] | None  # An ordinal needs clarification, never a default.
 
 
 @dataclass(frozen=True)
@@ -58,6 +58,11 @@ class ReopenOrbitRequest:
 
 
 _FITS_SELECTOR = re.compile(r"([A-Za-z][A-Za-z0-9_-]{0,67})[ ]*,[ ]*([+-]?[0-9]{1,20})")
+_FITS_ORDINAL_PHRASES = {fold(phrase) for phrase in (
+    "Measure the second science image", "Measure the second science image in this folder",
+    "İkinci bilim görüntüsünü ölç", "Bu klasördeki ikinci bilim görüntüsünü ölç",
+    "Miss das zweite wissenschaftliche Bild", "Miss das zweite wissenschaftliche Bild in diesem Ordner",
+)}
 _FITS_PHRASES = {fold(phrase) for phrase in (
     "Measure {} in the selected file",
     "What is the median pixel value of {} in the selected file?",
@@ -79,7 +84,10 @@ def direct(text):
     if _LOOKUP.get(fold(parts[0])) == "reopen_orbit_result":
         # Even a malformed checksum on this explicit local command stays local.
         return ReopenOrbitRequest(parts[1].strip().lower() if len(parts) == 2 else None)
-    action = _LOOKUP.get(fold(text))
+    folded = fold(text)
+    if folded in _FITS_ORDINAL_PHRASES:
+        return FitsReviewRequest(None)
+    action = _LOOKUP.get(folded)
     if action is not None:
         return action
     match = _FITS_SELECTOR.search(text)
