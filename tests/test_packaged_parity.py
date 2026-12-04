@@ -79,12 +79,12 @@ class PackagedParityTests(unittest.TestCase):
 
     def test_untampered_package_reports_identity_and_temperature_parity(self):
         deb = build_package(self.work)
-        # Without the two optional fixtures the orbit and table checks are
-        # UNKNOWN, so the gate reports UNKNOWN overall; the structural and
+        # Without the three optional fixtures the orbit, table and FITS checks
+        # are UNKNOWN, so the gate reports UNKNOWN overall; the structural and
         # temperature checks are what must be clean here.
         result, payload = run_gate(deb, self.work)
         self.assertEqual(payload["counts"].get("FAIL", 0), 0)
-        self.assertEqual(payload["counts"].get("UNKNOWN", 0), 2)
+        self.assertEqual(payload["counts"].get("UNKNOWN", 0), 3)
         self.assertIn("Packaged parity UNKNOWN", result.stdout)
         self.assertEqual(payload["counts"]["total"], len(payload["checks"]))
         names = [c["name"] for c in payload["checks"]]
@@ -101,7 +101,7 @@ class PackagedParityTests(unittest.TestCase):
         shutil.copyfile(TABLE_SERIES, series)
         result, payload = run_gate(deb, self.work,
                                    extra=["--orbit-record", str(record),
-                                          "--table-series", str(series)])
+                                          "--table-series", str(series), "--fits"])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(payload["counts"].get("PASS"), payload["counts"]["total"])
         self.assertEqual(payload["counts"].get("UNKNOWN", 0), 0)
@@ -133,7 +133,7 @@ class PackagedParityTests(unittest.TestCase):
         shutil.copyfile(TABLE_SERIES, series)
         result, payload = run_gate(deb, self.work,
                                    extra=["--orbit-record", str(record),
-                                          "--table-series", str(series)])
+                                          "--table-series", str(series), "--fits"])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(payload["counts"].get("UNKNOWN", 0), 0)
         orbit = payload["digests"]["orbit"]
@@ -192,6 +192,38 @@ class PackagedParityTests(unittest.TestCase):
         table = [c for c in payload["checks"]
                  if c["name"] == "temperature sample-table parity"][0]
         self.assertEqual(table["outcome"], "FAIL")
+
+    def test_fits_measurement_parity_and_the_missing_case(self):
+        deb = build_package(self.work)
+        result, payload = run_gate(deb, self.work, extra=["--fits"])
+        self.assertEqual(payload["counts"].get("FAIL", 0), 0)
+        fits = [c for c in payload["checks"]
+                if c["name"] == "FITS measurement parity"][0]
+        self.assertEqual(fits["outcome"], "PASS")
+        report = payload["digests"]["fits"]["report"]
+        statistics = report["statistics"]
+        # The verified synthetic image: median 110 Jy over five finite pixels.
+        self.assertEqual(statistics["median"], 110.0)
+        self.assertEqual(statistics["minimum"], 100.0)
+        self.assertEqual(statistics["maximum"], 125.0)
+        self.assertEqual(statistics["finite_pixels"], 5)
+        self.assertEqual(statistics["missing_pixels"], 1)
+        self.assertEqual(report["unit"], "Jy")
+        self.assertEqual((report["extname"], report["extver"]), ("SCI", 2))
+        self.assertEqual(report["fixture_sha256"], report["source_sha256"])
+        # Without --fits the check is UNKNOWN, never a silent pass.
+        _, missing = run_gate(deb, self.work)
+        unknown = [c for c in missing["checks"]
+                   if c["name"] == "FITS measurement parity"][0]
+        self.assertEqual(unknown["outcome"], "UNKNOWN")
+
+    def test_tampered_fits_module_breaks_measurement_parity(self):
+        deb = build_package(self.work, tamper=("fits_image.py",))
+        result, payload = run_gate(deb, self.work, extra=["--fits"])
+        self.assertEqual(result.returncode, 1)
+        fits = [c for c in payload["checks"]
+                if c["name"] == "FITS measurement parity"][0]
+        self.assertEqual(fits["outcome"], "FAIL")
 
     def test_source_tree_is_the_reference(self):
         # The gate compares against this tree; if the reference itself lacks the

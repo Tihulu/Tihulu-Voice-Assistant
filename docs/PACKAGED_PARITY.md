@@ -17,12 +17,16 @@ recorded; a mismatch is a recorded FAIL with the offending path and digest.
    `tihulu_jarvis.temperature_engine` and `tihulu_jarvis.analysis_export` from
    the packaged tree and from the source tree, and the SVG, numeric-CSV and
    summary-CSV digests are identical.
-5. Temperature sample-table parity, when a synthetic series is supplied with
+5. FITS measurement parity, when `--fits` is given: `tools/fits_measurement_digest.py`
+   builds the same independent byte-level image the source suite uses and runs
+   `inspect_image` in each tree, comparing the reported statistics, pixel
+   transform, shape, unit, extension identity and operation.
+6. Temperature sample-table parity, when a synthetic series is supplied with
    `--table-series`: the shipped table's rendered cell text (the exact
    `str(value).removesuffix(".0")` formatting the `Gtk.ColumnView` uses), the
    row count, and the derived series statistics (input digest, count, mean,
    minimum, maximum, delta and duration) are identical from both trees.
-6. Orbit export parity, when a verified saved orbit record is supplied with
+7. Orbit export parity, when a verified saved orbit record is supplied with
    `--orbit-record`: the same record is read and exported as the orbit JSON
    through the packaged tree and the source tree, and the digest, byte length,
    sample count, RHS evaluation counts, maximum position difference and the
@@ -46,6 +50,7 @@ reports the counts per outcome. UNKNOWN is a result, never a silent pass.
     --package .release-work/tihulu-jarvis.deb \
     --table-series tests/temperature_series_short.csv \
     --orbit-record tests/orbit_record_short.json \
+    --fits \
     --record parity-record.json
 
 # Check an already extracted prefix as-is:
@@ -55,8 +60,12 @@ reports the counts per outcome. UNKNOWN is a result, never a silent pass.
 
 ## What it does not claim
 
-The parity gate covers the temperature export, the temperature sample table and,
-with `--orbit-record`, the orbit export path against the source tree. The two
+The parity gate covers the temperature export, the FITS measurement, the
+temperature sample table and, with `--orbit-record`, the orbit export path
+against the source tree. The FITS check lives in its own tool file rather than
+an inline program string, because a `-c` payload cannot safely carry the
+fixture's NUL bytes; the tree under test is passed as an explicit argument so no
+`PYTHONPATH` decides which copy is imported. The two
 optional fixtures are each reported as UNKNOWN when absent rather than assumed,
 and the overall result is then UNKNOWN, so a missing fixture cannot manufacture
 a PASS. The table is compared as rendered cell text and derived statistics

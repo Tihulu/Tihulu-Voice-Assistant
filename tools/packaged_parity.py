@@ -36,6 +36,7 @@ SERIES = b"time_s,temperature_c\n0,20\n10,22\n20,24\n30,26\n40,28\n"
 EXPECTED_ORBIT_JOB = "abc7627aa774490da2f9fe80bd3ce9bc"
 EXPECTED_ORBIT_ARTIFACT = "4e822cb42bdc4530946cf939b457c67b"
 ROOT = Path(__file__).resolve().parents[1]
+FITS_DIGEST_TOOL = ROOT / "tools" / "fits_measurement_digest.py"
 PACKAGED_RELATIVE = Path("usr/share/tihulu-jarvis/python")
 
 
@@ -128,6 +129,24 @@ print(json.dumps({"digest": digest, "report": report, "bytes": len(series.points
 """
 
 
+def run_tool(python_root):
+    """Run the FITS digest tool inside one interpreter that owns one tree.
+
+    The tool is a file, so its payload never travels through a command line and
+    needs no byte escaping. The tree under test is passed as an explicit argv
+    entry rather than an environment setting, so no PYTHONPATH decides which
+    copy is imported.
+    """
+    result = subprocess.run([sys.executable, "-I", "-B", str(FITS_DIGEST_TOOL),
+                             str(python_root)],
+                            capture_output=True, timeout=300, cwd=str(ROOT),
+                            env=dict(PATH=os.environ.get("PATH", "/usr/bin:/bin")))
+    if result.returncode:
+        raise AssertionError("measurement subprocess failed: %s"
+                             % (result.stderr or result.stdout).decode(errors="replace")[-300:])
+    return json.loads(result.stdout.decode())
+
+
 def run_in_tree(program, python_root, stdin=b"", argument=None):
     """Run one digest program inside an interpreter that owns that tree.
 
@@ -167,6 +186,8 @@ def main(argv=None):
     parser.add_argument("--record", type=Path)
     parser.add_argument("--orbit-record", type=Path, dest="record_path",
                         help="a verified saved orbit record to export from both trees")
+    parser.add_argument("--fits", action="store_true", dest="fits_fixture",
+                        help="also compare the FITS measurement on a synthetic image")
     parser.add_argument("--table-series", type=Path, dest="table_series",
                         help="a synthetic temperature series whose table must match both trees")
     options = parser.parse_args(argv)
@@ -232,6 +253,26 @@ def verify(gate, prefix, options):
         gate.check("%s export parity" % label, run)
 
     capture("temperature")
+    if options.fits_fixture:
+        if not FITS_DIGEST_TOOL.is_file():
+            raise AssertionError("missing " + str(FITS_DIGEST_TOOL))
+        def fits():
+            packaged = run_tool(packaged_root)
+            source = run_tool(source_root)
+            if packaged["digest"] != source["digest"]:
+                raise AssertionError("FITS measurement digests differ: packaged %s vs source %s"
+                                     % (packaged["digest"], source["digest"]))
+            if packaged["report"]["fixture_sha256"] != source["report"]["fixture_sha256"]:
+                raise AssertionError("the two trees measured different fixture bytes")
+            digests["fits"] = packaged
+            statistics = packaged["report"]["statistics"]
+            return "FITS measurement identical from both trees: median %s %s over %s finite pixels" % (
+                statistics.get("median"), packaged["report"]["unit"],
+                statistics.get("finite_pixels"))
+        gate.check("FITS measurement parity", fits)
+    else:
+        gate.record("FITS measurement parity", "UNKNOWN",
+                    "FITS fixture was not requested; use --fits to measure the synthetic image")
     if options.table_series is not None:
         series_bytes = options.table_series.read_bytes()
         def table():
