@@ -539,7 +539,10 @@ def create_window(app, loop, bridge=None):
             self.build_activity_page()
             self.tool_panel = Gtk.Expander(label=tr("Local tools", "Yerel araçlar", "Lokale Werkzeuge"))
             toolbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            self.tool_panel.set_child(toolbox)
+            # GTK 4.14 searches an unrooted child on Shift+Tab into a collapsed expander.
+            # Keep the tool widgets alive, but attach them only while the panel is open.
+            self.tool_panel.connect("notify::expanded", lambda panel, _:
+                                    panel.set_child(toolbox if panel.get_expanded() else None))
             chat.insert_child_after(self.tool_panel, self.search_panel)
             self.chat_transcribe = self.button(toolbox, tr(
                 "Transcribe a recording", "Kayıttan yazıya çevir", "Aufnahme transkribieren"),

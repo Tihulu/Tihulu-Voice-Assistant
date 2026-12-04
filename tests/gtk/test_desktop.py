@@ -424,9 +424,20 @@ class FreshStartTests(DesktopFixture):
         self.assertIn("profile_forbids_filesystem_read", self.ui.status.get_text())
 
     def test_blank_start_keeps_local_analysis_available(self):
-        self.assertFalse(self.ui.tool_panel.get_expanded())
+        panel = self.ui.tool_panel
+        self.assertFalse(panel.get_expanded())
         self.assertFalse(self.ui.analysis.result_actions.get_visible())
-        self.ui.tool_panel.set_expanded(True)
+        self.assertTrue(self.ui.entry.grab_focus())
+        self.assertTrue(self.ui.win.child_focus(Gtk.DirectionType.TAB_BACKWARD))
+        self.assertIs(self.ui.win.get_focus(), panel)
+        panel.set_expanded(True)
+        toolbox = panel.get_child()
+        self.assertTrue(self.ui.entry.grab_focus())
+        self.assertTrue(self.ui.win.child_focus(Gtk.DirectionType.TAB_BACKWARD))
+        self.assertIs(self.ui.win.get_focus(), self.ui.chat_files.choose_button)
+        panel.set_expanded(False)
+        panel.set_expanded(True)
+        self.assertIs(panel.get_child(), toolbox)
         self.assertTrue(self.ui.analysis.choose_button.get_sensitive())
         self.ui.entry.set_text("Bu dosyayı analiz et")
         self.assertTrue(self.ui.send.get_sensitive())
