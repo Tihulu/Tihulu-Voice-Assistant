@@ -970,3 +970,28 @@ class Registry:
         elif not approval:
             raise Hold("unregister_only_without_approval")
         self.unregister(model_id)
+
+
+def engine_cards(records=None):
+    """Truthful engine cards read from the Foundry pins, as plain data.
+
+    Packaged engines are not downloads: no lifecycle state machine and no
+    install, start or delete action applies to them. The card is the pin and
+    the engine's stated expectations. It deliberately carries no "tested",
+    "active" or "verified" claim — measured status lives in the coverage map,
+    not in marketing text.
+    """
+    from .engine_contract import registry
+
+    cards = []
+    for engine_id, record in (records or registry()).items():
+        descriptor = record.descriptor
+        cards.append({
+            "engine_id": engine_id,
+            "version": descriptor.version,
+            "pinned_digest": record.pinned_digest,
+            "layers": list(descriptor.layers),
+            "inputs": list(descriptor.inputs),
+            "evidence": list(descriptor.evidence),
+        })
+    return tuple(sorted(cards, key=lambda card: card["engine_id"]))
