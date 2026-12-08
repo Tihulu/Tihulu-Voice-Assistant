@@ -985,7 +985,10 @@ class FolderFitsReviewTests(DesktopFixture):
         win.set_default_size(360, 850)
         self.text("Measure SCI,2 in the selected file")
         self.assert_no_failed_turn()
-        viewport = self.ui.stack.get_visible_child().get_child()
+        # The conversation page is a Box that holds the scrolled chat column, so
+        # the scrollable viewport is reached through its first child.
+        page = self.ui.stack.get_visible_child()
+        viewport = page.get_child() if isinstance(page, Gtk.ScrolledWindow) else page.get_first_child()
         self.until(lambda: win.get_width() == 360 and self.ui.page_menu.get_visible()
                    and self.view.panel.get_width() == viewport.get_width())
 
