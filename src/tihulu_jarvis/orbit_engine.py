@@ -84,10 +84,22 @@ def integrate_orbits(source: bytes, expected_sha256: str, settings: SolverSettin
             elapsed = times - start
             coarse, coarse_calls = integrate_grid(elapsed, fixed.max_steps[0])
             fine, fine_calls = integrate_grid(elapsed, fixed.max_steps[1])
-            delta = coarse[:, :, :2] - fine[:, :, :2]
-            discrepancy = float(np.hypot(delta[:, :, 0], delta[:, :, 1]).max())
-    except (ArithmeticError, ValueError):
-        raise Hold("orbit_numerical_range") from None
+            # A real copy in this runtime's own array type also normalizes
+            # away any array left behind by a re-initialized numeric backend.
+            delta = np.array(coarse[:, :, :2] - fine[:, :, :2], dtype=float, copy=True)
+            # Only a reviewable real-valued difference grid may be reduced. An
+            # empty, object-typed or non-finite grid is refused by the contract
+            # here instead of surfacing the numeric core's own error class.
+            if (delta.dtype.kind != "f" or delta.shape != (len(times), 2, 2)
+                    or delta.size == 0 or not np.isfinite(delta).all()):
+                raise Hold("orbit_incomplete_solution")
+            # An explicit initial keeps the reduction from converting numpy's internal
+            # no-value sentinel, which some re-initialized numeric backends
+            # refuse and surface as an internal TypeError instead of a result.
+            distance = np.hypot(delta[:, :, 0], delta[:, :, 1])
+            discrepancy = float(distance.max(initial=-math.inf))
+    except (ArithmeticError, ValueError, TypeError) as e:
+        raise Hold("orbit_numerical_range") from e
     if not math.isfinite(discrepancy) or discrepancy > fixed.position_tolerance:
         raise Hold("orbit_not_converged")
     samples = tuple(OrbitSample(float(t), (tuple(map(float, a)), tuple(map(float, b))))

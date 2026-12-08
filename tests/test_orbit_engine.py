@@ -125,3 +125,27 @@ class OrbitEngineTests(unittest.TestCase):
             with self.subTest(failure=failure), patch("scipy.integrate.solve_ivp", side_effect=response):
                 with self.assertRaisesRegex(Hold, reason):
                     solve()
+
+    def test_an_unreviewable_difference_grid_is_refused_without_a_solver(self):
+        # A solver answer whose states are not a reviewable real-valued grid
+        # must be refused by the contract, never crash the numeric core.
+        import numpy as np
+
+        def typed(rhs, span, initial, *, t_eval, max_step, **kwargs):
+            states = np.repeat(np.array(initial, dtype=object)[:, None], len(t_eval), axis=1)
+            return SimpleNamespace(status=0, success=True, t=t_eval, y=states)
+
+        with patch("scipy.integrate.solve_ivp", side_effect=typed):
+            with self.assertRaisesRegex(Hold, "orbit_numerical_range"):
+                solve()
+
+    def test_an_unreadable_reduction_is_refused_with_a_clean_reason(self):
+        # Any error class the numeric core raises while reducing the difference
+        # grid must reach the caller as this module's own refusal reason. A
+        # synthetic reduction refusal stands in for an environment-specific one.
+        def boom(*_args, **_kwargs):
+            raise TypeError("reduction refused")
+
+        with patch("numpy.hypot", side_effect=boom):
+            with self.assertRaisesRegex(Hold, "orbit_numerical_range"):
+                solve()

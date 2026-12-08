@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Distributed without warranty; see LICENSE for the full terms.
 """Usage-report tests: only /proc/self/status of this process is read."""
+import os
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -41,6 +44,19 @@ class MeasureTests(unittest.TestCase):
 
     def test_this_process_is_quiet(self):
         # One thread and a small resident set is the claim this file measures.
-        if usage.threads() is not None:
-            self.assertLessEqual(usage.threads(), 4)
-            self.assertLess(usage.resident_kib(), 512 * 1024)
+        # A shared test process that already loaded a numeric backend would be
+        # measured for that backend's worker threads instead of this module,
+        # so the claim is read in a fresh interpreter that imports nothing else.
+        if usage.threads() is None:
+            self.skipTest("this platform cannot read /proc/self/status")
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        probe = subprocess.run(
+            [sys.executable, "-B", "-c",
+             "from tihulu_jarvis import usage\n"
+             "print(usage.threads(), usage.resident_kib())"],
+            capture_output=True, text=True, timeout=120, cwd=root,
+            env=dict(os.environ, PYTHONPATH=os.path.join(root, "src")))
+        self.assertEqual(probe.returncode, 0, probe.stderr[-400:])
+        threads, resident = probe.stdout.split()
+        self.assertLessEqual(int(threads), 4)
+        self.assertLess(int(resident), 512 * 1024)
