@@ -1,0 +1,107 @@
+# Test coverage map — the whole product, not only FITS
+
+This package is the full **Tihulu-Jarvis** client: voice and conversation,
+project and session records, the measurement engine, simulation, analysis,
+Paper Studio, the local Market, accessibility and the desktop adapter. FITS
+image statistics are **one** measurement path inside layer 3. This map states,
+for every packaged module, which tests cover it and what was actually measured
+on this host — nothing else.
+
+## Measured baseline (this host, 9 December 2026)
+
+| Suite | Result |
+|---|---|
+| Root suite (`PYTHONPATH=src python3 -m unittest discover -s tests`) | **703 tests, OK** (6 skipped: optional scientific runtime) |
+| GTK suite (`tests/gtk/`, 3 modules) | **Not collectable on this host**: `Namespace Gtk not available` — GTK 4 PyGObject typelib missing. These tests are CI-measured, not host-measured. |
+| Orbit engine reduction after numeric-backend re-initialization | Fixed in `85f28e7` (explicit reduction initial; clean refusal; usage claim measured in a fresh interpreter) |
+
+Nothing on this host was installed or run as the installed application
+(`test_installed_walkthrough` is the packaged path only). Physical acceptance
+(real microphone, physical keyboard, COSMIC/Wayland session) remains open.
+
+## The twelve layers and where the modules stand
+
+| Layer | State | Modules |
+|---|---|---|
+| 1 — Conversation and voice | VAR | voice/m1, voice/jan, voice/audio, voice/session, transcript, a11y, states, keys, profiles, routing, settings, model_discovery, readiness, web, search, queries |
+| 2 — Project and session | VAR (core) | tasks, locks, files, attachments, chat_files, receipts, disclosure, owned_wait, contracts, resources, agents |
+| 3 — Measurement engine | VAR | temperature_engine, temperature_table, selected_csv, fits_image |
+| 4 — Simulation | VAR | orbit_engine, orbit_model, orbit_record, orbit_trajectory |
+| 5 — Repetition and explanation | VAR | analysis_controller, analysis_export, analysis_intent, analysis_ui |
+| 6 — Paper Studio | PARTIAL | manuscript_preview, manuscript_ui, paper_evidence_ui |
+| 7 — Writer-side attachment | NOT BUILT | (no module; owner decision open) |
+| 8 — Engine Foundry | NOT BUILT | (catalog/run contracts not yet implemented) |
+| 9 — Market | PARTIAL | market, catalog_sources, catalog_fetch, transfer_http |
+| 10 — Observatory and Data Lab | NOT BUILT | (archive/notebook work packages open) |
+| 11 — Compute: SSH/HPC + storage | NOT BUILT | (transfer_http is the narrow download path only) |
+| 12 — Agent Workshop | PARTIAL | agents, tasks (workshop UX and MCP registry open) |
+| Desktop adapter (GTK) | PARTIAL | desktop, analysis_ui, chat_files, manuscript_ui, orbit_card, paper_evidence_ui, temperature_table |
+
+## Per-module test coverage
+
+`tests` column lists the test modules that import or exercise the module.
+`GTK-only` means the module is reached through the GTK adapter suite, which
+cannot be collected on this host.
+
+| Module | Tests | Status |
+|---|---|---|
+| a11y | test_a11y, test_desktop | measured (root); GTK part unmeasurable here |
+| agents | test_agents, test_desktop | measured (root); GTK part unmeasurable here |
+| analysis_controller | test_analysis_controller, test_analysis_export, test_fits_job, test_manuscript_preview, test_orbit_record, test_desktop, test_fits_review | measured (root); GTK part unmeasurable here |
+| analysis_export | test_analysis_controller, test_analysis_export, test_fits_job, test_manuscript_preview, test_orbit_record, test_packaged_parity, test_desktop, test_fits_review | measured (root) |
+| analysis_intent | test_analysis_intent | measured (root) |
+| analysis_ui | test_desktop, test_orbit_card | GTK-only; unmeasurable on this host |
+| attachments | test_attachment_turn, test_attachments, test_desktop | measured (root) |
+| catalog_fetch | test_catalog_fetch, test_tasks, test_desktop | measured (root) |
+| catalog_sources | test_catalog_sources | measured (root) |
+| chat_files | test_installed_walkthrough, test_desktop, test_fits_review | measured (root packaged path) |
+| contracts | test_contracts | measured (root) |
+| desktop | test_installed_walkthrough, test_desktop, test_fits_review | measured (root packaged path) |
+| disclosure | test_disclosure, test_profiles, test_states, test_desktop | measured (root) |
+| files | test_attachments, test_catalog_sources, test_files, test_fits_image, test_fits_job, test_market, test_temperature_engine, test_transcript, test_desktop, test_fits_review | measured (root) |
+| fits_image | test_fits_image, test_packaged_parity | measured (root) |
+| keys | test_keys, test_profiles, test_desktop, test_fits_review | measured (root) |
+| local_actions | test_local_actions, test_orbit_record | measured (root) |
+| locks | test_locks, test_tasks, test_desktop | measured (root) |
+| manuscript_preview | test_manuscript_preview, test_desktop | measured (root) |
+| manuscript_ui | test_desktop | GTK-only; unmeasurable on this host |
+| market | test_catalog_sources, test_ci_triggers, test_conflict_check, test_market, test_transfer_http, test_desktop | measured (root) |
+| model_discovery | test_model_discovery, test_desktop | measured (root) |
+| orbit_card | test_fits_review, test_orbit_card | GTK-only; unmeasurable on this host |
+| orbit_engine | test_orbit_engine, test_orbit_record, test_orbit_trajectory | measured (root) |
+| orbit_model | test_orbit_engine, test_orbit_model, test_orbit_record, test_fits_review | measured (root) |
+| orbit_record | test_orbit_record | measured (root) |
+| orbit_trajectory | test_orbit_trajectory | measured (root) |
+| owned_wait | test_owned_wait_deadline, test_r1_consolidated_security | measured (root) |
+| paper_evidence_ui | test_desktop | GTK-only; unmeasurable on this host |
+| profiles | test_conflict_check, test_disclosure, test_profile_native_text, test_profiles, test_r1_consolidated_security, test_routing, test_routing_table, test_states, test_desktop, test_fits_review, test_orbit_card | measured (root) |
+| queries | test_queries, test_desktop | measured (root) |
+| readiness | test_readiness, test_desktop | measured (root) |
+| receipts | test_receipts, test_desktop, test_fits_review | measured (root) |
+| resources | test_audio_resources, test_resources, test_desktop | measured (root) |
+| routing | test_routing, test_routing_table | measured (root) |
+| search | test_catalog_sources, test_market, test_search, test_desktop | measured (root) |
+| selected_csv | test_attachments, test_selected_csv, test_desktop, test_orbit_card | measured (root) |
+| settings | test_market, test_orbit_engine, test_preflight, test_readiness, test_session_audio, test_settings, test_desktop, test_fits_review | measured (root) |
+| states | test_orbit_engine, test_orbit_model, test_orbit_record, test_preflight, test_states, test_desktop, test_fits_review | measured (root) |
+| tasks | test_tasks, test_desktop | measured (root) |
+| temperature_engine | test_analysis_export, test_manuscript_preview, test_packaged_parity, test_selected_csv, test_temperature_engine | measured (root) |
+| temperature_table | — (no direct test) | **Gap:** only reached through the GTK adapter; no unit test. Candidate for the next bounded unit. |
+| transcript | test_audio_capture_deadline, test_audio_grants, test_audio_stage_deadline, test_session_audio, test_transcript, test_desktop, test_fits_review | measured (root) |
+| transfer_http | test_market, test_transfer_http | measured (root) |
+| usage | test_conflict_check, test_market, test_usage, test_desktop | measured (root) |
+| voice/audio | test_audio_capture_deadline, test_audio_grants, test_audio_resources, test_audio_stage_deadline, test_cancellation, test_local_actions, test_preflight, test_r1_consolidated_security, test_session_audio, test_desktop | measured (root); physical microphone open |
+| voice/jan | test_analysis_intent, test_attachment_turn, test_contracts, test_disclosure, test_jan, test_jan_effect_deadline, test_market, test_profiles, test_routing, test_routing_table, test_desktop, test_fits_review, test_orbit_card | measured (root) |
+| voice/m1 | 50 test modules (conversation core) | measured (root) |
+| voice/session | test_agents, test_analysis_controller, test_attachment_turn, test_cancellation, test_history_route, test_manuscript_preview, test_session_audio, test_desktop, test_fits_review, test_orbit_card | measured (root) |
+| web | test_web | measured (root) |
+
+## Open items this map deliberately does not claim
+
+- GTK adapter modules (`desktop`, `analysis_ui`, `chat_files`, `manuscript_ui`,
+  `orbit_card`, `paper_evidence_ui`, `temperature_table`) are CI-measured; this
+  host cannot import GTK 4.
+- `temperature_table` has no direct unit test (recorded gap).
+- Layers 7, 8, 10, 11 and the workshop half of 12 have no modules yet; their
+  task contracts live in the delivery roadmap and the turn-level plan, not
+  here.
