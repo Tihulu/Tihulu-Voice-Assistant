@@ -96,6 +96,7 @@ cannot be collected on this host.
 | yardmaster_bridge | test_yardmaster_bridge | measured (root) |
 | engine_contract | test_engine_contract | measured (root) |
 | observatory | test_observatory | measured (root) |
+| observatory_parse | test_observatory_parse | measured (root) |
 | hpc_job | test_hpc_job | measured (root) |
 | mcp_registry | test_mcp_registry | measured (root) |
 | voice/audio | test_audio_capture_deadline, test_audio_grants, test_audio_resources, test_audio_stage_deadline, test_cancellation, test_local_actions, test_preflight, test_r1_consolidated_security, test_session_audio, test_desktop | measured (root); physical microphone open |
