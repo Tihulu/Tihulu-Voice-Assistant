@@ -28,7 +28,7 @@ Nothing on this host was installed or run as the installed application
 | 3 — Measurement engine | VAR | temperature_engine, temperature_table, selected_csv, fits_image |
 | 4 — Simulation | VAR | orbit_engine, orbit_model, orbit_record, orbit_trajectory |
 | 5 — Repetition and explanation | VAR | analysis_controller, analysis_export, analysis_intent, analysis_ui |
-| 6 — Paper Studio | PARTIAL | manuscript_preview, manuscript_ui, paper_evidence_ui |
+| 6 — Paper Studio | PARTIAL | manuscript_preview, manuscript_ui, paper_evidence_ui, paper_draft |
 | 7 — Writer-side attachment | NOT BUILT | (no module; owner decision open) |
 | 8 — Engine Foundry | CONTRACT LANDED | engine_contract (catalog + pins; never runs) |
 | 9 — Market | PARTIAL | market, catalog_sources, catalog_fetch, transfer_http |
@@ -90,6 +90,7 @@ cannot be collected on this host.
 | transcript | test_audio_capture_deadline, test_audio_grants, test_audio_stage_deadline, test_session_audio, test_transcript, test_desktop, test_fits_review | measured (root) |
 | transfer_http | test_market, test_transfer_http | measured (root) |
 | usage | test_conflict_check, test_market, test_usage, test_desktop | measured (root) |
+| paper_draft | test_paper_draft | measured (root) |
 | engine_contract | test_engine_contract | measured (root) |
 | observatory | test_observatory | measured (root) |
 | hpc_job | test_hpc_job | measured (root) |
