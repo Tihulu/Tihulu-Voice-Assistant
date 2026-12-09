@@ -83,3 +83,18 @@ evidence is stated by the caller, never claimed by the tool. Measured now:
 - Still open, stated rather than implied: installed first use, physical
   keyboard/microphone, OS-backed input seats, archive and HPC network access,
   writer-side attachment (deliberately closed scenario).
+
+## Preserved experimental Rust increment, 9 December 2026
+
+The owner's `experiment/bind-selected-measurement-job` branch (its own
+worktree, untouched) carries two increments — binding selected measurement
+dispatch to the reserved job and reviewed digest, and cancelling one fixed
+paper attempt without stopping its Session — all Rust. Measured in that
+worktree with the local toolchain (cargo 1.96.0):
+
+- `jarvis_core` unit tests: 90 passed; `acp_framing` 7, `acp_json_guard` 6,
+  `acp_stdio` 10 — all green.
+
+This successor line is the Python-packaged review line and does not carry the
+Rust core; the increment stays preserved and verified on its own branch. The
+decision to land it here is the owner's — recorded, not assumed.
