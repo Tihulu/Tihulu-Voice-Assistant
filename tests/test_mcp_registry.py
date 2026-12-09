@@ -165,3 +165,20 @@ class UpstreamLedgerTests(unittest.TestCase):
             upstream_record("no/such-repo")
         with self.assertRaisesRegex(Hold, "mcp_upstream_unknown"):
             upstream_record("")
+
+
+class BlenderSkillLedgerTests(unittest.TestCase):
+    def record(self):
+        return upstream_record("remi-kailli/blender-procedural-animation-skill")
+
+    def test_the_skill_is_recorded_with_pin_license_and_scope(self):
+        record = self.record()
+        self.assertEqual(record["license"], "MIT")
+        self.assertEqual(len(record["pin"]), 40)
+        self.assertEqual(record["verdict"], "adoptable")
+        self.assertIn("101", record["reason"])
+        self.assertIn("quality contract", record["reason"])
+
+    def test_the_reason_states_the_runtime_it_still_needs(self):
+        # Adoptable is not installed: the bridge is a separate owner decision.
+        self.assertIn("owner-authorized", self.record()["reason"])

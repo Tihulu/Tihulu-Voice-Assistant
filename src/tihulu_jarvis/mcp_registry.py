@@ -127,6 +127,23 @@ UPSTREAM_RECORDS = {
                    "and isolated boundaries this product enforces; retained as a UX "
                    "reference for the deliberately unbuilt personal surface only."),
     },
+    "remi-kailli/blender-procedural-animation-skill": {
+        "upstream": "https://github.com/remi-kailli/blender-procedural-animation-skill",
+        "license": "MIT",
+        "pin": "c17e674fa5e35ed547504888948fd3b22797a6e3",
+        "verdict": "adoptable",
+        "reason": ("A ten-skill SKILL.md family that drives Blender through Python: brief, "
+                   "model, rig, animate, lookdev, stage, finish and quality-review, with a "
+                   "visual quality contract whose linter rejects adjective-only criteria "
+                   "(cinematic/premium/AAA) and gates that stop where the client must "
+                   "judge. Measured evidence on this host: its 101 own tests pass with 16 "
+                   "principled skips (Blender executable and Windows-only cases), plus a "
+                   "delivered 15-second film produced with the skill. Serves the owner's "
+                   "requested animation layer (text-to-video, physical-event explainers) "
+                   "and the Workshop's skill discipline; using it needs a Blender host "
+                   "runtime and an owner-authorized bridge, prepared like the yardmaster "
+                   "adapter rather than assumed."),
+    },
 }
 
 
