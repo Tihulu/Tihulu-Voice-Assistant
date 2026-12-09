@@ -5,7 +5,8 @@ import unittest
 from dataclasses import replace
 
 from tihulu_jarvis.mcp_registry import (
-    Operation, Tool, authorized, operation, registry, scopes, source, tool,
+    UPSTREAM_RECORDS, Operation, Tool, authorized, operation, registry, scopes, source,
+    tool, upstream_record,
 )
 from tihulu_jarvis.voice.m1 import Hold
 
@@ -133,3 +134,34 @@ class YardmasterEntryTests(unittest.TestCase):
             with self.subTest(tool=tool_id):
                 with self.assertRaisesRegex(Hold, "mcp_tool_source_required"):
                     source(tool_id)
+
+class UpstreamLedgerTests(unittest.TestCase):
+    def test_each_record_pins_license_verdict_and_reason(self):
+        from tihulu_jarvis.mcp_registry import (
+            UPSTREAM_RECORDS, UPSTREAM_VERDICTS, upstream_record,
+        )
+        for repository in UPSTREAM_RECORDS:
+            with self.subTest(repository=repository):
+                record = upstream_record(repository)
+                self.assertEqual(record["license"], "MIT")
+                self.assertEqual(len(record["pin"]), 40)
+                self.assertIn(record["verdict"], UPSTREAM_VERDICTS)
+                self.assertTrue(record["reason"].strip())
+
+    def test_trail_code_is_adoptable_with_a_stated_scope(self):
+        record = upstream_record("trailhq/Trail-Code")
+        self.assertEqual(record["verdict"], "adoptable")
+        self.assertIn("telemetry", record["reason"])
+
+    def test_threebot_is_rejected_with_its_reason_kept(self):
+        record = upstream_record("swk-tools/threebot")
+        self.assertEqual(record["verdict"], "rejected")
+        self.assertIn("per-operation", record["reason"])
+        # A rejected record stays: the reason is the evidence, not decoration.
+        self.assertIn("reference", record["reason"])
+
+    def test_an_unknown_repository_is_refused(self):
+        with self.assertRaisesRegex(Hold, "mcp_upstream_unknown"):
+            upstream_record("no/such-repo")
+        with self.assertRaisesRegex(Hold, "mcp_upstream_unknown"):
+            upstream_record("")

@@ -98,6 +98,50 @@ TOOL_SOURCES = {
     },
 }
 
+# Upstream repositories the owner offered, evaluated from their own source and
+# kept as a ledger: what was pinned, its license, the verdict and the reason.
+# A rejected record stays — the reason is the evidence for the next reader.
+UPSTREAM_VERDICTS = ("adoptable", "reference-only", "rejected")
+UPSTREAM_RECORDS = {
+    "trailhq/Trail-Code": {
+        "upstream": "https://github.com/trailhq/Trail-Code",
+        "license": "MIT",
+        "pin": "d8a59c17cf58abdbbaa2ba310c103b2fb38ca802",
+        "verdict": "adoptable",
+        "reason": ("Local tree-sitter code graph plus git-native `.trail/learnings` "
+                   "files reviewed with the change they came from; telemetry is fully "
+                   "disableable (picker, CLI, DO_NOT_TRACK, CI, source build). Serves "
+                   "the workshop's agent-context and project-memory layers."),
+    },
+    "swk-tools/threebot": {
+        "upstream": "https://github.com/swk-tools/threebot",
+        "license": "MIT",
+        "pin": "d632a8cb46ba14e87a2661b5aa937990771e2a50",
+        "verdict": "rejected",
+        "reason": ("Built on the external T3 Code subscription; a Bot's connected-app "
+                   "writes default to an unset executorApproval (the configured URL "
+                   "decides, `automatic` approving every app write), Bots and workspaces "
+                   "run under the same OS user as the gateway with vault access, and "
+                   "requests relayed between Bots are treated as the owner's permission. "
+                   "That autonomy-by-default contradicts the per-operation grant model "
+                   "and isolated boundaries this product enforces; retained as a UX "
+                   "reference for the deliberately unbuilt personal surface only."),
+    },
+}
+
+
+def upstream_record(repository):
+    """One evaluated upstream record, or this module's own refusal."""
+    if not isinstance(repository, str) or repository not in UPSTREAM_RECORDS:
+        raise Hold("mcp_upstream_unknown")
+    record = UPSTREAM_RECORDS[repository]
+    for field in ("upstream", "license", "pin", "verdict", "reason"):
+        if not isinstance(record.get(field), str) or not record[field].strip():
+            raise Hold("mcp_upstream_incomplete")
+    if record["verdict"] not in UPSTREAM_VERDICTS:
+        raise Hold("mcp_upstream_verdict_unknown")
+    return dict(record)
+
 
 def registry():
     """Every fixed tool this build knows. Discovery is not authorization."""
