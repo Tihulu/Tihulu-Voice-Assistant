@@ -156,9 +156,19 @@ class UpstreamLedgerTests(unittest.TestCase):
     def test_threebot_is_rejected_with_its_reason_kept(self):
         record = upstream_record("swk-tools/threebot")
         self.assertEqual(record["verdict"], "rejected")
-        self.assertIn("per-operation", record["reason"])
+        self.assertIn("per operation", record["reason"])
         # A rejected record stays: the reason is the evidence, not decoration.
         self.assertIn("reference", record["reason"])
+
+    def test_the_threebot_reason_separates_deployment_from_model(self):
+        # The owner asked whether its autonomy defaults could be adapted. The
+        # measured answer: switches exist at deployment level; the model still
+        # elicits the Bot, not the owner, per operation with a receipt.
+        record = upstream_record("swk-tools/threebot")
+        self.assertIn("deployment level", record["reason"])
+        self.assertIn("not at the model level", record["reason"])
+        self.assertIn("AGENTS.md, not", record["reason"])
+        self.assertEqual(record["pin"][:8], "c5dfca05")
 
     def test_an_unknown_repository_is_refused(self):
         with self.assertRaisesRegex(Hold, "mcp_upstream_unknown"):

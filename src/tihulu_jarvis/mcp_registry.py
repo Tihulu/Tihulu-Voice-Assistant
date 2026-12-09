@@ -116,16 +116,22 @@ UPSTREAM_RECORDS = {
     "swk-tools/threebot": {
         "upstream": "https://github.com/swk-tools/threebot",
         "license": "MIT",
-        "pin": "d632a8cb46ba14e87a2661b5aa937990771e2a50",
+        "pin": "c5dfca05852af563945f8f1a08dfc9a694f83757",
         "verdict": "rejected",
-        "reason": ("Built on the external T3 Code subscription; a Bot's connected-app "
-                   "writes default to an unset executorApproval (the configured URL "
-                   "decides, `automatic` approving every app write), Bots and workspaces "
-                   "run under the same OS user as the gateway with vault access, and "
-                   "requests relayed between Bots are treated as the owner's permission. "
-                   "That autonomy-by-default contradicts the per-operation grant model "
-                   "and isolated boundaries this product enforces; retained as a UX "
-                   "reference for the deliberately unbuilt personal surface only."),
+        "reason": ("Re-measured after the owner's objection, from the repository's own "
+                   "architecture and sandbox documents at pin c5dfca05 (main moved from "
+                   "the earlier pin). The three autonomy defaults are configurable at "
+                   "deployment level but not at the model level: executorApproval "
+                   "ask/automatic is a per-Bot URL parameter whose 'ask' has the "
+                   "Executor elicit the Bot (agent-side, all apps, not per operation); "
+                   "the vault boundary is 'the rule against that is in AGENTS.md, not "
+                   "enforced by the OS' — Bots and the gateway share one Unix user — and "
+                   "relayed Bot-to-Bot requests carry the owner's permission through a "
+                   "provider instruction block. Making them owner-gated means rebuilding "
+                   "the boundary, not flipping a switch: adoption would use their UX "
+                   "shell while the gate stays ours. Also depends on the external T3 "
+                   "Code subscription. Retained as a UX reference for the deliberately "
+                   "unbuilt personal surface."),
     },
     "remi-kailli/blender-procedural-animation-skill": {
         "upstream": "https://github.com/remi-kailli/blender-procedural-animation-skill",
