@@ -124,3 +124,4 @@ cannot be collected on this host.
   (engine_contract, observatory, hpc_job, mcp_registry) that plan or pin but
   never execute; their adapters and gates follow in the roadmap's order.
 - Layer 7 (writer-side attachment) remains deliberate closed-scenario only.
+Repository tools: `tools/release_record.py` (measured; 6 tests).

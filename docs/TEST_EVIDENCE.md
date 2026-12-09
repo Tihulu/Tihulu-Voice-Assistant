@@ -61,3 +61,25 @@ clean-system install or rollback remain unverified HOLD gates.
 
 This section supersedes the earlier matrices for the current stack; the historical
 evidence is kept unchanged.
+
+## Release record, 9 December 2026 (feat/review-folder-fits-input)
+
+`tools/release_record.py` prints what this state ships as checkable JSON; the
+evidence is stated by the caller, never claimed by the tool. Measured now:
+
+- 67 shipped modules under `src/tihulu_jarvis`, each with its SHA-256; tree
+  digest `476cead79bb0b8d7…` (the full manifest prints in full).
+- Root suite: all green on this host (Python 3.13); skips are the existing
+  optional-runtime cases. Native GTK suite remains CI-measured under
+  Xvfb — this host cannot import GTK 4.
+- New since the previous entry, all host-measured in the root suite: the orbit
+  reduction hardening and its two regressions, the usage quiet-claim measured
+  in a fresh interpreter, the Paper Studio draft assembly and citation
+  assistant (including AAS/ApJ formats), the Engine Foundry, Observatory
+  six-stage chain (parse, reduce, visualize, evidence with digest-linked
+  handoffs), the workshop tool contract with the yardmaster entry, the
+  remote-compute job contract and adapter vocabulary, the yardmaster and
+  Blender bridges, the criteria linter, and this record tool.
+- Still open, stated rather than implied: installed first use, physical
+  keyboard/microphone, OS-backed input seats, archive and HPC network access,
+  writer-side attachment (deliberately closed scenario).
