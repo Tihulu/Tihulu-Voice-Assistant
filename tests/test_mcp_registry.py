@@ -5,7 +5,7 @@ import unittest
 from dataclasses import replace
 
 from tihulu_jarvis.mcp_registry import (
-    Operation, Tool, authorized, operation, registry, scopes, tool,
+    Operation, Tool, authorized, operation, registry, scopes, source, tool,
 )
 from tihulu_jarvis.voice.m1 import Hold
 
@@ -17,7 +17,7 @@ class RegistryTests(unittest.TestCase):
                 self.assertTrue(entry.operations)
                 for op in entry.operations:
                     self.assertTrue(op.name and op.input_schema and op.output_schema)
-                    self.assertIn(op.scope, ("read", "write", "shell", "network", "none"))
+                    self.assertIn(op.scope, ("read", "write", "shell", "network", "process", "none"))
 
     def test_a_tool_digest_moves_with_its_operations(self):
         entry = tool("catalog-search")
@@ -83,8 +83,53 @@ class BoundaryTests(unittest.TestCase):
     def test_registration_is_static_this_build(self):
         # A tool appears by an explicit entry here, never by import scanning.
         self.assertEqual(sorted(registry()), ["catalog-search", "chat-receipts",
-                                             "manuscript-preview"])
+                                             "manuscript-preview", "yardmaster"])
         with self.assertRaisesRegex(Hold, "mcp_unknown_tool"):
             tool("catalog-search ")
         self.assertEqual(operation("catalog-search", "search_catalog").input_schema,
                          "query.json")
+
+
+class YardmasterEntryTests(unittest.TestCase):
+    def ops(self):
+        return {op.name: op for op in registry()["yardmaster"].operations}
+
+    def test_all_sixteen_operations_are_registered(self):
+        self.assertEqual(len(self.ops()), 16)
+        for name in ("list_ports", "whois", "get_free_port", "wait_for_port",
+                     "my_footprint", "get_usage", "get_limits", "get_config",
+                     "audit_session", "check_secrets", "check_rules",
+                     "check_skills", "doctor", "disk_footprint",
+                     "search_history", "kill_port"):
+            with self.subTest(operation=name):
+                self.assertIn(name, self.ops())
+
+    def test_kill_port_carries_the_process_scope_never_read(self):
+        self.assertEqual(self.ops()["kill_port"].scope, "process")
+        for name, op in self.ops().items():
+            if name != "kill_port":
+                with self.subTest(operation=name):
+                    self.assertEqual(op.scope, "read",
+                                     "a reader must stay a read grant")
+
+    def test_a_stop_action_needs_its_own_live_grant(self):
+        granted_read = authorized(self.ops()["list_ports"], granted=["read"],
+                                  approval="owner grant")
+        self.assertTrue(granted_read)
+        with self.assertRaisesRegex(Hold, "mcp_scope_not_granted"):
+            authorized(self.ops()["kill_port"], granted=["read"],
+                       approval="owner grant")
+        self.assertTrue(authorized(self.ops()["kill_port"], granted=["process"],
+                                   approval="owner grant for a stop"))
+
+    def test_the_source_record_names_upstream_license_and_pin(self):
+        record = source("yardmaster")
+        self.assertEqual(record["license"], "MIT")
+        self.assertTrue(record["pin"])
+        self.assertIn("bartan34/yardmaster", record["upstream"])
+
+    def test_a_tool_without_a_source_record_cannot_be_trusted(self):
+        for tool_id in ("chat-receipts", "catalog-search", "", "nope"):
+            with self.subTest(tool=tool_id):
+                with self.assertRaisesRegex(Hold, "mcp_tool_source_required"):
+                    source(tool_id)

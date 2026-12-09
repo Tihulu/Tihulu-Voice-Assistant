@@ -8,13 +8,35 @@ recorded, bounded and revocable. The registry does not call tools and does
 not broker grants; its public surface is checked for the absence of
 call/invoke/run/execute/connect/grant/approve verbs.
 
-## The three tools this build fixes
+## The tools this build fixes
 
 | Tool | Transport | Operations (scope) |
 |---|---|---|
 | `catalog-search` | local | `search_catalog` (read), `describe_source` (read) |
 | `manuscript-preview` | local | `preview_measurement` (read), `preview_orbit` (read) |
 | `chat-receipts` | local | `list_receipts` (read) |
+| `yardmaster` | remote | 16 operations, all `read` except `kill_port` (`process`) |
+
+### The yardmaster entry (measured, 9 December 2026)
+
+The owner offered `erkamyaman/yardmaster-erkam`, a fork of
+`bartan34/yardmaster` — "mission control for the AI coding agents on your
+machine": a Rust tray app, a `--json` CLI and a 16-tool MCP server, MIT
+licensed, local-only, no telemetry. The pinned clone is
+`77d603269a0c00348175cdb11e7c9093cc0ef783`; the registry's `source()`
+accessor records upstream, license and pin, and refuses a tool whose record
+is missing — the acceptance rule enforced by code.
+
+The 16 operations were read from `crates/mcp/src/lib.rs` `#[tool(name = ...)]`
+blocks, not from the README: `list_ports`, `whois`, `get_free_port`,
+`wait_for_port`, `my_footprint`, `get_usage`, `get_limits`, `get_config`,
+`audit_session`, `check_secrets`, `check_rules`, `check_skills`, `doctor`,
+`disk_footprint`, `search_history` (read) and `kill_port` (process).
+
+`kill_port` carries the new `process` scope — a stop action is not a read and
+not a shell command, so it has its own live grant. Its own safety engine
+(protected processes, identity re-check, SIGTERM then verify) stays in the
+upstream tool; our contract only records that the grant is per-operation.
 
 Transport is not an authorization shortcut: a local tool's read scope is
 granted, bounded and revocable like any other — never implied by locality,
@@ -46,6 +68,23 @@ by discovery, or by the tool being part of this build.
 - A future remote tool (ACP/MCP server, deepseek harness, an HPC job runner)
   registers here with its own operations and scopes before any adapter is
   written; the adapter then authorizes per operation, never per connection.
+
+## Where yardmaster plugs into this product
+
+- **Layer 12 (workshop):** the "Now" view it already renders — live agent
+  sessions, project, worktree, processes and ports — is exactly what the
+  workshop needs before it assigns a task to an agent team.
+- **Resources and budgets:** `get_usage` / `get_limits` are a truth source for
+  per-project token budgets and plan limits, complementing this process's own
+  `usage` measurement.
+- **Privacy and hygiene:** `check_secrets` (masked findings, value never
+  leaves the scanner) fits the chat-attachment and transcript paths, where the
+  project already forbids copying credentials.
+- **History:** `search_history` covers sessions across agents (Claude Code,
+  Codex, OpenCode, Gemini CLI…) — the task record and the local search can
+  cite it without owning another storage format.
+- **Reclaim semantics:** its Trash-not-delete, dry-run-first discipline is the
+  same lifecycle rule the Market's file management already implements.
 
 ## Deliberately not in this unit
 
