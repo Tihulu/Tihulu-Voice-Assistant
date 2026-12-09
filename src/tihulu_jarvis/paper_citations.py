@@ -148,6 +148,33 @@ def proposals(source, entries, style="inline"):
     return found
 
 
+def insertions(source, entries):
+    """Where a citation would go and the exact text to place there.
+
+    For each matched claim the owner gets the sentence, the keys to cite and
+    the ready string — `\\citep{key1,key2}` before the sentence's final
+    period, or at its end when it has none. Nothing is inserted: the owner
+    places each one by hand, which is the whole point of this feature.
+    """
+    found = []
+    for spot in proposals(source, entries):
+        if not spot["citations"]:
+            continue
+        keys = ",".join(item["key"] for item in spot["citations"])
+        sentence = spot["sentence"]
+        stripped = sentence.rstrip()
+        if stripped.endswith("."):
+            at = spot["end"] - 1
+            text = "\\citep{%s}." % keys
+        else:
+            at = spot["end"]
+            text = "\\citep{%s}" % keys
+        anchor = sentence[:at - spot["start"]][-40:]
+        found.append({"sentence": sentence, "anchor": anchor, "at": at,
+                      "text": text, "keys": [item["key"] for item in spot["citations"]]})
+    return found
+
+
 def format(entry, style):
     """Format one entry deterministically. No style guesswork, no fallback."""
     if not isinstance(entry, Entry):

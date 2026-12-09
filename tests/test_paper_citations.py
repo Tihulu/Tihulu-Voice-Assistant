@@ -3,7 +3,9 @@
 """Citation assistant tests: local matches, deterministic formats, no invention."""
 import unittest
 
-from tihulu_jarvis.paper_citations import Entry, format, proposals, scan, suggest
+from tihulu_jarvis.paper_citations import (
+    Entry, format, insertions, proposals, scan, suggest,
+)
 from tihulu_jarvis.voice.m1 import Hold
 
 SOURCE = (
@@ -184,3 +186,42 @@ class AasStyleTests(unittest.TestCase):
                           "oracles today.", [ENTRY], "aas")
         matched = [p for p in found if p["citations"]]
         self.assertIn("Smith, J., & Doe, A. 2020,", matched[0]["citations"][0]["citation"])
+
+
+class InsertionTests(unittest.TestCase):
+    SOURCE_TEXT = ("We find that the orbit solution matches the two independent "
+                   "circular oracles.\n"
+                   "The survey covers 42 deg of sky per visit.\n")
+
+    def test_a_matched_claim_gets_its_ready_text_and_place(self):
+        found = insertions(self.SOURCE_TEXT, [ENTRY, OTHER])
+        self.assertEqual(len(found), 1)
+        one = found[0]
+        self.assertEqual(one["keys"], ["smith2020"])
+        self.assertEqual(one["text"], "\\citep{smith2020}.")
+        self.assertIn("circular oracles", one["anchor"])
+        self.assertEqual(self.SOURCE_TEXT[one["at"] - len(one["anchor"]):one["at"]],
+                         one["anchor"])
+        # The proposal replaces the sentence's final period in place.
+        self.assertEqual(self.SOURCE_TEXT[one["at"]], ".")
+        self.assertTrue(one["text"].endswith("."))
+        self.assertEqual(self.SOURCE_TEXT[one["at"] + 1:],
+                         "\nThe survey covers 42 deg of sky per visit.\n")
+
+    def test_an_unmatched_claim_proposes_nothing(self):
+        self.assertEqual(insertions(self.SOURCE_TEXT, [OTHER]), [])
+
+    def test_two_keys_join_in_one_citation(self):
+        twin = Entry(key="doe2021", kind="doi", value="10.1/y",
+                     title="Orbit solution circular oracles verification",
+                     authors=("J. Doe",), year=2021)
+        found = insertions(self.SOURCE_TEXT, [ENTRY, twin])
+        self.assertEqual(found[0]["keys"], ["doe2021", "smith2020"])
+        self.assertEqual(found[0]["text"], "\\citep{doe2021,smith2020}.")
+
+    def test_a_sentence_without_a_period_cites_at_its_end(self):
+        text = ("We find that the orbit solution matches the two independent "
+                "circular oracles")
+        found = insertions(text, [ENTRY])
+        self.assertEqual(found[0]["text"], "\\citep{smith2020}")
+        self.assertEqual(found[0]["at"], len(text))
