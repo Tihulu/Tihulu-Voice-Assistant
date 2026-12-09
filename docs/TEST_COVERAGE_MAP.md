@@ -86,7 +86,7 @@ cannot be collected on this host.
 | states | test_orbit_engine, test_orbit_model, test_orbit_record, test_preflight, test_states, test_desktop, test_fits_review | measured (root) |
 | tasks | test_tasks, test_desktop | measured (root) |
 | temperature_engine | test_analysis_export, test_manuscript_preview, test_packaged_parity, test_selected_csv, test_temperature_engine | measured (root) |
-| temperature_table | — (no direct test) | **Gap:** only reached through the GTK adapter; no unit test. Candidate for the next bounded unit. |
+| temperature_table | test_temperature_table | measured (root; GTK runtime stubbed by a recording stand-in) |
 | transcript | test_audio_capture_deadline, test_audio_grants, test_audio_stage_deadline, test_session_audio, test_transcript, test_desktop, test_fits_review | measured (root) |
 | transfer_http | test_market, test_transfer_http | measured (root) |
 | usage | test_conflict_check, test_market, test_usage, test_desktop | measured (root) |
@@ -101,7 +101,9 @@ cannot be collected on this host.
 - GTK adapter modules (`desktop`, `analysis_ui`, `chat_files`, `manuscript_ui`,
   `orbit_card`, `paper_evidence_ui`, `temperature_table`) are CI-measured; this
   host cannot import GTK 4.
-- `temperature_table` has no direct unit test (recorded gap).
+- `temperature_table` is now covered by `tests/test_temperature_table.py`
+  (host-measured against a recording Gtk stand-in; the real GTK adapter
+  remains CI-measured).
 - Layers 7, 8, 10, 11 and the workshop half of 12 have no modules yet; their
   task contracts live in the delivery roadmap and the turn-level plan, not
   here.
