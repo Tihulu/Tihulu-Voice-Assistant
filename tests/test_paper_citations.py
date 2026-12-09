@@ -159,3 +159,28 @@ class ProposalsTests(unittest.TestCase):
     def test_an_unknown_style_is_refused(self):
         with self.assertRaisesRegex(Hold, "citation_unknown_style"):
             proposals(self.SOURCE_TEXT, [ENTRY], "apa")
+
+
+class AasStyleTests(unittest.TestCase):
+    def test_the_aas_reference_form_is_deterministic(self):
+        self.assertEqual(format(ENTRY, "aas"),
+                         "Smith, J., & Doe, A. 2020, Circular orbit verification with "
+                         "independent oracles, 10.1000/example")
+        single = Entry(key="k", kind="doi", value="10.1/x", title="A title",
+                       authors=("J. Smith",), year=2021)
+        self.assertEqual(format(single, "aas"), "Smith, J. 2021, A title, 10.1/x")
+
+    def test_the_apj_inline_form_uses_et_al_past_two_authors(self):
+        many = Entry(key="k", kind="doi", value="10.1/x", title="A title",
+                     authors=("J. Smith", "A. Doe", "K. Lee"), year=2020)
+        self.assertEqual(format(many, "apj-inline"), "(Smith et al. 2020)")
+        self.assertEqual(format(ENTRY, "apj-inline"), "(Smith & Doe 2020)")
+        lone = Entry(key="k", kind="doi", value="10.1/x", title="A title",
+                     authors=("J. Smith",), year=2020)
+        self.assertEqual(format(lone, "apj-inline"), "(Smith 2020)")
+
+    def test_proposals_carry_the_aas_citation_when_asked(self):
+        found = proposals("We find the orbit solution matches the two independent circular "
+                          "oracles today.", [ENTRY], "aas")
+        matched = [p for p in found if p["citations"]]
+        self.assertIn("Smith, J., & Doe, A. 2020,", matched[0]["citations"][0]["citation"])

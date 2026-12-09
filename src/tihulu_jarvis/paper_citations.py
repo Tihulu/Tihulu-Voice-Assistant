@@ -15,7 +15,7 @@ from .voice.m1 import Hold
 MAX_SOURCE_BYTES = 64 * 1024
 MAX_ENTRIES = 512
 MAX_SPOTS = 200
-STYLES = ("inline", "plain", "bibtex")
+STYLES = ("inline", "plain", "bibtex", "aas", "apj-inline")
 KINDS = ("bibcode", "doi", "arxiv", "url", "manual")
 
 # Words that mark a sentence making a claim that usually carries a citation.
@@ -159,6 +159,24 @@ def format(entry, style):
     year = entry.year
     if style == "inline":
         return "(%s %d)" % (first, year)
+    if style == "apj-inline":
+        # AAS journals' in-text form: et al. past two authors.
+        if len(entry.authors) > 2:
+            return "(%s et al. %d)" % (first, year)
+        if len(entry.authors) == 2:
+            second = entry.authors[1].split()[-1]
+            return "(%s & %s %d)" % (first, second, year)
+        return "(%s %d)" % (first, year)
+    if style == "aas":
+        # AAS journal reference list form: "Surname, I., & Surname, I. Year, Title, value".
+        named = []
+        for author in entry.authors:
+            parts = author.split()
+            surname = parts[-1]
+            initials = "".join(part[0] + "." for part in parts[:-1] if part[0].isalpha())
+            named.append(("%s, %s" % (surname, initials)).rstrip(", "))
+        authors = ", ".join(named[:-1]) + (", & " if len(named) > 1 else "") + named[-1]
+        return "%s %d, %s, %s" % (authors, year, entry.title, entry.value)
     if style == "plain":
         return "%s (%d). %s. %s: %s." % (", ".join(entry.authors), year,
                                         entry.title, entry.kind, entry.value)
