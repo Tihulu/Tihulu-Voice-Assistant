@@ -9,7 +9,7 @@ stable title. A foreign object is refused by name; nothing else is guessed.
 The FITS-statistics item needs its own verified artifact chain and is not
 offered here yet — recorded, not faked.
 """
-from .analysis_controller import PaperEvidence
+from .analysis_controller import FitsArtifact, PaperEvidence
 from .orbit_record import SavedOrbit
 from .paper_draft import DraftItem
 from .voice.m1 import Hold
@@ -36,4 +36,16 @@ def from_orbit(record, source, offset, revision):
     preview = make_orbit_methods_preview(record, source, offset, revision)
     return DraftItem(kind="orbit-methods",
                      title="Orbit simulation %s" % record.artifact_id[:8],
+                     preview=preview)
+
+
+def from_fits(artifact, source, offset, revision):
+    """One draft item from an approved FITS measurement's immutable receipt."""
+    from .manuscript_preview import make_fits_preview
+
+    if not isinstance(artifact, FitsArtifact):
+        raise Hold("draft_item_fits_artifact_required")
+    preview = make_fits_preview(artifact, source, offset, revision)
+    return DraftItem(kind="fits-statistics",
+                     title="FITS pixel statistics %s" % artifact.id[:8],
                      preview=preview)

@@ -11,7 +11,7 @@ from tihulu_jarvis.orbit_engine import integrate_orbits
 from tihulu_jarvis.orbit_model import SolverSettings
 from tihulu_jarvis.orbit_record import SavedOrbit
 from tihulu_jarvis.paper_draft import assemble
-from tihulu_jarvis.paper_draft_items import from_orbit, from_temperature
+from tihulu_jarvis.paper_draft_items import from_fits, from_orbit, from_temperature
 from tihulu_jarvis.voice.m1 import Hold
 
 DATA = b"time_s,temperature_c\r\n0,-0.0\r\n1,21.000000000000004\r\n2.5,-4.75\r\n"
@@ -77,3 +77,53 @@ class ItemTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         with self.assertRaises(Hold):
             from_temperature(evidence, "x" * (256 * 1024 + 2), 0, 1)
+
+class FitsItemTests(unittest.TestCase):
+    def artifact(self):
+        import hashlib
+        import tempfile
+        from unittest.mock import patch
+        from tihulu_jarvis import analysis_controller as ac, files
+        from test_fits_image import exposure
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "a.fits"
+        data = exposure()
+        path.write_bytes(data)
+        folder = files.list_dir(tmp.name)
+        selection = ac.FitsSelection(folder, folder.entries[0],
+                                    hashlib.sha256(data).hexdigest(), ("SCI", 2))
+        context = ac.Context("test", "p", 1, "LOCAL_ONLY")
+        grants = {("selected_fits_analysis", selection)}
+        controller = ac.AnalysisController(
+            lambda context, action, target: context == context and (action, target) in grants)
+        controller.activate(context)
+        with controller.selected_fits_job(selection) as job:
+            ident = controller.run_job(job)
+        grants.add(("artifact_read", ident))
+        return controller.get(ident)
+
+    def test_an_approved_fits_measurement_becomes_one_item(self):
+        artifact = self.artifact()
+        item = from_fits(artifact, "Giriş\r\n", 0, 1)
+        self.assertEqual(item.kind, "fits-statistics")
+        self.assertTrue(item.title.startswith("FITS pixel statistics "))
+        body = item.preview.replacement_bytes.decode("utf-8", "replace")
+        self.assertIn(r"\paragraph{Observed FITS image}", body)
+        self.assertIn("EXTNAME", body)
+
+    def test_all_three_kinds_assemble_into_one_draft(self):
+        evidence, tmp = temperature_evidence()
+        self.addCleanup(tmp.cleanup)
+        draft = assemble([from_temperature(evidence, "Giriş\r\n", 0, 1),
+                          from_orbit(orbit_record(), "Giriş\r\n", 0, 2),
+                          from_fits(self.artifact(), "Giriş\r\n", 0, 3)])
+        self.assertEqual([entry["kind"] for entry in draft.manifest()],
+                         ["temperature-table", "orbit-methods", "fits-statistics"])
+
+    def test_a_foreign_object_is_refused(self):
+        for foreign in ("artifact", 7, None, {"receipt_json": "{}"}):
+            with self.subTest(foreign=type(foreign).__name__):
+                with self.assertRaisesRegex(Hold, "draft_item_fits_artifact_required"):
+                    from_fits(foreign, "", 0, 1)
