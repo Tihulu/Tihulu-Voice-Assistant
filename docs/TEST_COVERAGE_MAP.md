@@ -103,6 +103,7 @@ cannot be collected on this host.
 | observatory_evidence | test_observatory_evidence, test_chain | measured (root) |
 | hpc_job | test_hpc_job | measured (root) |
 | hpc_adapter | test_hpc_adapter | measured (root) |
+| blender_bridge | test_blender_bridge | measured (root) |
 | mcp_registry | test_mcp_registry | measured (root) |
 | voice/audio | test_audio_capture_deadline, test_audio_grants, test_audio_resources, test_audio_stage_deadline, test_cancellation, test_local_actions, test_preflight, test_r1_consolidated_security, test_session_audio, test_desktop | measured (root); physical microphone open |
 | voice/jan | test_analysis_intent, test_attachment_turn, test_contracts, test_disclosure, test_jan, test_jan_effect_deadline, test_market, test_profiles, test_routing, test_routing_table, test_desktop, test_fits_review, test_orbit_card | measured (root) |
