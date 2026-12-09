@@ -87,10 +87,13 @@ cannot be collected on this host.
 | tasks | test_tasks, test_desktop | measured (root) |
 | temperature_engine | test_analysis_export, test_manuscript_preview, test_packaged_parity, test_selected_csv, test_temperature_engine | measured (root) |
 | temperature_table | test_temperature_table | measured (root; GTK runtime stubbed by a recording stand-in) |
+| manuscript_ui draft button | test_manuscript_draft (tests/gtk) | GTK-only; CI-measured (skipped here) |
 | transcript | test_audio_capture_deadline, test_audio_grants, test_audio_stage_deadline, test_session_audio, test_transcript, test_desktop, test_fits_review | measured (root) |
 | transfer_http | test_market, test_transfer_http | measured (root) |
 | usage | test_conflict_check, test_market, test_usage, test_desktop | measured (root) |
 | paper_draft | test_paper_draft | measured (root) |
+| paper_citations | test_paper_citations | measured (root) |
+| yardmaster_bridge | test_yardmaster_bridge | measured (root) |
 | engine_contract | test_engine_contract | measured (root) |
 | observatory | test_observatory | measured (root) |
 | hpc_job | test_hpc_job | measured (root) |

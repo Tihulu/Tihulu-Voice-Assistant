@@ -89,6 +89,14 @@ class ManuscriptPage:
         self._set_action(self.table_action)
         self.preview_button.connect("clicked", self._preview)
         box.append(self.preview_button)
+        self.draft_button = Gtk.Button(halign=Gtk.Align.START)
+        self._set_draft_action(tr("Collect completed work into a draft",
+                                  "Tamamlanan işi taslağa topla",
+                                  "Erledigte Arbeit zu einem Entwurf zusammenführen"))
+        self.draft_button.set_sensitive(False)
+        self.draft_button.connect("clicked", self._assemble_draft)
+        box.append(self.draft_button)
+        self._draft_collector = None
         self.diff = _text_panel(box, tr(
             "Proposed changes · read only", "Önerilen değişiklikler · salt okunur",
             "Vorgeschlagene Änderungen · schreibgeschützt"), editable=False)
@@ -106,6 +114,20 @@ class ManuscriptPage:
         self.preview_button.set_label(action)
         self.preview_button.get_child().set_wrap(True)
         self.preview_button.update_property([Gtk.AccessibleProperty.LABEL], [action])
+
+    def _set_draft_action(self, action):
+        self.draft_button.set_label(action)
+        self.draft_button.get_child().set_wrap(True)
+        self.draft_button.update_property([Gtk.AccessibleProperty.LABEL], [action])
+
+    def set_draft_collector(self, collector):
+        """The app states which completed work a draft may collect.
+
+        The button stays insensitive until the app offers at least one verified
+        section, so nothing is assembled from an empty or unknown set.
+        """
+        self._draft_collector = collector
+        self.draft_button.set_sensitive(callable(collector))
 
     def check_saved_result(self, _page=None):
         selection = self._selection
@@ -265,6 +287,44 @@ class ManuscriptPage:
             "Kaynak değişti. %d. görünümün tablosunu güncel imleç konumunda önizleyin.",
             "Quelltext geändert. Tabelle für Ansicht %d an der aktuellen Cursorposition erneut ansehen."
         ) % selection.number)
+
+    def _assemble_draft(self, _button=None):
+        """Collect the app's stated completed work into one draft, read only.
+
+        Assembly proposes: the assembled bytes are shown in the proposals panel
+        and the section manifest in the note. Nothing is written into the
+        manuscript source, and a refusal names its reason like any other.
+        """
+        collector = self._draft_collector
+        if not callable(collector):
+            return
+        from .paper_draft import assemble
+
+        items = collector()
+        self.draft_button.set_sensitive(False)
+        try:
+            draft = assemble(items)
+        except Hold as exc:
+            self._announce(self.tr("Draft unavailable: %s", "Taslak kullanılamıyor: %s",
+                                   "Entwurf nicht verfügbar: %s") % exc)
+            self.note.set_text(self.tr("Draft unavailable: %s", "Taslak kullanılamıyor: %s",
+                                       "Entwurf nicht verfügbar: %s") % exc)
+            return
+        finally:
+            self.draft_button.set_sensitive(True)
+        staged = _new_preview_buffer()
+        staged.set_text(draft.source())
+        self.diff.set_buffer(staged)
+        sections = "; ".join("%s · %s :: %s" % (entry["kind"], entry["title"],
+                                               entry["after_sha256"][:12])
+                             for entry in draft.manifest())
+        message = self.tr("Draft assembled: %d sections — %s",
+                          "Taslak toplandı: %d bölüm — %s",
+                          "Entwurf erstellt: %d Abschnitte — %s") % (len(draft.items), sections)
+        self.note.set_text(message)
+        self._announce(self.tr("Draft assembled with %d sections.",
+                               "%d bölümlü taslak toplandı.",
+                               "Entwurf mit %d Abschnitten erstellt.") % len(draft.items))
 
     def _preview(self, _button=None):
         selection = self._selection
