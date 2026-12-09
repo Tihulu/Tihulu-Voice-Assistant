@@ -92,6 +92,7 @@ cannot be collected on this host.
 | transfer_http | test_market, test_transfer_http | measured (root) |
 | usage | test_conflict_check, test_market, test_usage, test_desktop | measured (root) |
 | paper_draft | test_paper_draft | measured (root) |
+| paper_draft_items | test_paper_draft_items | measured (root) |
 | paper_citations | test_paper_citations | measured (root) |
 | paper_bibliography | test_paper_bibliography | measured (root) |
 | yardmaster_bridge | test_yardmaster_bridge | measured (root) |
