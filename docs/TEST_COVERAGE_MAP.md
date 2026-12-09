@@ -93,6 +93,7 @@ cannot be collected on this host.
 | usage | test_conflict_check, test_market, test_usage, test_desktop | measured (root) |
 | paper_draft | test_paper_draft | measured (root) |
 | paper_citations | test_paper_citations | measured (root) |
+| paper_bibliography | test_paper_bibliography | measured (root) |
 | yardmaster_bridge | test_yardmaster_bridge | measured (root) |
 | engine_contract | test_engine_contract | measured (root) |
 | observatory | test_observatory | measured (root) |
