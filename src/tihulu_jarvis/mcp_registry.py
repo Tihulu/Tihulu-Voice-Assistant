@@ -133,6 +133,29 @@ UPSTREAM_RECORDS = {
                    "Code subscription. Retained as a UX reference for the deliberately "
                    "unbuilt personal surface."),
     },
+    "MemTensor/MemOS": {
+        "upstream": "https://github.com/MemTensor/MemOS",
+        "license": "Apache-2.0",
+        "pin": "3a16e5fe3048a209f722806f4123fa2e533588fd",
+        "verdict": "reference-only",
+        "reason": ("A Memory Operating System for LLM agents: graph-structured, "
+                   "inspectable and editable memory cubes, MemScheduler async ingestion, "
+                   "multi-modal memory and natural-language correction, Apache-2.0, with a "
+                   "paper (arXiv 2507.03724). Measured: a local path exists (Qdrant on a "
+                   "local path, SQLite user manager, Ollama embedder, an "
+                   "OpenAI-compatible or local model), but the package is server-grade — "
+                   "fastapi, sqlalchemy, pymysql, transformers, scikit-learn, fastmcp, "
+                   "prometheus — and its API client defaults to MemTensor's cloud unless "
+                   "MEMOS_BASE_URL and a key are set. Not needed today: this product's "
+                   "conversation memory is its own (transcript and search), the workshop's "
+                   "code context is Trail-Code's local graft map, and our bounded-runtime "
+                   "rules reject a background service as a dependency. The design worth "
+                   "studying is the memory model itself — inspectable graphs, cube "
+                   "isolation, correction-with-history — for our own project-memory "
+                   "contract in the Data Lab stage; adoption, if it ever comes, goes "
+                   "behind an owner-authorized bridge with this pin, never as a vendored "
+                   "server inside the client."),
+    },
     "remi-kailli/blender-procedural-animation-skill": {
         "upstream": "https://github.com/remi-kailli/blender-procedural-animation-skill",
         "license": "MIT",

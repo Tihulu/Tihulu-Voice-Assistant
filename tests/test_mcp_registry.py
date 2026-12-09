@@ -143,7 +143,7 @@ class UpstreamLedgerTests(unittest.TestCase):
         for repository in UPSTREAM_RECORDS:
             with self.subTest(repository=repository):
                 record = upstream_record(repository)
-                self.assertEqual(record["license"], "MIT")
+                self.assertIn(record["license"], ("MIT", "Apache-2.0"))
                 self.assertEqual(len(record["pin"]), 40)
                 self.assertIn(record["verdict"], UPSTREAM_VERDICTS)
                 self.assertTrue(record["reason"].strip())
@@ -192,3 +192,22 @@ class BlenderSkillLedgerTests(unittest.TestCase):
     def test_the_reason_states_the_runtime_it_still_needs(self):
         # Adoptable is not installed: the bridge is a separate owner decision.
         self.assertIn("owner-authorized", self.record()["reason"])
+
+
+class MemosLedgerTests(unittest.TestCase):
+    def record(self):
+        return upstream_record("MemTensor/MemOS")
+
+    def test_memos_is_reference_only_with_its_pin_and_license(self):
+        record = self.record()
+        self.assertEqual(record["license"], "Apache-2.0")
+        self.assertEqual(record["pin"][:8], "3a16e5fe")
+        self.assertEqual(record["verdict"], "reference-only")
+
+    def test_the_reason_states_what_was_measured_and_what_is_deferred(self):
+        record = self.record()
+        self.assertIn("local path exists", record["reason"])
+        self.assertIn("server-grade", record["reason"])
+        self.assertIn("Not needed today", record["reason"])
+        # The adoption path is a gated bridge, never a vendored server.
+        self.assertIn("owner-authorized bridge", record["reason"])
