@@ -98,6 +98,7 @@ cannot be collected on this host.
 | engine_contract | test_engine_contract | measured (root) |
 | observatory | test_observatory | measured (root) |
 | observatory_parse | test_observatory_parse | measured (root) |
+| observatory_reduce | test_observatory_reduce | measured (root) |
 | hpc_job | test_hpc_job | measured (root) |
 | hpc_adapter | test_hpc_adapter | measured (root) |
 | mcp_registry | test_mcp_registry | measured (root) |
