@@ -127,6 +127,27 @@ def suggest(source, entries):
     return proposals
 
 
+def proposals(source, entries, style="inline"):
+    """The owner-facing loop: spots, matched keys and formatted citations.
+
+    Each proposal carries where the claim sits, which local entries matched,
+    and the formatted citation for each match — so the owner can place them
+    one by one. An unmatched claim stays unmatched, with no invented source.
+    """
+    if style not in STYLES:
+        raise Hold("citation_unknown_style")
+    library = {entry.key: entry for entry in entries if isinstance(entry, Entry)}
+    found = []
+    for spot in suggest(source, entries):
+        citations = [{"key": key, "citation": format(library[key], style)}
+                     for key in spot["keys"]]
+        found.append({"start": spot["start"], "end": spot["end"],
+                      "sentence": spot["sentence"],
+                      "numeric_claim": spot["numeric_claim"],
+                      "citations": citations})
+    return found
+
+
 def format(entry, style):
     """Format one entry deterministically. No style guesswork, no fallback."""
     if not isinstance(entry, Entry):

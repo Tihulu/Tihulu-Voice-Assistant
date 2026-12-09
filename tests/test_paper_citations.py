@@ -3,7 +3,7 @@
 """Citation assistant tests: local matches, deterministic formats, no invention."""
 import unittest
 
-from tihulu_jarvis.paper_citations import Entry, format, scan, suggest
+from tihulu_jarvis.paper_citations import Entry, format, proposals, scan, suggest
 from tihulu_jarvis.voice.m1 import Hold
 
 SOURCE = (
@@ -130,3 +130,32 @@ class BoundaryTests(unittest.TestCase):
         for forbidden in ("fetch", "search", "download", "lookup", "ask"):
             self.assertNotIn(forbidden, public,
                              "no remote lookup may appear here: %s" % forbidden)
+
+class ProposalsTests(unittest.TestCase):
+    SOURCE_TEXT = (
+        "We find that the orbit solution matches the two independent circular oracles.\n"
+        "The survey covers 42 deg of sky per visit.\n"
+    )
+
+    def test_a_match_comes_with_its_formatted_citation(self):
+        found = proposals(self.SOURCE_TEXT, [ENTRY, OTHER])
+        matched = [p for p in found if p["citations"]]
+        self.assertEqual(len(matched), 1)
+        self.assertEqual(matched[0]["citations"][0]["key"], "smith2020")
+        self.assertEqual(matched[0]["citations"][0]["citation"], "(Smith 2020)")
+
+    def test_the_requested_style_carries_through(self):
+        found = proposals(self.SOURCE_TEXT, [ENTRY, OTHER], "plain")
+        matched = [p for p in found if p["citations"]]
+        self.assertIn("Circular orbit verification", matched[0]["citations"][0]["citation"])
+
+    def test_an_unmatched_claim_stays_empty_not_invented(self):
+        found = proposals(self.SOURCE_TEXT, [OTHER])
+        self.assertTrue(found)
+        for proposal in found:
+            self.assertEqual(proposal["citations"], [])
+            self.assertTrue(proposal["sentence"].strip())
+
+    def test_an_unknown_style_is_refused(self):
+        with self.assertRaisesRegex(Hold, "citation_unknown_style"):
+            proposals(self.SOURCE_TEXT, [ENTRY], "apa")
