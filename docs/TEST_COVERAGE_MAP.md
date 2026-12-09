@@ -30,11 +30,11 @@ Nothing on this host was installed or run as the installed application
 | 5 — Repetition and explanation | VAR | analysis_controller, analysis_export, analysis_intent, analysis_ui |
 | 6 — Paper Studio | PARTIAL | manuscript_preview, manuscript_ui, paper_evidence_ui |
 | 7 — Writer-side attachment | NOT BUILT | (no module; owner decision open) |
-| 8 — Engine Foundry | NOT BUILT | (catalog/run contracts not yet implemented) |
+| 8 — Engine Foundry | CONTRACT LANDED | engine_contract (catalog + pins; never runs) |
 | 9 — Market | PARTIAL | market, catalog_sources, catalog_fetch, transfer_http |
-| 10 — Observatory and Data Lab | NOT BUILT | (archive/notebook work packages open) |
-| 11 — Compute: SSH/HPC + storage | NOT BUILT | (transfer_http is the narrow download path only) |
-| 12 — Agent Workshop | PARTIAL | agents, tasks (workshop UX and MCP registry open) |
+| 10 — Observatory and Data Lab | CONTRACT LANDED | observatory (six-stage plan; executes nothing) |
+| 11 — Compute: SSH/HPC + storage | CONTRACT LANDED | hpc_job (submission is not acceptance) |
+| 12 — Agent Workshop | PARTIAL | agents, tasks, mcp_registry (discovery ≠ authorization) |
 | Desktop adapter (GTK) | PARTIAL | desktop, analysis_ui, chat_files, manuscript_ui, orbit_card, paper_evidence_ui, temperature_table |
 
 ## Per-module test coverage
@@ -90,6 +90,10 @@ cannot be collected on this host.
 | transcript | test_audio_capture_deadline, test_audio_grants, test_audio_stage_deadline, test_session_audio, test_transcript, test_desktop, test_fits_review | measured (root) |
 | transfer_http | test_market, test_transfer_http | measured (root) |
 | usage | test_conflict_check, test_market, test_usage, test_desktop | measured (root) |
+| engine_contract | test_engine_contract | measured (root) |
+| observatory | test_observatory | measured (root) |
+| hpc_job | test_hpc_job | measured (root) |
+| mcp_registry | test_mcp_registry | measured (root) |
 | voice/audio | test_audio_capture_deadline, test_audio_grants, test_audio_resources, test_audio_stage_deadline, test_cancellation, test_local_actions, test_preflight, test_r1_consolidated_security, test_session_audio, test_desktop | measured (root); physical microphone open |
 | voice/jan | test_analysis_intent, test_attachment_turn, test_contracts, test_disclosure, test_jan, test_jan_effect_deadline, test_market, test_profiles, test_routing, test_routing_table, test_desktop, test_fits_review, test_orbit_card | measured (root) |
 | voice/m1 | 50 test modules (conversation core) | measured (root) |
@@ -104,6 +108,7 @@ cannot be collected on this host.
 - `temperature_table` is now covered by `tests/test_temperature_table.py`
   (host-measured against a recording Gtk stand-in; the real GTK adapter
   remains CI-measured).
-- Layers 7, 8, 10, 11 and the workshop half of 12 have no modules yet; their
-  task contracts live in the delivery roadmap and the turn-level plan, not
-  here.
+- Layers 8, 10, 11 and the tool half of 12 now have first contract units
+  (engine_contract, observatory, hpc_job, mcp_registry) that plan or pin but
+  never execute; their adapters and gates follow in the roadmap's order.
+- Layer 7 (writer-side attachment) remains deliberate closed-scenario only.
