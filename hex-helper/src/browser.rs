@@ -99,7 +99,7 @@ pub fn host() -> Result<()> {
             .unwrap_or_else(|e| json!({"error":plain(&e.to_string(),350)}));
         reply["id"] = json!(v.n("id"));
         send(&reply)?;
-        if let Some(session) = &decoder {
+        if let Some(session) = &mut decoder {
             session.enqueue(&reply)?
         }
     }

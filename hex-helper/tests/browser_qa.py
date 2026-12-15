@@ -48,7 +48,7 @@ PORT = """()=>{
    return value
  };
  window.send=(op,lead=0)=>new Promise(resolve=>window.listener(
-   {channel:'hex-captions',op,lead,speech:"hex",sourceLanguage:"auto",targets:["en","tr"],keep:true},
+   {channel:'hex-captions',op,lead,speech:lead===10?"smart":"hex",sourceLanguage:"auto",targets:lead===10?["en"]:["en","tr"],keep:true},
    {id:"test"},resolve));
 }"""
 
@@ -86,6 +86,19 @@ for line in sys.stdin:
     stub = home / "hex"
     stub.write_text('#!/bin/sh\necho "This is an example of a sentence spoken by a person in the English language."\n')
     stub.chmod(0o700)
+    # No TR -> EN text worker. Require the speech translator to do a second pass.
+    (rt/"ggml-small.bin").write_bytes(b"lmgg"+b"A"*1048576)
+    cli=rt/"whisper-runtime/build/bin/whisper-cli"
+    cli.parent.mkdir(parents=True)
+    cli.write_text("""#!/usr/bin/env python3
+import sys,pathlib
+a=sys.argv
+translation="--translate" in a
+assert a[a.index("-l")+1]==("tr" if translation else "auto")
+print("auto-detected language: tr",file=sys.stderr)
+pathlib.Path(a[a.index("-of")+1]+".txt").write_text("Good morning" if translation else "Günaydın")
+""")
+    cli.chmod(0o700)
 
 
 def check(url, host):
@@ -98,6 +111,8 @@ def check(url, host):
     def rpc(data):
         if data['op'] == "pcm":
             samples.append(max(array.array("h", base64.b64decode(data["data"]))))
+        if data['op']=="save" and any("Günaydın" in r["text"] for r in data["cues"]):
+            assert any("Günaydın" in r["text"] and "Good morning" in r["text"] for r in data["cues"])
         payload = json.dumps(data).encode()
         host.stdin.write(struct.pack("=I", len(payload)) + payload)
         host.stdin.flush()
@@ -114,7 +129,7 @@ def check(url, host):
         page.set_default_timeout(16000)
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.expose_function("rpc", rpc)
-        for lead in (6, 0):
+        for lead in (6, 0, 10):
             page.goto(url)
             page.wait_for_function("document.querySelector('video').readyState>=2")
             page.evaluate(PORT)
@@ -126,11 +141,16 @@ def check(url, host):
                 page.wait_for_function("clip.muted && clip.currentTime>1")
                 assert page.evaluate("replay().paused && replay().hidden")
                 page.wait_for_function("!replay().paused && !replay().hidden && replay().currentTime>0.15")
-                assert 5.3 < page.evaluate("clip.currentTime-replay().currentTime") < 9
-            page.wait_for_function("root.textContent.includes('Türkçe altyazı')")
-            assert page.evaluate('send("status")')["language"] == "en"
+                assert lead - .7 < page.evaluate("clip.currentTime-replay().currentTime") < lead + 3
+            if lead==10:
+                page.wait_for_function("root.textContent.includes('Günaydın') && root.textContent.includes('Good morning')")
+                status=page.evaluate('send("status")')
+                assert status["language"]=="tr" and "Whisper → EN" in status["message"],status
+            else:
+                page.wait_for_function("root.textContent.includes('Türkçe altyazı')")
+                assert page.evaluate('send("status")')["language"] == "en"
             assert max(samples) > 500
-            if lead:
+            if lead==6:
                 page.evaluate("clip.pause()")
                 page.wait_for_function("replay().paused")
                 page.evaluate("clip.play()")
@@ -167,7 +187,7 @@ def main():
         try:
             check(f"http://127.0.0.1:{server.server_port}/", host)
             items = json.loads(sp.check_output([BIN, "list"], env=env))
-            assert len(items) == 2 and not any(i["shared"] for i in items)
+            assert len(items) == 3 and not any(i["shared"] for i in items)
         finally:
             host.stdin.close()
             host.wait(timeout=10)

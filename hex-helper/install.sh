@@ -42,7 +42,7 @@ if [[ -z "$exe" ]]; then
    exe="$target/release/hex-helper"
  fi
 fi
-[[ "$("$exe" --version)" == "0.5.1" ]] || { echo 'Expected Hex Helper Rust 0.5.1'; exit 1; }
+[[ "$("$exe" --version)" == "0.5.2" ]] || { echo 'Expected Hex Helper Rust 0.5.2'; exit 1; }
 version=$(mktemp -d "$base/versions/rust-XXXXXXXX")
 install -m 755 "$exe" "$version/hex-helper"
 cp README.md ui/icon.svg "$version/"
@@ -98,10 +98,10 @@ if [[ -z "${HEX_HELPER_NO_HOSTS:-}" ]]; then
  "$bin" browser-repair --no-start
 fi
 command -v update-desktop-database >/dev/null && update-desktop-database "$data/applications" >/dev/null 2>&1 || :
-echo "Installed Hex Helper Rust 0.5.1 • $bin"
+echo "Installed Hex Helper Rust 0.5.2 • $bin"
 echo "Optional browser add-ons are ready in $browser"
 if ! command -v parec >/dev/null && ! command -v pw-record >/dev/null; then echo 'Audio capture needs pulseaudio-utils or pipewire-bin.'; fi
-if active=$("$bin" status 2>/dev/null) && [[ $active != *'"version":"0.5.1"'* ]]; then
+if active=$("$bin" status 2>/dev/null) && [[ $active != *'"version":"0.5.2"'* ]]; then
  echo "An older Hex Helper is still running. Save, quit the engine, then reopen Hex Helper."
  exit 0
 fi

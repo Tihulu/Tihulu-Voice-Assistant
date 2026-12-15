@@ -187,7 +187,7 @@ impl Link {
                 if stop.load(SeqCst) || out.send(&answer).is_err() {
                     break;
                 }
-                if let Some(session) = &decoder {
+                if let Some(session) = &mut decoder {
                     if session.enqueue(&answer).is_err() {
                         break;
                     }

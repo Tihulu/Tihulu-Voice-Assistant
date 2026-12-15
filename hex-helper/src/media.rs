@@ -71,7 +71,7 @@ pub(crate) fn runtime() -> PathBuf {
 fn cuda_root() -> PathBuf {
     runtime().join("cuda-faster-whisper")
 }
-pub(crate) fn package() -> Option<PathBuf> {
+fn packages() -> impl Iterator<Item = PathBuf> {
     let mut paths: Vec<PathBuf> = env::var_os("TIHULU_MEDIA_PACKAGE")
         .map(PathBuf::from)
         .into_iter()
@@ -85,6 +85,7 @@ pub(crate) fn package() -> Option<PathBuf> {
         ".local/opt/tihulu-media-center/current",
     ] {
         for sub in [
+            "py",
             "source/installed-package",
             "installed-package",
             "app",
@@ -103,7 +104,13 @@ pub(crate) fn package() -> Option<PathBuf> {
         ]
         .map(PathBuf::from),
     );
-    paths.into_iter().find(|p| {
+    paths.into_iter()
+}
+pub(crate) fn translation_package() -> Option<PathBuf> {
+    packages().find(|p| p.join("tv_center/translation_worker.py").is_file())
+}
+pub(crate) fn package() -> Option<PathBuf> {
+    packages().find(|p| {
         p.join("tv_center/cuda_faster_whisper.py").is_file()
             && p.join("textcenter/compute.py").is_file()
     })
@@ -241,9 +248,13 @@ pub fn inventory() -> V {
         models.push(json!({"id":faster,"name":"Faster-Whisper Large v3 Turbo · CUDA","cpu":false,"gpu":cuda,"kind":"ct2"}))
     }
     for path in files {
-        models.push(json!({"id":path,"name":path.file_name().unwrap().to_string_lossy(),"cpu":cpu,"gpu":gpu,"kind":"ggml"}))
+        let name = path.file_name().unwrap().to_string_lossy().to_lowercase();
+        let english = !(name.contains(".en.") || name.contains(".en-") || name.contains("turbo"));
+        models.push(json!({"id":path,"english":english,"name":path.file_name().unwrap().to_string_lossy(),"cpu":cpu,"gpu":gpu,"kind":"ggml"}))
     }
-    json!({"models":models,"root":dir,"whisperCPU":cpu,"whisperCUDA":gpu,"cudaWorker":cuda,"package":package(),"translation":crate::subtitles::installed(&dir)})
+    let mut translation = crate::subtitles::installed(&dir);
+    translation["whisperEnglish"] = json!((cpu || gpu) && models.iter().any(|m| m.yes("english")));
+    json!({"models":models,"root":dir,"whisperCPU":cpu,"whisperCUDA":gpu,"cudaWorker":cuda,"package":package(),"translation":translation})
 }
 struct Worker {
     proc: Managed,
@@ -293,7 +304,7 @@ impl Worker {
 }
 enum Runner {
     Hex,
-    Whisper(PathBuf, PathBuf, bool),
+    Whisper(WhisperCli),
     Cuda(Worker),
 }
 pub struct Decoder {
@@ -308,7 +319,96 @@ impl Drop for Temp {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+pub(crate) fn selected_model<'a>(cfg: &V, inv: &'a V) -> Option<&'a V> {
+    let pick = cfg.s("mediaModel");
+    let pref = cfg.s("compute");
+    let allowed = |m: &&V| {
+        (pick.is_empty() || m["id"] == pick)
+            && match pref {
+                "cpu" => m.yes("cpu"),
+                "gpu" => m.yes("gpu"),
+                _ => m.yes("cpu") || m.yes("gpu"),
+            }
+    };
+    let ms = inv["models"].rows();
+    ms.iter()
+        .filter(allowed)
+        .find(|m| m.yes("gpu") && pref != "cpu")
+        .or_else(|| ms.iter().find(allowed))
+}
+#[derive(Clone)]
+pub(crate) struct WhisperCli {
+    exe: PathBuf,
+    model: PathBuf,
+    gpu: bool,
+    english: bool,
+}
+impl WhisperCli {
+    fn run(
+        &self,
+        pcm: &[u8],
+        lang: &str,
+        translate: bool,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<(String, String)> {
+        let dir = Temp::audio(pcm)?;
+        let mut c = Command::new(&self.exe);
+        c.arg("-m")
+            .arg(&self.model)
+            .arg("-f")
+            .arg(dir.0.join("mic.wav"))
+            .args(["-l", lang, "-nt", "-otxt", "-of"])
+            .arg(dir.0.join("out"));
+        if !self.gpu {
+            c.arg("-ng");
+        }
+        if translate {
+            ensure!(
+                self.english,
+                "Use a multilingual Whisper model for translation"
+            );
+            c.arg("--translate");
+        }
+        let (code, _, err) = command(&mut c, 150, cancel)?;
+        ensure!(code == 0, "whisper.cpp failed. {}", plain(&err, 250));
+        if self.gpu {
+            ensure!(
+                !err.contains("no GPU found") && !err.contains("no CUDA-capable device"),
+                "CUDA unavailable"
+            )
+        }
+        Ok((
+            fs::read_to_string(dir.0.join("out.txt"))?.trim().to_owned(),
+            err,
+        ))
+    }
+    pub(crate) fn to_english(&self, pcm: &[u8], lang: &str, cancel: &AtomicBool) -> Result<String> {
+        let (text, err) = self.run(pcm, lang, true, Some(cancel))?;
+        ensure!(
+            !text.is_empty() && !err.contains("not multilingual"),
+            "English translation unavailable"
+        );
+        Ok(plain(&text, 1200))
+    }
+}
+impl Temp {
+    fn audio(pcm: &[u8]) -> Result<Self> {
+        let path = PathBuf::from("/dev/shm").join(format!("hex-helper-{}", hex_id(16)));
+        // Only register for cleanup after creating a fresh, private directory.
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(&path)?;
+        let dir = Self(path);
+        wav(File::create(dir.0.join("mic.wav"))?, pcm)?;
+        Ok(dir)
+    }
+}
 impl Decoder {
+    pub(crate) fn english_pass(&self) -> Option<&WhisperCli> {
+        match &self.runner {
+            Runner::Whisper(cli) if cli.english => Some(cli),
+            _ => None,
+        }
+    }
     pub fn new(cfg: &V) -> Result<Self> {
         if cfg["speech"] != "media" {
             require_hex()?;
@@ -324,28 +424,21 @@ impl Decoder {
             });
         }
         let inv = inventory();
-        let pick = cfg.s("mediaModel");
         let pref = cfg.s("compute");
-        let allowed = |m: &&V| {
-            (pick.is_empty() || m["id"] == pick)
-                && match pref {
-                    "cpu" => m.yes("cpu"),
-                    "gpu" => m.yes("gpu"),
-                    _ => m.yes("cpu") || m.yes("gpu"),
-                }
-        };
-        let ms = inv["models"].rows();
-        let m=ms.iter().filter(allowed).find(|m|m.yes("gpu")&&pref!="cpu").or_else(||ms.iter().find(allowed)).context("No compatible Media Center runtime and model. Check GPU/CPU choice and model folders.")?;
+        let m = selected_model(cfg, &inv).context(
+            "No compatible Media Center runtime and model. Check GPU/CPU choice and model folders.",
+        )?;
         let use_gpu = pref != "cpu" && m.yes("gpu");
         let path = PathBuf::from(m.req("id")?);
         let runner = if m["kind"] == "ct2" {
             Runner::Cuda(Worker::start(path)?)
         } else {
-            Runner::Whisper(
-                whisper(use_gpu).context("whisper-cli missing")?,
-                path,
-                use_gpu,
-            )
+            Runner::Whisper(WhisperCli {
+                exe: whisper(use_gpu).context("whisper-cli missing")?,
+                model: path,
+                gpu: use_gpu,
+                english: m.yes("english"),
+            })
         };
         Ok(Self {
             runner,
@@ -375,31 +468,13 @@ impl Decoder {
             }
             return Ok(answer.s("text").to_owned());
         }
-        let dir = Temp(PathBuf::from("/dev/shm").join(format!("hex-helper-{}", hex_id(16))));
-        fs::create_dir(&dir.0)?;
-        let file = dir.0.join("mic.wav");
-        wav(File::create(&file)?, pcm)?;
         match &self.runner {
-            Runner::Hex => transcribe(&file, &self.cfg, None),
-            Runner::Whisper(exe, model, gpu) => {
-                let mut c = Command::new(exe);
-                c.arg("-m")
-                    .arg(model)
-                    .arg("-f")
-                    .arg(&file)
-                    .args(["-l", lang, "-nt", "-otxt", "-of"])
-                    .arg(dir.0.join("out"));
-                if !gpu {
-                    c.arg("-ng");
-                }
-                let (code, _, err) = command(&mut c, 150, None)?;
-                ensure!(code == 0, "whisper.cpp failed. {}", plain(&err, 250));
-                if *gpu {
-                    ensure!(
-                        !err.contains("no GPU found") && !err.contains("no CUDA-capable device"),
-                        "CUDA unavailable"
-                    )
-                }
+            Runner::Hex => {
+                let dir = Temp::audio(pcm)?;
+                transcribe(&dir.0.join("mic.wav"), &self.cfg, None)
+            }
+            Runner::Whisper(cli) => {
+                let (text, err) = cli.run(pcm, lang, false, None)?;
                 if lang == "auto" {
                     self.detected = regex::Regex::new(
                         r"(?i)auto[- ]detected language\s*[:=]\s*([a-z]{2,3})\b",
@@ -407,7 +482,7 @@ impl Decoder {
                     .captures(&err)
                     .map(|c| c[1].to_lowercase());
                 }
-                Ok(fs::read_to_string(dir.0.join("out.txt"))?.trim().to_owned())
+                Ok(text)
             }
             _ => unreachable!(),
         }

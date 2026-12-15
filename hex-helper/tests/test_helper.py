@@ -311,7 +311,7 @@ class Suite(unittest.TestCase):
         for _ in range(2):
             sp.run(["bash",str(ROOT/"install.sh")],check=True,env=self.env,stdout=sp.DEVNULL)
         app=self.root/".local/bin/hex-helper"
-        self.assertEqual(sp.check_output([str(app),"--version"],env=self.env,text=True).strip(),"0.5.1")
+        self.assertEqual(sp.check_output([str(app),"--version"],env=self.env,text=True).strip(),"0.5.2")
         desktop=self.root/"data/applications/io.github.Tihulu.HexHelper.desktop"
         self.assertIn(str(app),desktop.read_text())
         self.assertTrue((self.root/"data/jarvis/hex-helper/current/hex-helper").is_file())
@@ -582,7 +582,7 @@ class Suite(unittest.TestCase):
         pcm=base64.b64encode(b"\x20\x10"*3200).decode()
         hello,bad,small,voice,done=self.native(dict(op="hello"),dict(op="list"),dict(op="pcm",data="AQ=="),
             dict(op="pcm",data=pcm),dict(op="close"))
-        self.assertEqual(hello["version"],"0.5.1")
+        self.assertEqual(hello["version"],"0.5.2")
         self.assertNotIn("token",hello)
         self.assertIn("error",bad)
         self.assertIn("error",small)
@@ -622,7 +622,7 @@ class Suite(unittest.TestCase):
         self.assertIn("error",excess)
 
     def test_streaming_media_center_translation(self):
-        import base64,struct,select
+        import base64
         # Simulate the independently installed Media Center service, not a network model.
         rt=self.root/".local/share/tihulu-tv-center"
         runtime=rt/"ai-runtime"
@@ -645,15 +645,7 @@ for i,line in enumerate(sys.stdin):
  print(json.dumps({"translated":"Merhaba "+str(i)}),flush=True)
 """)
         exe.chmod(0o700)
-        host=sp.Popen([*self.cli,"native"],stdin=sp.PIPE,stdout=sp.PIPE,env=self.env,bufsize=0)
-        def write(**v):
-            data=json.dumps(v).encode()
-            host.stdin.write(struct.pack("=I",len(data))+data)
-        def read():
-            self.assertTrue(select.select([host.stdout],[],[],5)[0],"Native message missing")
-            size,=struct.unpack("=I",host.stdout.read(4))
-            return json.loads(host.stdout.read(size))
-        try:
+        with self.live_native() as (write,read):
             write(op="hello",id=1)
             self.assertEqual(read()["translation"]["pairs"],["en-tr"])
             write(op="start",id=2,speech="hex",sourceLanguage="en",targets=["tr","en","de"])
@@ -663,15 +655,138 @@ for i,line in enumerate(sys.stdin):
                 raw=read()
                 self.assertIn("Mikrofon",raw["text"])
                 self.assertTrue(raw["translating"])
-                self.assertEqual(read(),dict(id=i,event="translation",text="Merhaba "+str(i-3),target="tr"))
-                self.assertEqual(read(),dict(id=i,event="translation",done=True,missing=["de"]))
+                self.assertEqual(read(),dict(id=i,event="translation",text="Merhaba "+str(i-3),target="tr",engine="argos"))
+                self.assertEqual(read(),dict(id=i,event="translation",done=True,missing=["de"],issues={"de":"missing_pair"}))
             write(op="close",id=5)
             self.assertTrue(read()["closed"])
+
+    @contextmanager
+    def live_native(self):
+        import struct,select
+        host=sp.Popen([*self.cli,"native"],stdin=sp.PIPE,stdout=sp.PIPE,env=self.env,bufsize=0)
+        def write(**v):
+            data=json.dumps(v).encode()
+            host.stdin.write(struct.pack("=I",len(data))+data)
+        def read():
+            self.assertTrue(select.select([host.stdout],[],[],5)[0],"Native message missing")
+            size,=struct.unpack("=I",host.stdout.read(4))
+            return json.loads(host.stdout.read(size))
+        try:
+            yield write,read
         finally:
             host.stdin.close()
             host.wait(timeout=10)
             host.stdout.close()
 
+
+    def whisper_fixture(self,name="ggml-small.bin"):
+        import base64
+        root=self.root/".local/share/tihulu-tv-center"
+        m=root/"models"/name
+        m.parent.mkdir(parents=True,exist_ok=True)
+        m.write_bytes(b"lmgg"+b"\x00"*1048576)
+        exe=root/"whisper-runtime/build/bin/whisper-cli"
+        exe.parent.mkdir(parents=True,exist_ok=True)
+        exe.write_text(r"""#!/usr/bin/env python3
+import sys,pathlib,wave
+args=sys.argv
+lang=args[args.index("-l")+1]
+assert "-ng" in args
+with wave.open(args[args.index("-f")+1]) as wav:
+    assert wav.readframes(50000)==b"\x1a\x02"*32000
+translate="--translate" in args
+with (pathlib.Path.home()/"calls").open("a") as out:
+    print(lang,"en" if translate else "raw",file=out)
+if translate:
+    assert lang=="tr" and args[args.index("-m")+1].endswith("ggml-small.bin")
+    if (pathlib.Path.home()/"fail").exists():
+        sys.exit("PRIVATE EXCEPTION")
+else:
+    print("whisper_full_with_state: auto-detected language: tr (p = 0.96)",file=sys.stderr)
+pathlib.Path(args[args.index("-of")+1]+".txt").write_text("Good morning" if translate else "Günaydın")
+""")
+        exe.chmod(0o700)
+        return base64.b64encode(b"\x1a\x02"*32000).decode()
+
+    def test_whisper_audio_english_and_partial_translation(self):
+        pcm=self.whisper_fixture()
+        with self.live_native() as (write,read):
+            write(op="hello",id=1)
+            found=read()["translation"]
+            self.assertTrue(found["whisperEnglish"])
+            self.assertFalse(found["worker"])
+            write(op="start",id=2,speech="smart",sourceLanguage="auto",targets=["en","de"])
+            self.assertIn("ggml-small.bin · CPU",read()["backend"])
+            write(op="pcm",id=3,data=pcm)
+            raw=read()
+            self.assertEqual((raw["language"],raw["text"]),("tr","Günaydın"))
+            self.assertNotIn("audio",raw)
+            self.assertEqual(read(),dict(id=3,event="translation",target="en",engine="whisper",text="Good morning"))
+            self.assertEqual(read()["issues"],{"de":"need_target_model"})
+            (self.root/"fail").touch()
+            write(op="start",id=4,speech="media",sourceLanguage="tr",translator="whisper",targets=["en"])
+            self.assertIn("CPU",read()["backend"])
+            write(op="pcm",id=5,data=pcm)
+            self.assertEqual(read()["text"],"Günaydın")
+            failed=read()
+            self.assertNotIn("PRIVATE",str(failed))
+            self.assertEqual(failed["issues"],{"en":"whisper_failed"})
+            write(op="start",id=6,speech="media",translator="madlad",targets=["en"])
+            read()
+            write(op="pcm",id=7,data=pcm)
+            self.assertTrue(read()["translating"])
+            self.assertEqual(read()["issues"],{"en":"no_worker"})
+        self.assertEqual((self.root/"calls").read_text().splitlines(),
+                         ["auto raw","tr en","tr raw","tr en","auto raw"])
+
+    def test_stable_worker_english_pivot(self):
+        pcm=self.whisper_fixture()
+        stable=self.root/".local/opt/tihulu-media-stable"
+        pkg=stable/"current/py/tv_center"
+        pkg.mkdir(parents=True)
+        (pkg/"translation_worker.py").touch()
+        # A CPU-only translation installation and Argos in the isolated preview HOME.
+        preview=stable/"preview-home/.local/share"
+        rt=preview/"tihulu-tv-center/ai-runtime"
+        (rt/"bin").mkdir(parents=True)
+        for marker in (".tihulu-owned-ai-runtime",".tihulu-argos-ready"):
+            (rt/marker).touch()
+        pair=preview/"argos-translate/packages/translate-en_de"
+        pair.mkdir(parents=True)
+        (pair/"metadata.json").write_text('{"from_code":"en","to_code":"de"}')
+        exe=rt/"bin/python3"
+        exe.write_text("""#!/usr/bin/env python3
+import os,json,sys
+assert os.environ["PYTHONPATH"].endswith("current/py")
+assert os.environ["HOME"].endswith("/preview-home")
+assert os.environ["ARGOS_PACKAGES_DIR"].endswith("/preview-home/.local/share/argos-translate/packages")
+assert sys.argv[-1]=="--serve-argos"
+for line in sys.stdin:
+    assert json.loads(line)==dict(source="en",target="de",text="Good morning")
+    print(json.dumps({"translated":"Guten Morgen"}),flush=True)
+""")
+        exe.chmod(0o700)
+        with self.live_native() as (write,read):
+            write(op="hello",id=1)
+            info=read()
+            self.assertNotIn(str(self.root),str(info))
+            self.assertTrue(info["translation"]["worker"])
+            self.assertEqual(info["translation"]["pairs"],["en-de"])
+            write(op="start",id=2,speech="media",sourceLanguage="tr",targets=["de","tr","en"])
+            self.assertIn("Media Center",read()["backend"])
+            write(op="pcm",id=3,data=pcm)
+            self.assertEqual(read()["text"],"Günaydın")
+            self.assertEqual(read(),dict(id=3,event="translation",target="de",engine="whisper_argos",text="Guten Morgen"))
+            self.assertEqual(read()["text"],"Good morning")
+            self.assertEqual(read()["missing"],[])
+        self.assertEqual((self.root/"calls").read_text().splitlines(),["tr raw","tr en"])
+
+    def test_whisper_no_translation_for_turbo_or_english_only(self):
+        for name in ("ggml-small.en.bin","ggml-small.en-q5_1.bin","ggml-large-v3-turbo.bin"):
+            self.whisper_fixture(name)
+            info,=self.native(dict(op="hello"))
+            self.assertFalse(info["translation"]["whisperEnglish"])
+        self.assertFalse((self.root/"calls").exists())
 
     def test_media_center_ggml(self):
         import base64

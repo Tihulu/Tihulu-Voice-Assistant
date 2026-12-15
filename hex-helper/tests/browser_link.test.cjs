@@ -124,6 +124,27 @@ async function main(){
  stream.send({op:"pcm",id:2,data:Buffer.alloc(96000,1).toString("base64")});
  assert.equal((await stream.read(2)).language,"en");stream.close();
  console.log("PASS Flatpak path, independent link, no nativeMessaging, speech and stop");
+ // Exercise the same Flatpak desktop transport with only a multilingual
+ // ggml speech model, no Media Center translation package and no Jan server.
+ const rt=path.join(env.XDG_DATA_HOME,"tihulu-tv-center");
+ const cli=path.join(rt,"whisper-runtime/build/bin/whisper-cli");
+ fs.mkdirSync(path.dirname(cli),{recursive:true});
+ fs.writeFileSync(path.join(rt,"ggml-small.bin"),Buffer.concat([Buffer.from("lmgg"),Buffer.alloc(1048576)]));
+ fs.writeFileSync(cli,'#!/usr/bin/env python3\nimport pathlib,sys\na=sys.argv\ntr="--translate" in a\nassert "-ng" in a and a[a.index("-l")+1]==("tr" if tr else "auto")\nprint("auto-detected language: tr",file=sys.stderr)\npathlib.Path(a[a.index("-of")+1]+".txt").write_text("Good morning" if tr else "Günaydın")\n',{mode:0o700});
+ const features=(await frame.HexTransport.probe()).info.translation;
+ assert.ok(features.whisperEnglish&&!features.worker);
+ const captions=channel(ffRuntime);
+ captions.send({op:"start",id:10,speech:"smart",sourceLanguage:"auto",targets:["en","de"],translator:"offline"});
+ assert.match((await captions.read(10)).backend,/ggml-small.bin · CPU/);
+ captions.send({op:"pcm",id:11,data:Buffer.alloc(96000,1).toString("base64")});
+ const raw=await captions.read(11);
+ assert.equal(raw.language,"tr");assert.equal(raw.text,"Günaydın");
+ const en=await captions.read(11,"translation");
+ assert.equal(en.engine,"whisper");assert.equal(en.target,"en");assert.equal(en.text,"Good morning");
+ const status=await captions.read(11,"translation");
+ assert.ok(status.done&&status.missing.join(",")==="de"&&status.issues.de==="need_target_model");
+ captions.close();
+ console.log("PASS Flatpak automatic Turkish, Whisper English, separate missing DE diagnosis");
  const wrapper=path.join(env.XDG_DATA_HOME,"jarvis/hex-helper/native-host");
  fs.unlinkSync(wrapper);fs.writeFileSync(standard,'{"description":"not ours"}');
  run(bin,"browser-repair","--no-start");

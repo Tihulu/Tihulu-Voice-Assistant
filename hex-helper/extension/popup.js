@@ -37,23 +37,55 @@ function models(){
  }
  const found=info?.translation||{};
  const installed=["argos","nllb","madlad"].filter(k=>found[k]);
- const available=opt.translator==="offline"?installed.length:opt.translator==="local"?info?.localModel:found[opt.translator];
+ const auto=opt.translator==="offline", direct=opt.translator==="whisper";
+ const speech=opt.speech==="desktop"?info.speech:opt.speech;
+ const whisper=found.whisperEnglish&&(speech==="smart"||speech==="media");
  const names={argos:"Argos",nllb:"NLLB",madlad:"MADLAD"};
- const describe=installed.map(k=>names[k]).join(" · ");
- $("models").textContent=info?[info.hex?"Hex":"",info.media?"Media Center":"",describe].filter(Boolean).join("  ·  ")||t("Load a speech model in Hex or Media Center.","Hex veya Media Center’da bir ses modeli yükle."):t("Checking local models…","Yerel modeller kontrol ediliyor…");
+ const summary=[info.hex?"Hex":"",info.media?"Media Center":"",whisper?"Whisper → EN":"",...installed.map(k=>names[k])];
+ $("models").textContent=summary.filter(Boolean).join("  ·  ")||t("Load a speech model in Hex or Media Center.","Hex veya Media Center’da bir ses modeli yükle.");
  $("models").title=$("models").textContent+(found.pairs?.length?"\nArgos · "+found.pairs.join(", "):"");
- $("hint").classList.toggle("alert",!available||opt.translator==="local");
- $("hint").textContent=opt.translator==="local"?
-  info?.localModel?t("Sends subtitle text to your desktop model. Its server may forward data.","Metin masaüstü modeline gönderilir. Sunucu verileri iletebilir."):t("Choose a local model and port in Hex Helper first.","Önce Hex Helper’da yerel modeli ve portu seç."):
-  !available?t("No matching translator found. Original captions will stay visible.","Uygun çeviri modeli bulunamadı. Özgün metin gösterilecek."):
-  opt.translator==="argos"||describe==="Argos"?("Argos · "+found.pairs.join(", ")):
-  t("If a translation is late or unavailable, the original stays visible.","Çeviri gecikirse veya yapılamazsa özgün metin görünür.")
+ const hint=(text,alert=false)=>{
+  $("hint").classList.toggle("alert",alert);
+  $("hint").textContent=text
+ };
+ const source=opt.sourceLanguage;
+ const need=opt.targets.filter(to=>to!==source);
+ if(!need.length)return hint(t("The original already matches the target.","Özgün metin zaten hedef dilde."));
+ if(opt.translator==="local")return hint(info.localModel?
+  t("Sends subtitle text to your desktop model. Its server may forward data.","Metin masaüstü modeline gönderilir. Sunucu verileri iletebilir."):
+  t("Choose a local model and port in Hex Helper first.","Önce Hex Helper’da yerel modeli ve portu seç."),true);
+ if(found.whisperEnglish===undefined&&info.version)return hint(t("Restart the updated Hex Helper, then reconnect.","Güncellenen Hex Helper’ı yeniden başlatıp bağlan."),true);
+ if(direct&&!whisper)return hint(t("Select Media Center and a multilingual Whisper model such as ggml-small.bin.","Media Center ve ggml-small.bin gibi çok dilli bir Whisper modeli seç."),true);
+ const multi=auto?(found.nllb||found.madlad):found[opt.translator]&&["nllb","madlad"].includes(opt.translator);
+ const pairs=found.pairs||[];
+ const pair=(a,b)=>pairs.includes(a+"-"+b);
+ const argos=(auto||opt.translator==="argos")&&found.argos;
+ const viaText=to=>multi||argos&&(source==="auto"?pairs.some(p=>p.endsWith("-"+to)):pair(source,to)||pair(source,"en")&&pair("en",to));
+ const viaAudio=to=>whisper&&(auto||direct)&&(to==="en"||auto&&argos&&pair("en",to));
+ const missing=need.filter(to=>!viaText(to)&&!viaAudio(to));
+ const codes=missing.join(", ").toUpperCase();
+ if(missing.length){
+  if(direct)return hint(t("Whisper translates to English only. Select Automatic for ","Whisper yalnızca İngilizceye çevirir. Otomatik seç · ")+codes,true);
+  if(!auto&&missing.includes("en")&&whisper)return hint(t("Switch to Whisper → English to use your speech model.","Ses modelini kullanmak için Whisper → İngilizce seç."),true);
+  if(!auto&&!found[opt.translator])return hint(names[opt.translator]+t(" is unavailable. Try Automatic."," kullanılamıyor. Otomatik seç."),true);
+  const en=need.includes("en")&&viaAudio("en")?t("Whisper → EN ready. ","Whisper → EN hazır. "):"";
+  if(whisper&&auto&&missing.every(to=>to!=="en")){
+   const routes=missing.map(to=>"EN → "+to.toUpperCase()).join(", ");
+   return hint(en+t("Add an Argos pair in Media Center or use NLLB · ","Media Center’da Argos dil çifti ekle veya NLLB kullan · ")+routes,true)
+  }
+  if(found.package===false)return hint(t("Media Center translation worker missing · ","Media Center çeviri bileşeni bulunamadı · ")+codes,true);
+  if(found.runtime===false)return hint(t("Install the Media Center AI runtime for ","Media Center yapay zekâ ortamını kur · ")+codes,true);
+  return hint(t("Install a translation model in Media Center for ","Media Center’da çeviri modeli kur · ")+codes,true)
+ }
+ if(need.some(to=>!viaText(to)&&viaAudio(to)))return hint(t("Whisper translates audio locally to English. Try 10 s if captions lag.","Whisper sesi cihazında İngilizceye çevirir. Gecikirse 10 sn dene."));
+ if(argos&&!multi)return hint("Argos · "+pairs.slice(0,6).join(", ")+(pairs.length>6?"…":""));
+ hint(t("If a translation is late, the original stays visible.","Çeviri gecikirse özgün metin görünür."))
 }
 function draw(){
  document.documentElement.lang=opt.ui;
  for(const lang of ["en","tr"])$(lang).setAttribute("aria-pressed",String(lang===opt.ui));
  const labels={
- sub:t("Video captions","Video altyazıları")+" · 0.5.1",speechTitle:t("Speech engine","Ses motoru"),sourceTitle:t("Spoken language","Konuşma dili"),
+ sub:t("Video captions","Video altyazıları")+" · 0.5.2",speechTitle:t("Speech engine","Ses motoru"),sourceTitle:t("Spoken language","Konuşma dili"),
  delayTitle:t("Playback delay","Oynatma gecikmesi"),targetTitle:t("Target languages","Hedef diller")+" · "+opt.targets.length+"/6",
  original:t("Original only","Sadece özgün"),keepText:t("Also show the original","Özgün metni de göster"),
  translatorTitle:t("Translation engine","Çeviri motoru"),save:t("Save","Kaydet")
@@ -73,7 +105,7 @@ function draw(){
  options("add",[["",opt.targets.length>=6?t("Six languages selected","Altı dil seçildi"):t("+ Add a target language","+ Hedef dil ekle")],...names(targets().filter(k=>!opt.targets.includes(k)))],"");
  $("translation").hidden=$("originalRow").hidden=!opt.targets.length;
  $("keep").checked=opt.keep;
- options("translator",[["offline",t("Media Center · Automatic","Media Center · Otomatik")],["argos","Argos Translate"],["nllb","NLLB 600M"],["madlad","MADLAD 400"],["local",t("Desktop model · Jan / local API","Masaüstü modeli · Jan / yerel API")]],opt.translator);
+ options("translator",[["offline",t("Media Center · Automatic","Media Center · Otomatik")],["whisper",t("Whisper → English","Whisper → İngilizce")],["argos","Argos Translate"],["nllb","NLLB 600M"],["madlad","MADLAD 400"],["local",t("Desktop model · Jan / local API","Masaüstü modeli · Jan / yerel API")]],opt.translator);
  models();paint(state)
 }
 function paint(s){
@@ -91,7 +123,7 @@ function paint(s){
  const issue=linkError?(linkError==="DESKTOP_OFF"?
   t("Open Hex Helper and retry. If it stays offline, run the command below.","Hex Helper’ı açıp yeniden bağlan. Bağlantı kurulamazsa aşağıdaki komutu çalıştır."):
   linkError==="DESKTOP_PAIR"?t("Reload this extension and retry.","Eklentiyi yenileyip tekrar bağlan."):
-  linkError==="UPDATE"?t("Update Hex Helper to 0.5.1.","Hex Helper’ı 0.5.1 sürümüne güncelle."):linkError):"";
+  linkError==="UPDATE"?t("Update Hex Helper to 0.5.2.","Hex Helper’ı 0.5.2 sürümüne güncelle."):linkError):"";
  $("status").classList.toggle("alert",!!problem||!!state.error||!!issue);
  $("status").textContent=problem||issue||details
 }

@@ -125,17 +125,42 @@
  function changed(s){return !s.v.isConnected||s.v.currentSrc!==s.src||s.v.mediaKeys||pageKey()!==s.page}
  function format(s,c){
   const lines=[];
-  if(s.opt.keep||!s.opt.targets.length||s.opt.targets.includes(c.lang)||!c.values.size)lines.push(c.original);
+  if(c.partial||s.opt.keep||!s.opt.targets.length||s.opt.targets.includes(c.lang)||!c.values.size)lines.push(c.original);
   for(const l of s.opt.targets)if(c.values.has(l))lines.push((s.opt.targets.length>1?l.toUpperCase()+" · ":"")+c.values.get(l));
   c.text=lines.join("\n")
+ }
+ function translationWarning(r){
+  if(r.warning)return t("Translation queue full · try a longer delay","Çeviri sırası dolu · gecikmeyi artır");
+  if(!r.missing?.length)return "";
+  const codes=r.missing.join(", ").toUpperCase();
+  const labels={
+   no_worker:t("Media Center worker missing","Media Center çeviri bileşeni eksik"),
+   no_runtime:t("Media Center AI runtime missing","Media Center yapay zekâ ortamı eksik"),
+   missing_pair:t("Missing language pair","Dil çifti eksik"),
+   model_missing:t("Translation model missing","Çeviri modeli eksik"),
+   worker_failed:t("Translation worker failed","Çeviri işlemi başarısız"),
+   english_only:t("Whisper only translates to EN","Whisper yalnızca İngilizceye çevirir"),
+   need_target_model:t("Needs a translation model","Çeviri modeli gerekli"),
+   whisper_model:t("Select multilingual Whisper","Çok dilli Whisper seç"),
+   whisper_failed:t("Whisper translation failed","Whisper çevirisi başarısız"),
+   local_failed:t("Check the desktop model","Masaüstü modelini kontrol et"),
+   unknown_language:t("Choose the spoken language","Konuşma dilini seç")
+  };
+  const reasons=new Set(r.missing.map(to=>r.issues?.[to]));
+  return (reasons.size===1&&labels[reasons.values().next().value]||t("Translation unavailable","Çeviri yapılamadı"))+" · "+codes
  }
  function translated(s,r){
   const c=s.waiting.get(r.id);
   if(!active(s)||!c)return;
   if(r.done){
    s.waiting.delete(r.id);
-   s.warning=r.warning?t("Translation queue full","Çeviri sırası dolu"):r.missing?.length?t("Unavailable","Çeviri yok")+" · "+r.missing.join(", ").toUpperCase():"";
+   s.warning=translationWarning(r);
+   c.partial=!!s.warning;
+   s.translator=[...c.engines].join(" · ");
+   format(s,c)
   }else if(r.text&&s.opt.targets.includes(r.target)){
+   const names={whisper:"Whisper",whisper_argos:"Whisper + Argos",argos:"Argos",nllb:"NLLB",madlad:"MADLAD",local:t("Desktop","Masaüstü")};
+   c.engines.add((names[r.engine]||t("Translated","Çevrildi"))+" → "+r.target.toUpperCase());
    c.values.set(r.target,r.text);format(s,c)
   }
  }
@@ -152,10 +177,11 @@
    if(!active(s))return;
    s.processed++;s.backend=r.backend||s.backend;if(r.language)lastLanguage=r.language;
    if(!r.text)return;
-   const c={start,end,original:r.text,text:r.text,lang:r.language,values:new Map(),arrival:performance.now()};
+   const c={start,end,original:r.text,text:r.text,lang:r.language,values:new Map(),engines:new Set(),arrival:performance.now()};
    s.display.push(c);cues.push(c);
    if(s.display.length>48)s.display.shift();
    if(r.translating)s.waiting.set(r.id,c);
+   else if(!r.unknown){s.translator="";s.warning=""}
    if(r.unknown)s.warning=t("Select the spoken language for translation","Çeviri için konuşma dilini seç");
    if(cues.length>=12000)fail(s,t("Stop and save this session.","Bu oturumu kaydet."))
   }).catch(e=>fail(s,e)).finally(()=>{s.pending--})
@@ -379,7 +405,7 @@
    if(s.heard&&!s.display.length&&s.processed>1)state=t("Audio received · waiting for speech","Ses alındı · konuşma bekleniyor")
   }
   const compact=s.warning||state;
-  tell(compact+(s.backend?" · "+s.backend:""),!!s.warning);
+  tell([compact,s.translator,s.backend].filter(Boolean).join(" · "),!!s.warning);
   s.badge.textContent=s.phase==="buffering"?"Hex Helper":compact+(lastLanguage?" · "+lastLanguage.toUpperCase():"")
  }
  function on(opts,existing){
