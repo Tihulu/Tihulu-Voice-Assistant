@@ -12,6 +12,7 @@ mod providers;
 mod server;
 mod store;
 mod studio;
+mod subtitles;
 
 use clap::{Args, Parser, Subcommand};
 use common::*;
@@ -137,7 +138,7 @@ struct Compose {
     provider: String,
     #[arg(long, default_value = "general")]
     mode: String,
-    #[arg(long, default_value = "tr")]
+    #[arg(long, default_value = "en")]
     lang: String,
     #[arg(long, default_value = "ink")]
     theme: String,

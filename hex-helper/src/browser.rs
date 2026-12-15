@@ -1,22 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Only audio from an explicitly enabled tab and an optional user-requested save.
 //! The extension gets neither the engine token nor access to the transcript database.
-use crate::{call, common::*, launch, media, store};
+use crate::{call, common::*, launch, store, subtitles};
 use base64::engine::general_purpose::STANDARD;
 pub fn locations() -> V {
     let path = data().join("browser");
     json!({"brave":path.join("brave"),"firefox":path.join("firefox/manifest.json")})
 }
-fn handle(v: &V, decoder: &mut Option<media::Decoder>) -> Result<V> {
+fn handle(v: &V, decoder: &mut Option<subtitles::Session>) -> Result<V> {
     match v.s("op") {
         "hello" => {
             if !store::db_path().exists() {
                 launch(false)?
             }
             let cfg = store::prefs(&json!({}), false)?;
-            Ok(
-                json!({"version":VERSION,"speech":cfg["speech"],"language":cfg["language"],"compute":cfg["compute"]}),
-            )
+            Ok(subtitles::capabilities(&cfg))
+        }
+        "start" => {
+            if !store::db_path().exists() {
+                launch(false)?
+            }
+            *decoder = None;
+            let session = subtitles::Session::start(v)?;
+            let info = json!({"backend":session.name(),"version":VERSION});
+            *decoder = Some(session);
+            Ok(info)
         }
         "pcm" => {
             let pcm = STANDARD.decode(v.req("data")?)?;
@@ -28,16 +36,9 @@ fn handle(v: &V, decoder: &mut Option<media::Decoder>) -> Result<V> {
                 if !store::db_path().exists() {
                     launch(false)?
                 }
-                let mut cfg = store::prefs(&json!({}), false)?;
-                if let Ok(value) = v.req("speech") {
-                    ensure!(matches!(value, "hex" | "media"), "Unknown backend");
-                    cfg["speech"] = json!(value)
-                }
-                *decoder = Some(media::Decoder::new(&cfg)?);
+                *decoder = Some(subtitles::Session::start(v)?);
             }
-            let dec = decoder.as_mut().unwrap();
-            let text = dec.decode(&pcm)?;
-            Ok(json!({"text":plain(&text,1200),"backend":dec.name}))
+            decoder.as_mut().unwrap().pcm(&pcm)
         }
         "save" => {
             launch(false)?;
@@ -53,9 +54,16 @@ fn handle(v: &V, decoder: &mut Option<media::Decoder>) -> Result<V> {
         _ => bail!("Unknown extension operation"),
     }
 }
+pub(crate) fn send(reply: &V) -> Result<()> {
+    let packet = serde_json::to_vec(reply)?;
+    let mut out = io::stdout().lock();
+    out.write_all(&(packet.len() as u32).to_ne_bytes())?;
+    out.write_all(&packet)?;
+    out.flush()?;
+    Ok(())
+}
 pub fn host() -> Result<()> {
     let mut input = io::stdin().lock();
-    let mut out = io::stdout().lock();
     let mut decoder = None;
     loop {
         let mut length = [0; 4];
@@ -71,9 +79,9 @@ pub fn host() -> Result<()> {
         let mut reply =
             handle(&v, &mut decoder).unwrap_or_else(|e| json!({"error":plain(&e.to_string(),350)}));
         reply["id"] = json!(v.n("id"));
-        let packet = serde_json::to_vec(&reply)?;
-        out.write_all(&(packet.len() as u32).to_ne_bytes())?;
-        out.write_all(&packet)?;
-        out.flush()?;
+        send(&reply)?;
+        if let Some(session) = &decoder {
+            session.enqueue(&reply)?
+        }
     }
 }

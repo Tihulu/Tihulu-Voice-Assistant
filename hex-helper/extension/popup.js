@@ -1,30 +1,112 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use strict";
 const api=globalThis.browser||chrome, $=id=>document.getElementById(id);
-let tab,active=false,timer,ready=false;
-async function message(op,extra={}){return api.tabs.sendMessage(tab,{channel:"hex-captions",op,...extra})}
+const defaults={ui:"en",lead:6,sourceLanguage:"auto",speech:"smart",targets:[],keep:true,translator:"offline"};
+const key="hex.preferences.v5";
+let opt={...defaults},tab,info,state={},busy=true,problem="",ready=false;
+try{opt={...defaults,...JSON.parse(localStorage.getItem(key)||"{}")}}catch{}
+const t=(a,b)=>opt.ui==="tr"?b:a;
+const name=code=>{
+ try{return new Intl.DisplayNames([opt.ui],{type:"language"}).of(code)||code}
+ catch{return code.toUpperCase()}
+};
+const targets=()=> (info?.targets||"en tr de fr es it nl pl pt ru uk ar ja ko zh hi sv da fi el cs ro hu sk bg hr sr ca he id vi th").split(" ");
+const sources=()=>info?.sources?.split(" ")||targets();
+const message=(op,extra={})=>api.tabs.sendMessage(tab,{channel:"hex-captions",op,ui:opt.ui,...extra});
+function options(id,values,value){
+ $(id).replaceChildren(...values.map(([k,label])=>new Option(label,k)));
+ $(id).value=value
+}
+function change(values){
+ opt={...opt,...values};try{localStorage.setItem(key,JSON.stringify(opt))}catch{}
+ draw();
+ if(ready&&values.ui)message("status").then(paint).catch(()=>{})
+}
+function models(){
+ const found=info?.translation||{};
+ const installed=["argos","nllb","madlad"].filter(k=>found[k]);
+ const available=opt.translator==="offline"?installed.length:opt.translator==="local"?info?.localModel:found[opt.translator];
+ const names={argos:"Argos",nllb:"NLLB",madlad:"MADLAD"};
+ const describe=installed.map(k=>names[k]).join(" · ");
+ $("models").textContent=info?[info.hex?"Hex":"",info.media?"Media Center":"",describe].filter(Boolean).join("  ·  ")||t("Load a speech model in Hex or Media Center.","Hex veya Media Center’da bir ses modeli yükle."):t("Checking local models…","Yerel modeller kontrol ediliyor…");
+ $("models").title=$("models").textContent+(found.pairs?.length?"\nArgos · "+found.pairs.join(", "):"");
+ $("hint").classList.toggle("alert",!available||opt.translator==="local");
+ $("hint").textContent=opt.translator==="local"?
+  info?.localModel?t("Sends subtitle text to your desktop model. Its server may forward data.","Metin masaüstü modeline gönderilir. Sunucu verileri iletebilir."):t("Choose a local model and port in Hex Helper first.","Önce Hex Helper’da yerel modeli ve portu seç."):
+  !available?t("No matching translator found. Original captions will stay visible.","Uygun çeviri modeli bulunamadı. Özgün metin gösterilecek."):
+  opt.translator==="argos"||describe==="Argos"?("Argos · "+found.pairs.join(", ")):
+  t("If a translation is late or unavailable, the original stays visible.","Çeviri gecikirse veya yapılamazsa özgün metin görünür.")
+}
+function draw(){
+ document.documentElement.lang=opt.ui;
+ for(const lang of ["en","tr"])$(lang).setAttribute("aria-pressed",String(lang===opt.ui));
+ const labels={
+ sub:t("Video captions","Video altyazıları")+" · 0.5.0",speechTitle:t("Speech engine","Ses motoru"),sourceTitle:t("Spoken language","Konuşma dili"),
+ delayTitle:t("Playback delay","Oynatma gecikmesi"),targetTitle:t("Target languages","Hedef diller")+" · "+opt.targets.length+"/6",
+ original:t("Original only","Sadece özgün"),keepText:t("Also show the original","Özgün metni de göster"),
+ translatorTitle:t("Translation engine","Çeviri motoru"),save:t("Save","Kaydet")
+ };
+ for(const [id,label] of Object.entries(labels))$(id).textContent=label;
+ options("speech",[["smart",t("Automatic","Otomatik")],["media","Media Center"],["hex","Hex CLI"],["desktop",t("Desktop setting","Masaüstü ayarı")]],opt.speech);
+ const names=codes=>codes.map(k=>[k,name(k)+"  ·  "+k.toUpperCase()]);
+ options("source",[["auto",t("Auto-detect","Otomatik algıla")],...names(sources())],opt.sourceLanguage);
+ $("delay").replaceChildren(...[0,6,10,16].map(sec=>{
+  const b=document.createElement("button");b.textContent=sec?sec+t(" sec"," sn"):t("Live","Canlı");
+  b.setAttribute("aria-pressed",String(sec===opt.lead));b.onclick=()=>change({lead:sec});return b
+ }));
+ $("chips").replaceChildren(...opt.targets.map(code=>{
+  const b=document.createElement("button");b.textContent=name(code)+"  ×";b.title=t("Remove ","Kaldır · ")+name(code);
+  b.onclick=()=>change({targets:opt.targets.filter(k=>k!==code)});return b
+ }));
+ options("add",[["",opt.targets.length>=6?t("Six languages selected","Altı dil seçildi"):t("+ Add a target language","+ Hedef dil ekle")],...names(targets().filter(k=>!opt.targets.includes(k)))],"");
+ $("translation").hidden=$("originalRow").hidden=!opt.targets.length;
+ $("keep").checked=opt.keep;
+ options("translator",[["offline",t("Media Center · Automatic","Media Center · Otomatik")],["argos","Argos Translate"],["nllb","NLLB 600M"],["madlad","MADLAD 400"],["local",t("Desktop model · Jan / local API","Masaüstü modeli · Jan / yerel API")]],opt.translator);
+ models();paint(state)
+}
 function paint(s){
- active=s.active;$("state").textContent=active?"ON":"OFF";$("toggle").className=active?"off":"";
- $("toggle").textContent=active?"Altyazıyı kapat":"Altyazıyı aç";
- $("lead").disabled=$("speech").disabled=active;$("save").disabled=active||!s.count;
- if(active){$("lead").value=String(s.lead);$("speech").value=s.speech}
- $("status").textContent=(s.message||"Videoyu aç ve altyazıyı başlat.")+(s.count?" · "+s.count+" satır":"")
+ state=s||{};const on=!!state.active;
+ $("state").textContent=on?t("ON","AÇIK"):t("OFF","KAPALI");$("state").classList.toggle("on",on);
+ $("toggle").textContent=on?t("Stop captions","Altyazıyı durdur"):t("Start captions","Altyazıyı başlat");$("toggle").className=on?"off":"";
+ for(const e of document.querySelectorAll("section button,section select,section input"))e.disabled=on||busy;
+ $("add").disabled=on||busy||opt.targets.length>=6;
+ $("toggle").disabled=busy||!tab||(!on&&!info);
+ $("save").disabled=busy||on||!state.count;
+ let details=state.message||t("Open a video and start captions.","Videoyu açıp altyazıyı başlat.");
+ if(state.language)details+=" · "+name(state.language);
+ if(state.count)details+=" · "+state.count+t(" cues"," satır");
+ $("status").classList.toggle("alert",!!problem||!!state.error);
+ $("status").textContent=problem||details
 }
-async function run(){
- tab=(await api.tabs.query({active:true,currentWindow:true}))[0].id;
- try{paint(await message("status"));ready=true}catch{}
- $("toggle").onclick=async()=>{
-  $("toggle").disabled=true;
-  try{
-   if(!ready){await api.scripting.executeScript({target:{tabId:tab},files:["video.js"]});ready=true}
-   paint(await message(active?"off":"on",{lead:Number($("lead").value),speech:$("speech").value}))
-  }catch{ $("status").textContent="Sekmeye erişilemedi. Normal bir video sayfasında yeniden dene." }
-  finally{$("toggle").disabled=false}
- };
- $("save").onclick=async()=>{
-  $("save").disabled=true;
-  try{paint(await message("save"))}catch{$("status").textContent="Oturum kaydedilemedi."}
- };
- timer=setInterval(async()=>{if(ready&&active)try{paint(await message("status"))}catch{clearInterval(timer)}},1000)
+async function invoke(op){
+ busy=true;problem="";paint(state);
+ try{
+  if(!ready){await api.scripting.executeScript({target:{tabId:tab},files:["video.js"]});ready=true}
+  paint(await message(op,op==="on"?opt:{}))
+ }catch(e){ready=false;problem=t("Reload the video tab, then retry. ","Video sekmesini yenileyip tekrar dene. ")+e.message}
+ finally{busy=false;paint(state)}
 }
-run().catch(()=>{$("status").textContent="Sekme açılamadı."});
+async function init(){
+ draw();
+ $("en").onclick=()=>change({ui:"en"});$("tr").onclick=()=>change({ui:"tr"});
+ $("speech").onchange=e=>change({speech:e.target.value});
+ $("source").onchange=e=>change({sourceLanguage:e.target.value});
+ $("translator").onchange=e=>change({translator:e.target.value});
+ $("keep").onchange=e=>change({keep:e.target.checked});
+ $("add").onchange=e=>{if(e.target.value&&opt.targets.length<6)change({targets:[...opt.targets,e.target.value]})};
+ $("dual").onclick=()=>change({targets:["en","tr"]});$("original").onclick=()=>change({targets:[]});
+ $("toggle").onclick=()=>invoke(state.active?"off":"on");$("save").onclick=()=>invoke("save");
+ tab=(await api.tabs.query({active:true,currentWindow:true}))[0]?.id;
+ try{state=await message("status");ready=!!state;if(state?.active&&state.options)opt={...opt,...state.options,ui:opt.ui}}catch{}
+ try{
+  info=await api.runtime.sendNativeMessage("io.github.tihulu.hex_helper",{op:"hello",id:1});
+  if(!info?.sources||!info?.targets)throw Error(info?.error||t("Update Hex Helper to 0.5.0.","Hex Helper’ı 0.5.0 sürümüne güncelle."))
+ }catch(e){
+  info=null;problem=t("Local host unavailable. Reinstall Hex Helper, reload the extension and reopen this tab. ","Yerel motora ulaşılamıyor. Hex Helper’ı tekrar kurup eklentiyi ve sekmeyi yenile. ")+e.message
+ }
+ busy=false;draw();
+ setInterval(async()=>{
+  if(ready&&state.active&&!busy)try{const next=await message("status");if(!busy&&state.active)paint(next)}catch{ready=false;paint({});}
+ },600)
+}
+init().catch(e=>{problem=e.message;paint({})});

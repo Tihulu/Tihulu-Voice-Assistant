@@ -37,7 +37,7 @@
     <div class="spacer"></div>
     <button id="liveLink" hidden><b class="light"></b><span data-tr="Canlıya dön">Return to live</span></button>
     <button id="make" class="outline" data-tip="Create a brief, report or presentation|Özet, rapor veya sunum oluştur"><i data-icon="spark"></i><span data-tr="Üret">Create</span></button>
-    <button id="lang" data-tip="Interface language|Arayüz dili"><i data-icon="globe"></i><span>EN</span></button>
+    <button id="lang" data-tip="Switch to Turkish · Türkçe|İngilizceye geç · English"><i data-icon="globe"></i><span>EN</span></button>
     <button id="captions" data-tip="Floating captions|Yüzen altyazı"><i data-icon="captions"></i><span data-tr="Altyazı">Captions</span></button>
     <button id="compact" data-tip="Focus mode|Odak modu"><i data-icon="focus"></i><span data-tr="Odak">Focus</span></button>
     <button id="rightToggle" data-tip="Session panel|Oturum paneli"><i data-icon="settings"></i></button>
@@ -119,7 +119,7 @@
           <details id="speech"><summary data-tr="Dil ve konuşma modeli">Language &amp; speech model</summary>
             <p data-tr="Özel seçimler Hex CLI kullanır. Canlı akış için dili ve modeli Hex'te ayarla.">Overrides use Hex CLI. For live streaming, choose the language and model in Hex.</p>
             <label><span data-tr="Konuşma dili">Speech language</span><select id="language">
-              <option value="" data-tr="Hex ayarı">Use Hex setting</option><option value="tr">Türkçe</option><option value="en">English</option>
+              <option value="" data-tr="Hex ayarı">Use Hex setting</option><option value="en">English</option><option value="tr">Türkçe</option>
               <option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option><option value="auto">Auto</option>
             </select></label>
             <label id="hexStt"><span data-tr="Kurulu Hex model kimliği">Installed Hex model ID</span><input id="stt" data-ph="Use Hex setting|Hex ayarı"></label>
@@ -169,7 +169,7 @@
           <div class="pair"><label><span data-tr="İşlem">Mode</span><select id="liveTask">
             <option value="translate" data-tr="Çeviri">Translate</option><option value="summary" data-tr="Özet">Summary</option></select></label>
             <label><span data-tr="Hedef">Target</span><select id="liveLang">
-              <option value="tr">Türkçe</option><option value="en">English</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option>
+              <option value="en">English</option><option value="tr">Türkçe</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option>
             </select></label></div>
           <p data-tr="Bu oturumun yeni satırlarını seçili sunucuya gönderir. Sunucu veriyi dışarı aktarabilir.">Sends new lines of this session to your chosen server. The server may forward data.</p>
           <button class="outline full" id="liveToggle"></button>
@@ -193,7 +193,7 @@
         <label><span data-tr="Kapsam">Scope</span><select id="scope"><option value="all" data-tr="Tüm metin">Full transcript</option>
           <option value="recent" data-tr="Son 15 satır">Last 15 lines</option><option value="marks" data-tr="İşaretler">Bookmarks</option></select></label>
         <label><span data-tr="Yanıt dili">Output language</span><select id="output"><option value="auto" data-tr="Kaynak dili">Match source</option>
-          <option value="tr">Türkçe</option><option value="en">English</option><option value="de">Deutsch</option></select></label>
+          <option value="en">English</option><option value="tr">Türkçe</option><option value="de">Deutsch</option></select></label>
         <p id="target"></p>
         <button class="primary full" id="run"><i data-icon="spark"></i><span data-tr="Modele gönder">Send to model</span></button>
         <div id="response" hidden><pre id="result"></pre><button id="saveResult" class="outline full" data-tr="Yanıtı kaydet">Save response</button></div>
@@ -220,7 +220,7 @@
         </select></label>
         <div class="pair">
           <label><span data-tr="Çıktı dili">Language</span><select id="makeLang">
-            <option value="tr">Türkçe</option><option value="en">English</option><option value="de">Deutsch</option>
+            <option value="en">English</option><option value="tr">Türkçe</option><option value="de">Deutsch</option>
             <option value="fr">Français</option><option value="es">Español</option><option value="auto" data-tr="Kaynak dili">Original</option>
           </select></label>
           <label><span data-tr="Bölüm sınırı">Sections</span><input id="makeSize" type="number" min="1" max="12" value="5"></label>

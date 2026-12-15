@@ -1,15 +1,43 @@
 <!doctype html>
-<html lang="tr"><head><meta charset="UTF-8"><title>Hex Helper</title><style>
-*{box-sizing:border-box}body{background:#121c25;color:#eff8f8;font:14px/1.5 system-ui,sans-serif;width:320px;padding:18px;margin:0;color-scheme:dark}
-header{display:flex;align-items:center;gap:12px}b{color:#71e6c6;margin-left:auto}h1{font-size:17px;margin:0}img{width:28px}
-select,button{display:block;width:100%;margin:6px 0 12px;padding:10px;font:inherit;border:1px solid #354450;background:#1a2934;color:inherit;border-radius:8px;cursor:pointer}
-button{color:#061e19;background:#71e6c6;font-weight:700}button.off{background:#ffab9d}button:disabled{opacity:.5}
-#save{background:transparent;color:#aff2e3}#status{color:#b7c9d1;overflow-wrap:anywhere;min-height:40px}small{display:block;font-size:12px;color:#b1bfcb}
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="en"><head><meta charset="UTF-8"><title>Hex Helper</title>
+<style>
+*{box-sizing:border-box}html{background:#10141c;color:#f1f5fa;color-scheme:dark;font:13px/1.35 system-ui,sans-serif}
+body{margin:0;width:368px;padding:15px 16px 13px}header,.row,.bar,footer,.seg,.line{display:flex;align-items:center;gap:8px}
+header{margin-bottom:13px}img{width:30px;height:30px}h1{font-size:16px;letter-spacing:-.4px;margin:0}header span{font-size:11px;color:#a6b1c2}
+header .seg{margin-left:auto}button,select{font:inherit;cursor:pointer;border:1px solid #343e4f;background:#1a2130;color:inherit;padding:8px 10px;border-radius:8px}
+button:hover:enabled,select:hover:enabled{border-color:#6ecbb8}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #82ead0;outline-offset:2px}
+button{font-weight:600}button:disabled,select:disabled{opacity:.52;cursor:default}
+.seg{gap:3px;padding:3px;border-radius:9px;background:#1d2634}.seg button{border:0;background:transparent;color:#a6b1c2;padding:5px 9px;border-radius:6px;font-size:12px}
+.seg button[aria-pressed=true]{color:#8df0d2;background:#25403f;box-shadow:0 1px 3px #0003}
+section{margin-top:11px}.row>label{flex:1;min-width:0}label span,.bar strong,.label{display:block;color:#bbc7d7;font-weight:550;font-size:12px;margin:0 0 5px}
+select{display:block;width:100%;height:35px;font-size:12px;min-width:0;padding:5px 7px;text-overflow:ellipsis}
+.line{padding:10px 11px;background:#191f2a;border-radius:10px;align-items:flex-start}
+#state{color:#9baac0;font-weight:650;font-size:11px;letter-spacing:.5px;padding-top:1px}
+#state.on{color:#76e3c1}#status{font-size:12px;overflow-wrap:anywhere;line-height:1.45}#status.alert,#hint.alert{color:#ffd39e}
+#models,#hint{color:#99abbe;font-size:11.5px;line-height:1.4;margin-top:5px}
+#models{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#delay button{flex:1}#delay{margin-top:4px}#delay button[aria-pressed=true]{color:#9cf4db}
+.bar{justify-content:space-between;margin-bottom:5px}.bar strong{margin:0}.bar button{font-size:12px;color:#85e7cb;background:none;padding:1px;border:none}
+#chips{display:flex;gap:5px;flex-wrap:wrap;margin:6px 0}#chips:empty{display:none}#chips button{font-size:12px;padding:5px 8px;color:#a5f2d9;background:#213937;border-color:#315650}
+input{accent-color:#74e4c4;margin:0 6px 0 0;vertical-align:-2px}#originalRow{display:flex;align-items:center;margin:8px 0;font-size:12px}#originalRow span{margin:0}
+#originalRow[hidden]{display:none}footer{margin-top:12px}#toggle{flex:1;color:#102522;background:#7de6c5;border:0;padding:11px 6px;font-size:14px}
+#toggle.off{background:#ffbcad;color:#3b201b}#save{padding:11px}footer button:hover:enabled{filter:brightness(1.09)}
 </style></head>
-<body><header><img src="icon.svg" alt=""><h1>Hex Helper</h1><b id="state">OFF</b></header>
-<p id="status" role="status">Bu sekmedeki en büyük videoya altyazı ekle.</p>
-<label>Yerel motor<select id="speech"><option value="">Masaüstü ayarını kullan</option><option value="hex">Hex CLI</option><option value="media">TIHULU Media Center</option></select></label>
-<label>Oynatma<select id="lead"><option value="0">Canlı · ek bekleme yok</option><option value="6">6 sn ön tampon</option><option value="10" selected>10 sn ön tampon</option><option value="16">16 sn ön tampon</option></select></label>
-<button id="toggle">Altyazıyı aç</button><button id="save" disabled>Oturumlara kaydet</button>
-<small>Ön tampon aynı sitedeki doğrudan video dosyalarını ikinci bir oynatıcıda okur. Geçici altyazıları kaydetmek için önce durdur. Ses yerel motorda işlenir.</small>
+<body>
+<header><img alt="" src="icon.svg"><div><h1>Hex Helper</h1><span id="sub"></span></div>
+<div class="seg" role="group" aria-label="Interface language"><button id="en" lang="en" title="English">EN</button><button id="tr" lang="tr" title="Türkçe">TR</button></div></header>
+<div class="line" role="status"><span id="state">OFF</span><div id="status"></div></div>
+<section class="row"><label><span id="speechTitle"></span><select id="speech"></select></label>
+<label><span id="sourceTitle"></span><select id="source"></select></label></section>
+<div id="models"></div>
+<section><span class="label" id="delayTitle"></span><div id="delay" class="seg" role="group" aria-labelledby="delayTitle"></div></section>
+<section>
+<div class="bar"><strong id="targetTitle"></strong><button id="original"></button><button id="dual">EN + TR</button></div>
+<div id="chips"></div><select id="add" aria-labelledby="targetTitle"></select>
+<label id="originalRow"><input type="checkbox" id="keep"><span id="keepText"></span></label>
+</section>
+<section id="translation"><label><span id="translatorTitle"></span><select id="translator"></select></label>
+<div id="hint"></div></section>
+<footer><button id="toggle" disabled></button><button id="save" disabled></button></footer>
 <script src="popup.js"></script></body></html>

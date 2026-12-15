@@ -59,19 +59,19 @@ pub fn gpu() -> V {
     .unwrap_or_default();
     json!({"nvidia":!info.is_empty(),"description":plain(&info,240)})
 }
-fn root() -> PathBuf {
+pub(crate) fn root() -> PathBuf {
     env::var_os("TIHULU_ASSET_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(home)
 }
-fn runtime() -> PathBuf {
+pub(crate) fn runtime() -> PathBuf {
     root().join(".local/share/tihulu-tv-center")
 }
 fn cuda_root() -> PathBuf {
     runtime().join("cuda-faster-whisper")
 }
-fn package() -> Option<PathBuf> {
+pub(crate) fn package() -> Option<PathBuf> {
     let mut paths: Vec<PathBuf> = env::var_os("TIHULU_MEDIA_PACKAGE")
         .map(PathBuf::from)
         .into_iter()
@@ -243,7 +243,7 @@ pub fn inventory() -> V {
     for path in files {
         models.push(json!({"id":path,"name":path.file_name().unwrap().to_string_lossy(),"cpu":cpu,"gpu":gpu,"kind":"ggml"}))
     }
-    json!({"models":models,"root":dir,"whisperCPU":cpu,"whisperCUDA":gpu,"cudaWorker":cuda,"package":package()})
+    json!({"models":models,"root":dir,"whisperCPU":cpu,"whisperCUDA":gpu,"cudaWorker":cuda,"package":package(),"translation":crate::subtitles::installed(&dir)})
 }
 struct Worker {
     proc: Managed,
@@ -276,7 +276,7 @@ impl Worker {
             model,
         })
     }
-    fn decode(&mut self, pcm: &[u8], language: &str) -> Result<String> {
+    fn decode(&mut self, pcm: &[u8], language: &str) -> Result<V> {
         let input = json!({"model":self.model,"audio":STANDARD.encode(pcm),"language":language,"music_mode":false,"speech_priority":true});
         let stdin = self.proc.0.stdin.as_mut().context("CUDA stopped")?;
         writeln!(stdin, "{input}")?;
@@ -287,7 +287,8 @@ impl Worker {
             .context("Media Center CUDA worker timed out or exited")?;
         let v: V = serde_json::from_str(&line)?;
         ensure!(v["error"].is_null(), "CUDA: {}", plain(v.s("error"), 260));
-        Ok(v["text"].as_str().context("Invalid CUDA reply")?.to_owned())
+        v["text"].as_str().context("Invalid CUDA reply")?;
+        Ok(v)
     }
 }
 enum Runner {
@@ -299,6 +300,7 @@ pub struct Decoder {
     runner: Runner,
     cfg: V,
     pub name: String,
+    pub detected: Option<String>,
 }
 struct Temp(PathBuf);
 impl Drop for Temp {
@@ -313,6 +315,7 @@ impl Decoder {
             return Ok(Self {
                 runner: Runner::Hex,
                 cfg: cfg.clone(),
+                detected: None,
                 name: format!(
                     "Hex CLI · {} · {}",
                     cfg.req("stt").unwrap_or("default"),
@@ -347,6 +350,7 @@ impl Decoder {
         Ok(Self {
             runner,
             cfg: cfg.clone(),
+            detected: None,
             name: format!(
                 "Media Center · {} · {}",
                 m.s("name"),
@@ -359,12 +363,17 @@ impl Decoder {
             pcm.len() <= 4_000_000 && pcm.len() % 2 == 0,
             "Invalid PCM size"
         );
+        self.detected = None;
         if !pcm.iter().any(|b| *b != 0) {
             return Ok(String::new());
         }
         let lang = self.cfg.req("language").unwrap_or("auto");
         if let Runner::Cuda(w) = &mut self.runner {
-            return w.decode(pcm, lang);
+            let answer = w.decode(pcm, lang)?;
+            if answer["language_probability"].as_f64().unwrap_or(1.) >= 0.45 {
+                self.detected = answer.req("language").ok().map(str::to_string)
+            }
+            return Ok(answer.s("text").to_owned());
         }
         let dir = Temp(PathBuf::from("/dev/shm").join(format!("hex-helper-{}", hex_id(16))));
         fs::create_dir(&dir.0)?;
@@ -390,6 +399,13 @@ impl Decoder {
                         !err.contains("no GPU found") && !err.contains("no CUDA-capable device"),
                         "CUDA unavailable"
                     )
+                }
+                if lang == "auto" {
+                    self.detected = regex::Regex::new(
+                        r"(?i)auto[- ]detected language\s*[:=]\s*([a-z]{2,3})\b",
+                    )?
+                    .captures(&err)
+                    .map(|c| c[1].to_lowercase());
                 }
                 Ok(fs::read_to_string(dir.0.join("out.txt"))?.trim().to_owned())
             }

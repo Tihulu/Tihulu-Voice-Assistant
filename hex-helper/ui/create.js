@@ -113,7 +113,7 @@ function setProvider(initial=false){
  $("modelLine").hidden=offline;
  $("modelScan").hidden=p==="google-account";
  $("instructionsLine").hidden=offline;
- $("makeLang").disabled=$("makeMode").disabled=offline;
+ $("makeMode").disabled=offline;
  if(p in ports){
   $("makePort").value=ports[p]||Number(val("port"));
   if(initial&&Number(val("makePort"))===Number(val("port")))$("makeModel").value=val("model")
@@ -121,7 +121,7 @@ function setProvider(initial=false){
  $("cloudBadge").classList.toggle("remote",remote);
  set("cloudBadge",remote?tr("External","Harici"):offline?tr("Offline","Çevrimdışı"):tr("Local","Yerel"));
  const hints={
-  offline:tr("Selects original sentences. No AI, translation or network.","Özgün cümleleri seçer. Model, çeviri veya ağ bağlantısı kullanmaz."),
+  offline:tr("Keeps original sentences. Language sets output labels. Connect a model to translate.","Özgün cümleleri korur. Dil, çıktı başlıklarını belirler. Çeviri için bir model bağla."),
   chatgpt:tr("Eligible requests use your ChatGPT plan or credits.","Uygun istekler ChatGPT planını veya kredilerini kullanır."),
   "google-account":tr("Uses gcloud OAuth with a billed Vertex AI project and a model available globally.",
      "gcloud OAuth kullanır. Faturalandırması açık Vertex AI projesi ve global bölgede kullanılabilir model gerekir."),
@@ -520,7 +520,7 @@ async function openMaker(){
  if(first){
   const localPort=Number(val("port"));
   $("makeProvider").value=val("model")?(Object.keys(ports).find(k=>ports[k]===localPort)||"local"):"offline";
-  $("makeLang").value=language;maker.ready=true;
+  maker.ready=true;
   setProvider(true)
  }
  if(!maker.busy&&maker.bound!==view){

@@ -112,7 +112,7 @@ function preferences(){
  return {folder:val("folder").trim(),fmt:format,timestamps:$("timestamps").checked,
          input:val("captureSource")||"mic",speech:val("speechEngine")||"hex",compute:val("compute")||"auto",mediaModel:val("mediaModel"),chunk:Number(val("chunk")),delay:Number(val("captionDelay")),
          device:val("device"),monitor:val("monitor"),mode:val("mode"),language:val("language"),stt:val("stt").trim(),
-         model:val("model").trim(),port:Number(val("port")),ui:language}
+         model:val("model").trim(),port:Number(val("port")),ui:language,liveLanguage:val("liveLang")||"en",documentLanguage:val("makeLang")||"en"}
 }
 let saveQueue=Promise.resolve();
 function persist(){
@@ -442,7 +442,7 @@ function bind(){
  $("folder").addEventListener("input",()=>{$("path").textContent=val("folder")+"  /  "+format.toUpperCase()});
  let delay;
  $("query").oninput=()=>{clearTimeout(delay);delay=setTimeout(()=>loadHistory(0).catch(failure),200)};
- for(const id of ["captureSource","speechEngine","mediaModel","compute","chunk","captionDelay","folder","device","monitor","mode","stt","language","timestamps","model","port"]){
+ for(const id of ["makeLang","liveLang","captureSource","speechEngine","mediaModel","compute","chunk","captionDelay","folder","device","monitor","mode","stt","language","timestamps","model","port"]){
   $(id).onchange=()=>{
    if(["chunk","captionDelay"].includes(id))$(id).value=Math.min(Number($(id).max),Math.max(Number($(id).min),Math.round(Number(val(id)))));
    if(["captureSource","speechEngine","compute","mediaModel"].includes(id))paintDevices();
@@ -536,6 +536,7 @@ async function init(){
  windowConnection();
  setup=await api("setup");audio=setup.audio;cfg=setup.settings;language=cfg.ui;format=cfg.fmt;
  for(const id of ["folder","mode","language","stt","port","model"])$(id).value=cfg[id];
+ $("liveLang").value=cfg.liveLanguage||"en";$("makeLang").value=cfg.documentLanguage||"en";
  $("timestamps").checked=cfg.timestamps;
  $("captureSource").value=cfg.input||"mic";$("speechEngine").value=cfg.speech||"hex";$("compute").value=cfg.compute||"auto";
  $("chunk").value=cfg.chunk||4;$("captionDelay").value=cfg.delay||0;

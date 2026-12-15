@@ -241,7 +241,7 @@ fn offline(src: &V, ls: &[String], size: usize, lang: &str, web: &[V]) -> Result
 }
 pub fn compose(h: &Hub, a: &V, progress: impl Fn(usize, usize) -> Result<()>) -> Result<V> {
     let src = prepare(a)?;
-    let language = a.req("lang").unwrap_or("tr");
+    let language = a.req("lang").unwrap_or("en");
     let lang_name = lang(language)?;
     let size = a.get("size").map(|_| a.n("size")).unwrap_or(5);
     ensure!((1..=12).contains(&size), "Choose 1–12 sections");

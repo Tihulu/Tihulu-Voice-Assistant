@@ -6,12 +6,12 @@ api.runtime.onConnect.addListener(tab=>{
  const host=api.runtime.connectNative("io.github.tihulu.hex_helper");
  let active=true;
  tab.onMessage.addListener(data=>{
-  if(active&&["hello","pcm","save","close"].includes(data.op))host.postMessage(data)
+  if(active&&["hello","start","pcm","save","close"].includes(data.op))host.postMessage(data)
  });
  host.onMessage.addListener(data=>{if(active)tab.postMessage(data)});
  host.onDisconnect.addListener(()=>{
   const error=api.runtime.lastError?.message;
-  if(active){tab.postMessage({error:error||"Yerel motor bağlantısı kapandı."});tab.disconnect()}
+  if(active){tab.postMessage({error:error||"Local host disconnected."});tab.disconnect()}
   active=false
  });
  tab.onDisconnect.addListener(()=>{active=false;host.disconnect()})

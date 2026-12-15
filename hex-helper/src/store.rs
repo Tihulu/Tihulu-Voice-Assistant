@@ -53,7 +53,7 @@ pub fn rows(c: &Connection, sql: &str, p: impl rusqlite::Params) -> Result<Vec<V
     Ok(result)
 }
 pub fn prefs(changes: &V, save: bool) -> Result<V> {
-    let mut cfg = json!({"folder":home().join("Hex-Notlar"),"title":"","fmt":"txt","timestamps":true,"device":"","mode":"auto","language":"","stt":"","port":1337,"model":"","ui":if env::var("LANG").unwrap_or_default().starts_with("tr"){"tr"}else{"en"},
+    let mut cfg = json!({"folder":home().join("Hex-Notlar"),"title":"","fmt":"txt","timestamps":true,"device":"","mode":"auto","language":"","stt":"","port":1337,"model":"","ui":"en","documentLanguage":"en","liveLanguage":"en",
  "input":"mic","monitor":"","speech":"hex","chunk":4,"delay":0,"mediaModel":"","compute":"auto"});
     let mut c = db(false)?;
     let tx = c.transaction_with_behavior(if save {
@@ -93,6 +93,8 @@ pub fn prefs(changes: &V, save: bool) -> Result<V> {
         "Invalid capture options"
     );
     port(&cfg)?;
+    lang(cfg.s("documentLanguage"))?;
+    lang(cfg.s("liveLanguage"))?;
     ensure!(
         regex::Regex::new(r"^[A-Za-z-]{0,20}$")?.is_match(cfg.s("language"))
             && regex::Regex::new(r"^(\w[\w.-]{0,149})?$")?.is_match(cfg.s("stt")),

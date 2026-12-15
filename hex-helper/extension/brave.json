@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Hex Helper · Video captions",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Optional on-device subtitles for the selected video. Start or stop from the toolbar.",
   "permissions": [
     "activeTab",

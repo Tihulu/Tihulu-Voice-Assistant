@@ -311,7 +311,7 @@ class Suite(unittest.TestCase):
         for _ in range(2):
             sp.run(["bash",str(ROOT/"install.sh")],check=True,env=self.env,stdout=sp.DEVNULL)
         app=self.root/".local/bin/hex-helper"
-        self.assertEqual(sp.check_output([str(app),"--version"],env=self.env,text=True).strip(),"0.4.0")
+        self.assertEqual(sp.check_output([str(app),"--version"],env=self.env,text=True).strip(),"0.5.0")
         desktop=self.root/"data/applications/io.github.Tihulu.HexHelper.desktop"
         self.assertIn(str(app),desktop.read_text())
         self.assertTrue((self.root/"data/jarvis/hex-helper/current/hex-helper").is_file())
@@ -582,7 +582,7 @@ class Suite(unittest.TestCase):
         pcm=base64.b64encode(b"\x20\x10"*3200).decode()
         hello,bad,small,voice,done=self.native(dict(op="hello"),dict(op="list"),dict(op="pcm",data="AQ=="),
             dict(op="pcm",data=pcm),dict(op="close"))
-        self.assertEqual(hello["version"],"0.4.0")
+        self.assertEqual(hello["version"],"0.5.0")
         self.assertNotIn("token",hello)
         self.assertIn("error",bad)
         self.assertIn("error",small)
@@ -596,6 +596,82 @@ class Suite(unittest.TestCase):
         self.assertEqual(item["rows"][0]["text"],"Altyazı")
         self.assertEqual(item["rows"][0]["start"],1225)
         self.assertFalse(self.api("connections")["accounts"]["profiles"])
+
+    def test_subtitle_preferences_and_validation(self):
+        import base64
+        initial=self.api("setup")["settings"]
+        self.assertEqual((initial["ui"],initial["liveLanguage"],initial["documentLanguage"]),("en","en","en"))
+        self.api("preferences",settings=dict(ui="tr",liveLanguage="de",documentLanguage="en",language="tr"))
+        self.api("preferences",settings=dict(liveLanguage="bogus"),expected=400)
+        info,invalid,bad,over,dup,engine,start,voice=self.native(
+            dict(op="hello"),dict(op="start",sourceLanguage="en;id"),
+            dict(op="start",targets=["bad"]),dict(op="start",targets="en"),
+            dict(op="start",targets=["tr","tr"]),dict(op="start",translator="http://example.org"),
+            dict(op="start",sourceLanguage="en",speech="smart"),
+            dict(op="pcm",data=base64.b64encode(b"\x20\x10"*3200).decode()))
+        for result in (invalid,bad,over,dup,engine):
+            self.assertIn("error",result)
+        self.assertEqual(len(info["sources"].split()),100)
+        self.assertTrue({"en","tr","es"}<=set(info["targets"].split()))
+        self.assertEqual(len(info["targets"].split()),32)
+        self.assertEqual(voice["language"],"en")
+        self.assertIn("Hex CLI",start["backend"])
+        self.assertEqual(self.api("setup")["settings"]["language"],"tr")
+        self.assertEqual(self.api("setup")["settings"]["liveLanguage"],"de")
+        excess,=self.native(dict(op="start",targets="en tr de pl nl fr ar".split()))
+        self.assertIn("error",excess)
+
+    def test_streaming_media_center_translation(self):
+        import base64,struct,select
+        # Simulate the independently installed Media Center service, not a network model.
+        rt=self.root/".local/share/tihulu-tv-center"
+        runtime=rt/"ai-runtime"
+        packages=self.root/".local/share/argos-translate/packages/translate-en_tr"
+        for path in (packages,rt/"tv_center",rt/"textcenter",runtime/"bin"):
+            path.mkdir(parents=True)
+        for marker in (rt/"tv_center/cuda_faster_whisper.py",rt/"textcenter/compute.py",
+                       rt/"tv_center/translation_worker.py",runtime/".tihulu-owned-ai-runtime",
+                       runtime/".tihulu-argos-ready"):
+            marker.touch()
+        (packages/"metadata.json").write_text(json.dumps(dict(from_code="en",to_code="tr")))
+        exe=runtime/"bin/python3"
+        exe.write_text("""#!/usr/bin/env python3
+import sys,os,json
+assert os.environ["HF_HUB_OFFLINE"]=="1"
+assert sys.argv[-2:]==["tv_center.translation_worker","--serve-argos"]
+for i,line in enumerate(sys.stdin):
+ req=json.loads(line)
+ assert req["source"]=="en" and req["target"]=="tr"
+ print(json.dumps({"translated":"Merhaba "+str(i)}),flush=True)
+""")
+        exe.chmod(0o700)
+        host=sp.Popen([*self.cli,"native"],stdin=sp.PIPE,stdout=sp.PIPE,env=self.env,bufsize=0)
+        def write(**v):
+            data=json.dumps(v).encode()
+            host.stdin.write(struct.pack("=I",len(data))+data)
+        def read():
+            self.assertTrue(select.select([host.stdout],[],[],5)[0],"Native message missing")
+            size,=struct.unpack("=I",host.stdout.read(4))
+            return json.loads(host.stdout.read(size))
+        try:
+            write(op="hello",id=1)
+            self.assertEqual(read()["translation"]["pairs"],["en-tr"])
+            write(op="start",id=2,speech="hex",sourceLanguage="en",targets=["tr","en","de"])
+            self.assertIn("backend",read())
+            for i in [3,4]:
+                write(op="pcm",id=i,data=base64.b64encode(b"\x20\x10"*10000).decode())
+                raw=read()
+                self.assertIn("Mikrofon",raw["text"])
+                self.assertTrue(raw["translating"])
+                self.assertEqual(read(),dict(id=i,event="translation",text="Merhaba "+str(i-3),target="tr"))
+                self.assertEqual(read(),dict(id=i,event="translation",done=True,missing=["de"]))
+            write(op="close",id=5)
+            self.assertTrue(read()["closed"])
+        finally:
+            host.stdin.close()
+            host.wait(timeout=10)
+            host.stdout.close()
+
 
     def test_media_center_ggml(self):
         import base64
@@ -649,7 +725,7 @@ else:
  for i,s in enumerate(sys.stdin):
   obj=json.loads(s)
   assert obj["audio"] and obj["model"].endswith("large-v3-turbo")
-  print(json.dumps({"text":"CT2 "+str(i)}),flush=True)
+  print(json.dumps({"text":"CT2 "+str(i),"language":"tr","language_probability":0.93}),flush=True)
 """)
         exe.chmod(0o700)
         self.assertTrue(self.api("media")["media"]["cudaWorker"])
@@ -657,7 +733,14 @@ else:
         self.assertTrue(self.api("test-gpu")["cuda_tested"])
         msg=dict(op="pcm",data=base64.b64encode(b"\x20\x10"*16000).decode())
         first,second=self.native(msg,msg)
+        self.assertEqual(first["language"],"tr")
         self.assertEqual((first["text"],second["text"]),("CT2 0","CT2 1"))
+        exe.write_text("#!/bin/sh\nexit 1\n")
+        _,smart=self.native(dict(op="start",speech="smart",sourceLanguage="en"), msg)
+        self.assertIn("Hex CLI",smart["backend"])
+        self.assertIn("16000",smart["text"])
+        _,forced=self.native(dict(op="start",speech="media",sourceLanguage="en"), msg)
+        self.assertIn("error",forced)
 
     def test_model_research_and_safe_exports(self):
         import zipfile,xml.etree.ElementTree as ET
