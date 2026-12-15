@@ -35,6 +35,12 @@ const session={id:"aa",title:"Laboratuvar",path:"/test/Lab.txt",created:900,sour
 const settings={folder:"/test",title:"",mode:"auto",device:"",ui:"en",model:"m",
                 language:"",port:1337,stt:"",fmt:"txt",timestamps:true};
 const handlers={
+ connections:()=>({accounts:{profiles:[],pending:[],cli:[],tools:{},errors:{}},runtime:{running:false,installed:{}}}),
+ prepare:args=>({...args,count:1,calls:1}),
+ compose:()=>({ticket:"temp"}),
+ production:()=>({state:"ready",draft:{title:"Örnek",summary:"Yazı",lang:"tr",actions:["Test"],sources:["Deneme"],
+    sections:[{title:"Başlık",body:"İçerik",points:["Fikir"],notes:"Not",refs:[1]}]}}),
+ "publish-file":()=>({path:"/test/report.docx"}),
  setup:()=>({settings,audio:{cli:true,api:true,devices:[{id:"d",name:"Mic"}]}}),
  status:()=>current,preferences:a=>a.settings, list:()=>current.id?[session]:[],
  start:()=>current={...current,id:"aa",state:"recording",elapsed:1000,partial:true,draft:"Draft"},
@@ -56,7 +62,7 @@ const context=vm.createContext({
  document:{getElementById:key=>fields[key],body:new View(),documentElement:{},createElement:t=>new View(t),
            querySelectorAll:()=>[],addEventListener(){}},
  sessionStorage:{setItem(){}},window:{documentPictureInPicture:{requestWindow:async()=>pip},addEventListener(){},history:{replaceState(){}}},
- setTimeout(){},clearTimeout(){},setInterval(){},confirm(){return true},Option:View,
+ setTimeout(fn,delay){if(delay===75||delay===650)queueMicrotask(fn)},clearTimeout(){},setInterval(){},confirm(){return true},Option:View,
  fetch:async (url,opt)=>{
     if(url.endsWith("/window"))return {ok:false};
     const op=url.slice(5);
@@ -68,6 +74,7 @@ const context=vm.createContext({
 });
 const evaluate=s=>vm.runInContext(s,context);
 (async()=>{
+ evaluate(source("create.js"));
  evaluate(source("studio.js"));
  await evaluate(source("app.js").replace(/init\(\)\.catch.*$/m,"init()"));
  assert.equal(fields.stage.textContent,"New session");
@@ -167,5 +174,40 @@ const evaluate=s=>vm.runInContext(s,context);
  await fields.copy.onclick();
  assert.equal(writes.length,1);
  assert(writes[0].includes("İstanbul denemesi"));
+ await fields.make.onclick();
+ assert(fields.creator.open);
+ assert(fields.docSource.value.includes("İstanbul"));
+ await fields.appendNote.onclick();
+ assert(fields.modal.open);
+ await fields.content.children.at(-1).children[0].click();
+ assert(!fields.modal.open);
+ assert(fields.docSource.value.split("İstanbul").length>2);
+ assert(!requests.includes("catalog")&&!requests.includes("compose"));
+ fields.makeSize.value="4";fields.makeMode.value="general";
+ fields.makeProvider.value="openai";await fields.makeProvider.onchange();
+ fields.makeKey.value="secret";fields.makeModel.value="model";
+ context.confirm=()=>false;
+ await fields.createDoc.onclick();
+ assert(!requests.includes("compose"));
+ context.confirm=()=>true;
+ fields.makeProvider.value="offline";await fields.makeProvider.onchange();
+ assert.equal(fields.makeKey.value,"");
+ await fields.createDoc.onclick();
+ assert.equal(evaluate("maker.tab"),"brief");
+ assert.equal(evaluate("maker.draft.title"),"Örnek");
+ assert.equal(sent.filter(([name])=>name==="compose").at(-1)[1].allowCloud,false);
+ await fields.reportTab.onclick();
+ assert.equal(evaluate("maker.tab"),"report");
+ await fields.editTab.onclick();
+ assert.equal(evaluate("maker.tab"),"edit");
+ await fields.slidesTab.onclick();
+ assert.equal(evaluate("chapters(maker.draft).length"),3);
+ assert.equal(fields.draftView.children[0].className,"deckViewer");
+ await fields.saveTab.onclick();
+ const exportBox=fields.draftView.children[0];
+ await exportBox.children.find(n=>n.textContent==="Dosyayı kaydet").click();
+ assert(requests.includes("publish-file"));
+ assert(!JSON.stringify(sent).includes("secret"));
+ assert.equal(writes.length,1);
  console.log("UI logic OK");
 })().catch(err=>{console.error(err);process.exitCode=1});

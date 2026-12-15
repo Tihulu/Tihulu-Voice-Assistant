@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hex Helper · Jarvis</title>
 <link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/create.css">
+<script src="/create.js" defer></script>
 <script src="/studio.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
@@ -33,6 +35,7 @@
     <div class="crumb"><span data-tr="Stüdyo">Studio</span><i data-icon="right"></i><strong id="stage"></strong></div>
     <div class="spacer"></div>
     <button id="liveLink" hidden><b class="light"></b><span data-tr="Canlıya dön">Return to live</span></button>
+    <button id="make" class="outline" data-tip="Create a brief, report or presentation|Özet, rapor veya sunum oluştur"><i data-icon="spark"></i><span data-tr="Üret">Create</span></button>
     <button id="lang" data-tip="Interface language|Arayüz dili"><i data-icon="globe"></i><span>EN</span></button>
     <button id="captions" data-tip="Floating captions|Yüzen altyazı"><i data-icon="captions"></i><span data-tr="Altyazı">Captions</span></button>
     <button id="compact" data-tip="Focus mode|Odak modu"><i data-icon="focus"></i><span data-tr="Odak">Focus</span></button>
@@ -129,6 +132,7 @@
         </section>
       </div>
       <div id="assistant" class="sideScroll" hidden>
+        <button id="makeFromAI" class="outline full"><i data-icon="stack"></i><span data-tr="Özet, rapor ve sunum">Brief, report and slides</span></button>
         <div class="sectionHead"><i data-icon="spark"></i><h2 data-tr="Yerel model">Local model</h2></div>
         <div class="pair"><label><span data-tr="Sunucu">Server</span><select id="provider"><option value="1337">Jan</option><option value="11434">Ollama</option><option value="1234">LM Studio</option><option value="0" data-tr="Özel">Custom</option></select></label>
         <label><span data-tr="Port">Port</span><input type="number" id="port" min="1" max="65535"></label></div>
@@ -171,6 +175,105 @@
     </aside>
   </div>
 </main>
+<dialog id="creator" aria-labelledby="createTitle">
+  <div class="makeHeader"><i data-icon="stack"></i><h2 id="createTitle" data-tr="Üretim stüdyosu">Creation studio</h2>
+    <div class="spacer"></div><button id="loadDoc" data-tip="Open TXT, MD or draft JSON|TXT, MD veya JSON taslağı aç"><i data-icon="import"></i><span data-tr="Aç">Open</span></button>
+    <input type="file" id="sourceFile" accept=".txt,.md,.json" hidden>
+    <button id="closeMaker" data-tip="Close studio|Stüdyoyu kapat"><i data-icon="x"></i></button>
+  </div>
+  <div class="makeGrid">
+    <div id="makePanel">
+      <fieldset id="makeFields">
+        <h2 data-tr="İçerik">Content</h2>
+        <label><span data-tr="Hazırlama biçimi">Writing style</span><select id="makeMode">
+          <option value="general" data-tr="Genel özet ve rapor">Brief and report</option>
+          <option value="research" data-tr="Araştırma ve laboratuvar">Research and lab</option>
+          <option value="class" data-tr="Ders ve çalışma notları">Lesson and study notes</option>
+          <option value="decision" data-tr="Kararlar ve görevler">Decisions and tasks</option>
+          <option value="engineering" data-tr="Yazılım ve OpenCode">Engineering and OpenCode</option>
+        </select></label>
+        <div class="pair">
+          <label><span data-tr="Çıktı dili">Language</span><select id="makeLang">
+            <option value="tr">Türkçe</option><option value="en">English</option><option value="de">Deutsch</option>
+            <option value="fr">Français</option><option value="es">Español</option><option value="auto" data-tr="Kaynak dili">Original</option>
+          </select></label>
+          <label><span data-tr="Bölüm sınırı">Sections</span><input id="makeSize" type="number" min="1" max="12" value="5"></label>
+        </div>
+        <hr>
+        <div class="flexLine"><h2 data-tr="Model bağlantısı">Model connection</h2><div class="spacer"></div><span class="scope" id="cloudBadge"></span></div>
+        <label><span data-tr="Sağlayıcı">Provider</span><select id="makeProvider">
+          <option value="offline" data-tr="Çevrimdışı · cümle seçkisi">Offline · sentence selection</option>
+          <option value="jan">Jan</option><option value="ollama">Ollama</option><option value="lm">LM Studio</option>
+          <option value="local" data-tr="Özel yerel sunucu">Custom local server</option>
+          <option value="managed" data-tr="Bilgisayarda başlat · Ollama / GGUF">Start here · Ollama / GGUF</option>
+          <option value="chatgpt">OpenAI · ChatGPT OAuth</option>
+          <option value="google-account">Google Cloud · Gemini OAuth</option>
+          <option value="claude-account">Claude Console · OAuth</option>
+          <option value="router-account">OpenRouter · OAuth / DeepSeek</option>
+          <option value="openai">OpenAI · API key</option><option value="gemini">Google Gemini · API key</option>
+          <option value="claude">Claude · API key</option><option value="deepseek">DeepSeek · API key</option>
+          <option value="router">OpenRouter · API key</option>
+        </select></label>
+        <div id="modelRunner" hidden>
+          <label><span data-tr="Çalıştırıcı">Runtime</span><select id="runner">
+            <option value="ollama">Ollama</option><option value="gguf">llama.cpp · GGUF</option>
+          </select></label>
+          <div class="flexLine" id="ggufField" hidden><input id="modelFile" autocomplete="off" placeholder="~/Models/…gguf" aria-label="GGUF"><button id="findModelFile" data-tip="Choose GGUF|GGUF seç"><i data-icon="folder"></i></button></div>
+          <button class="outline full" id="runModel"></button>
+        </div>
+        <label id="portLine"><span data-tr="Yerel port">Local port</span><input id="makePort" type="number" min="1" max="65535"></label>
+        <label id="keyLine"><span data-tr="API anahtarı · bu pencere">API key · this window</span>
+          <input type="password" id="makeKey" autocomplete="off" data-ph="Paste key|Anahtarı yapıştır"></label>
+        <div id="accountLine" hidden>
+          <label id="accountSelect"><span data-tr="ChatGPT hesabı">ChatGPT account</span><select id="profile"></select></label>
+          <label id="projectLine"><span data-tr="Google Cloud proje kimliği">Google Cloud project ID</span><input id="googleProject" placeholder="my-project-123"></label>
+          <div class="flexLine"><button class="outline" id="connectAccount"></button><button id="disconnectAccount" data-tr="Çıkış">Sign out</button></div>
+          <p id="accountStatus"></p>
+          <a id="googleSetup" href="https://cloud.google.com/sdk/docs/install" target="_blank" rel="noopener noreferrer" data-tr="Google Cloud CLI kurulumu">Google Cloud CLI setup</a>
+          <a id="claudeSetup" href="https://platform.claude.com/docs/en/cli-sdks-libraries/cli/authentication" target="_blank" rel="noopener noreferrer" data-tr="Anthropic CLI ile giriş">Anthropic CLI sign-in</a>
+          <a id="usageLink" href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer" data-tr="ChatGPT kullanımını yönet">Manage ChatGPT usage</a>
+          <a id="routerLink" href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" data-tr="OpenRouter anahtarlarını yönet">Manage OpenRouter keys</a>
+        </div>
+        <div id="modelLine">
+          <label for="makeModel" data-tr="Model kimliği">Model ID</label>
+          <div class="field"><input id="makeModel" list="catalog" autocomplete="off" data-ph="Type or discover|Yaz veya tara">
+          <button id="modelScan" data-tip="List models|Modelleri listele"><i data-icon="refresh"></i></button></div>
+          <datalist id="catalog"></datalist>
+        </div>
+        <p id="providerHint"></p>
+      </fieldset>
+      <div id="generateBar">
+        <button id="createDoc" class="primary full"><i data-icon="spark"></i><span data-tr="Taslağı oluştur">Generate draft</span></button>
+        <button id="cancelDoc" class="outline full" hidden data-tr="Üretimi durdur">Stop generation</button>
+      </div>
+    </div>
+    <div id="makeRight">
+      <div id="makeTabs">
+        <button id="sourceTab" data-tr="Kaynak">Source</button>
+        <button id="briefTab" data-tr="Özet">Brief</button>
+        <button id="reportTab" data-tr="Rapor">Report</button>
+        <button id="slidesTab" data-tr="Sunum">Slides</button>
+        <div class="spacer"></div>
+        <button id="editTab" data-tip="Edit draft|Taslağı düzenle"><i data-icon="pen"></i></button>
+        <button id="saveTab" data-tip="Save a copy|Kopyayı kaydet"><i data-icon="download"></i><span data-tr="Kaydet">Save</span></button>
+      </div>
+      <div id="makeBody">
+        <section id="sourceView">
+          <div class="flexLine"><h2 data-tr="Kaynak metin">Source material</h2><div class="spacer"></div><button id="useRows" data-tr="Görünen satırları al">Use visible lines</button><button id="appendNote" data-tr="+ Oturum ekle">+ Add session</button><button id="useDemo" data-tr="Örnek yükle">Try example</button></div>
+          <input id="docTitle" autocomplete="off" maxlength="150" data-ph="Title (optional)|Başlık (isteğe bağlı)">
+          <textarea id="docSource" spellcheck="false" data-ph="Use your transcript, open a text file or paste notes here.|Transkripti kullan, metin dosyası aç veya notlarını buraya yapıştır."></textarea>
+          <div class="flexLine"><small id="sourceMeta"></small><div class="spacer"></div><button id="redact" data-tr="Hassas bilgileri maskele">Mask sensitive details</button></div>
+          <label id="instructionsLine"><span data-tr="Hedef kitle ve özel istekler">Audience and instructions</span>
+            <textarea id="instructions" maxlength="1200" rows="3" data-ph="For example, explain the method to first-year students and keep equations.|Örneğin yöntemi birinci sınıf öğrencilerine anlat ve denklemleri koru."></textarea>
+          </label>
+          <p id="sendInfo"></p>
+        </section>
+        <section id="draftView" hidden></section>
+      </div>
+      <div id="makeStatus" role="status" hidden></div>
+    </div>
+  </div>
+</dialog>
 <dialog id="modal"><div class="dialogHead"><h2 id="modalTitle"></h2><button id="close" data-tip="Close|Kapat"><i data-icon="x"></i></button></div><div id="content"></div></dialog>
 <div id="toast" role="status" hidden></div>
 </body></html>

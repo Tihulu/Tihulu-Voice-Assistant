@@ -31,7 +31,7 @@ trap 'rm -rf -- "$stage"' EXIT
 mkdir "$version/helper" "$version/ui"
 cp main.py README.md "$version/"
 cp helper/*.py "$version/helper/"
-cp ui/{app.js,studio.js,index.html,style.css,icon.svg} "$version/ui/"
+cp ui/{app.js,studio.js,create.js,index.html,style.css,create.css,icon.svg} "$version/ui/"
 if [[ -f ../LICENSE ]]; then cp ../LICENSE "$version/"; fi
 touch "$version/.hex-helper"
 "$python" -EsB "$version/main.py" --version

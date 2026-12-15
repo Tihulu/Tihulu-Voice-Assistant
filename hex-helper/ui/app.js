@@ -66,7 +66,7 @@ async function windowConnection(){
 let toastTimer;
 function notify(msg,error=false){
  const t=$("toast");t.hidden=false;t.textContent=msg;t.className=error?"error":"";
- if($("modal").open)$("modal").append(t);else document.body.append(t);
+ if($("modal").open)$("modal").append(t);else if($("creator").open)$("creator").append(t);else document.body.append(t);
  clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.hidden=true,error?6500:3500)
 }
 function failure(e){notify(e.message||String(e),true)}
@@ -316,7 +316,7 @@ async function choose(kind,initial,done){
  if(!v.fallback){if(v.path)await done(v.path);return}
  const list=async path=>{
   const dir=await api("browse",{kind,path});
-  const box=dialog(kind==="file"?tr("Choose a file","Dosya seç"):tr("Choose a folder","Klasör seç"));
+  const box=dialog(kind!=="directory"?tr("Choose a file","Dosya seç"):tr("Choose a folder","Klasör seç"));
   const text=field(box,tr("Location","Konum"),dir.path);
   text.onkeydown=e=>{if(e.key==="Enter")list(text.value).catch(failure)};
   button(box,tr("Home","Ev dizini"),()=>list(dir.home),"");
@@ -394,7 +394,7 @@ async function diagnostics(){
  if(!active())button(box,tr("Quit engine","Motoru kapat"),async()=>{await api("shutdown");closeDialog();window.close()},"outline full")
 }
 function bind(){
- studioBind();
+ studioBind();makeBind();
  action("record",()=>ongoing()?control("stop"):view?newSession():start());
  action("pause",()=>control(job.state==="paused"?"resume":"pause"));
  action("bookmark",async()=>{
@@ -426,7 +426,7 @@ function bind(){
  action("rightToggle",()=>{document.body.classList.toggle("showPanel");document.body.classList.remove("showRail")});
  action("compact",()=>{document.body.classList.remove("showPanel","showRail");document.body.classList.toggle("focus");$("compact").classList.toggle("on");scrollDown()});
  document.addEventListener("keydown",ev=>{
-  if(ev.key==="Escape"&&!$("modal").open){
+  if(ev.key==="Escape"&&!$("modal").open&&!$("creator").open){
    document.body.classList.remove("showPanel","showRail","focus");$("compact").classList.remove("on")
   }
  });

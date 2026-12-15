@@ -12,13 +12,17 @@ import signal
 import subprocess as sp
 import threading
 import time
+from urllib.parse import urlsplit
 
 from . import VERSION, audio, mcp, models, rewind, memory
+from . import accounts, documents, workshop
+from .providers import Providers
 from .storage import HOME, RUN, LOCK, Journal, private, folder_path
 
 UI = Path(__file__).resolve().parents[1]/"ui"
 DISCOVERY = RUN/"engine.json"
 STATIC = {"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
+          "/create.js":("create.js","text/javascript"),"/create.css":("create.css","text/css"),
           "/style.css":("style.css","text/css"),"/studio.js":("studio.js","text/javascript"),"/icon.svg":("icon.svg","image/svg+xml")}
 
 
@@ -50,7 +54,8 @@ def browse(kind, name):
                 continue
             try:
                 directory=obj.is_dir()
-                if directory or (kind=="file" and obj.is_file() and Path(obj.name).suffix.lower() in audio.MEDIA):
+                types = (".gguf",) if kind=="gguf" else audio.MEDIA if kind=="file" else ()
+                if directory or (obj.is_file() and Path(obj.name).suffix.lower() in types):
                     entries.append({"name":obj.name,"dir":directory,"path":obj.path})
             except OSError:
                 continue
@@ -69,6 +74,8 @@ class Service(ThreadingHTTPServer):
         self.desktop=desktop
         self.journal=Journal()
         self.engine=audio.Engine(self.journal)
+        self.providers=Providers(self.origin)
+        self.queue=workshop.Queue(self.providers)
         self.closing=threading.Event()
         self.clients=set()
         self.sync=threading.Lock()
@@ -76,6 +83,29 @@ class Service(ThreadingHTTPServer):
 
     def dispatch(self,op,a):
         j,e=self.journal,self.engine
+        hub=self.providers
+        if op=="connections":
+            return hub.info()
+        if op=="link":
+            return hub.accounts.link(a["provider"],a.get("profile",""))
+        if op=="unlink":
+            return hub.accounts.unlink(a["provider"],a.get("profile",""))
+        if op=="catalog":
+            return hub.list_models(a)
+        if op=="runtime-start":
+            return hub.runtime.start(a["kind"],a.get("path"))
+        if op=="runtime-stop":
+            return hub.runtime.stop()
+        if op=="prepare":
+            return workshop.prepare(a)
+        if op=="compose":
+            return self.queue.start(a)
+        if op=="production":
+            return self.queue.poll(a["ticket"],a.get("cancel") is True)
+        if op=="draft":
+            return workshop.validate(a["draft"])
+        if op=="publish-file":
+            return documents.save(a)
         if op=="status":
             return {**e.status(),"desktop":self.desktop,"version":VERSION}
         if op=="setup":
@@ -169,7 +199,7 @@ class Service(ThreadingHTTPServer):
                         self.engine.control("stop")
                     except ValueError:
                         pass
-            elif self.desktop and idle>45:
+            elif self.desktop and idle>45 and not self.queue.current and not self.providers.accounts.info()["pending"]:
                 self.closing.set()
         self.shutdown()
 
@@ -202,6 +232,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.headers.get("Origin",expected)==expected)
 
     def do_GET(self):
+        target=urlsplit(self.path)
+        if target.path in accounts.CALLBACKS and "http://"+self.headers.get("Host","")==self.server.origin:
+            try:
+                self.server.providers.accounts.callback(target.path,target.query)
+            except Exception:
+                return self.send(b"Authorization unsuccessful. Return to Hex Helper and try again.",400,"text/plain")
+            return self.send(b"Account connected. You can close this tab and return to Hex Helper.",200,"text/plain")
         if not self.allowed() or self.path not in STATIC:
             return self.send({},404)
         path,mime=STATIC[self.path]
@@ -271,6 +308,7 @@ def serve(desktop=False):
             finally:
                 s.closing.set()
                 DISCOVERY.unlink(missing_ok=True)
+                s.providers.runtime.stop()
                 job=s.engine.job
                 if job and job.thread.is_alive():
                     try:

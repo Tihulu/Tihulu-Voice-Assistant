@@ -61,8 +61,9 @@ def folder_path(name, create=True):
     return path
 
 
-def new_file(folder, stem, fmt, *, audio=False):
-    if (audio and fmt != "wav") or (not audio and fmt not in FORMATS):
+def new_file(folder, stem, fmt, *, audio=False, document=False):
+    allowed = ("txt","md","json","html","docx","pptx") if document else (("wav",) if audio else FORMATS)
+    if fmt not in allowed:
         raise ValueError("Unsupported format")
     safe = re.sub(r"[^\w .()-]+", "-", stem, flags=re.UNICODE).strip(" .-") or "Transcript"
     safe = safe.encode()[:170].decode(errors="ignore")
@@ -70,7 +71,7 @@ def new_file(folder, stem, fmt, *, audio=False):
         name = f"{safe}{' (' + str(number) + ')' if number else ''}.{fmt}"
         try:
             fd = os.open(folder / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            if audio:
+            if audio or document:
                 return os.fdopen(fd, "wb"), str(folder / name)
             return os.fdopen(fd, "w", encoding="utf-8"), str(folder / name)
         except FileExistsError:

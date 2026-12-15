@@ -251,7 +251,10 @@ class Suite(unittest.TestCase):
         rows=self.api("read",id=sid)["rows"]
         self.assertEqual(len([r for r in rows if r["kind"]=="mark"]),1)
         self.assertGreaterEqual(len(rows),3)
-        self.assertEqual(rows[-1]["start"],ms)
+        # The fast fixture can finish several 8-second windows during CLI startup.
+        speech=[r for r in rows if r["kind"]=="speech"]
+        self.assertTrue(any(r["start"]==ms for r in speech))
+        self.assertEqual([r["end"] for r in speech[:-1]],[r["start"] for r in speech[1:]])
         self.assertEqual(len(self.api("read",id=sid,after=rows[-2]["seq"])["rows"]),1)
 
     def test_file_history_export(self):
@@ -307,7 +310,7 @@ class Suite(unittest.TestCase):
         for _ in range(2):
             sp.run(["bash",str(ROOT/"install.sh")],check=True,env=self.env,stdout=sp.DEVNULL)
         app=self.root/".local/bin/hex-helper"
-        self.assertEqual(sp.check_output([str(app),"--version"],env=self.env,text=True).strip(),"0.2.0")
+        self.assertEqual(sp.check_output([str(app),"--version"],env=self.env,text=True).strip(),"0.3.0")
         desktop=self.root/"data/applications/io.github.Tihulu.HexHelper.desktop"
         self.assertIn(str(app),desktop.read_text())
         self.assertTrue((self.root/"data/jarvis/hex-helper/current/ui/studio.js").is_file())
@@ -506,7 +509,7 @@ class Suite(unittest.TestCase):
             self.api("excerpt",400,id=sid,seconds=60)
 
     def test_new_static_assets(self):
-        for path in ("/","/app.js","/studio.js","/style.css","/icon.svg"):
+        for path in ("/","/app.js","/studio.js","/create.js","/style.css","/create.css","/icon.svg"):
             c=http.client.HTTPConnection("127.0.0.1",self.conn["port"],timeout=5)
             try:
                 c.request("GET",path)
@@ -517,9 +520,24 @@ class Suite(unittest.TestCase):
             finally:
                 c.close()
 
+    def test_create_and_engine_cli(self):
+        response=self.cli_run("compose","--input","-","--format","report","--format","slides",
+                              "--format","draft","--folder",str(self.root),
+                              raw="Kabloyu değiştirdik. Gecikme azaldı. Yeni ölçüm planladık.")
+        files=[Path(json.loads(r)["path"]) for r in response.splitlines()]
+        self.assertEqual([p.suffix for p in files],[".docx",".pptx",".json"])
+        self.assertTrue(all(f.exists() for f in files))
+        draft=json.loads(files[2].read_text())["draft"]
+        self.assertIn("Gecikme",draft["sections"][0]["body"])
+        self.assertEqual(self.api("status")["state"],"idle")
+        self.assertFalse(self.api("list"))
+        with self.assertRaises(sp.CalledProcessError):
+            sp.run([*self.cli,"compose","--provider","deepseek","--input","-","--model","test"],
+                   input="Never send",env=self.env,text=True,check=True,capture_output=True,timeout=20)
+
     def test_ui_contract(self):
         html=(ROOT/"ui/index.html").read_text()
-        js=(ROOT/"ui/app.js").read_text()+(ROOT/"ui/studio.js").read_text()
+        js="\n".join(f.read_text() for f in (ROOT/"ui").glob("*.js"))
         ids=re.findall(' id="([^"]+)"',html)
         self.assertEqual(len(set(ids)),len(ids))
         refs=re.findall(r'(?<!\$)(?:\$|action|set|val)\("([A-Za-z]+)"',js)
@@ -528,7 +546,7 @@ class Suite(unittest.TestCase):
             self.assertIn(name+':"',js)
         self.assertNotIn("eval(",js)
         if shutil.which("node"):
-            for src in ("app.js","studio.js"):
+            for src in ("app.js","studio.js","create.js"):
                 sp.run(["node","--check",str(ROOT/"ui"/src)],check=True)
 
 

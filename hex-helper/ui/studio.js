@@ -319,7 +319,7 @@ function shortcutList(){
  }
 }
 function studioKeys(ev){
- if(!ev.altKey||ev.ctrlKey||ev.metaKey||ev.shiftKey||ev.repeat||$("modal").open)return;
+ if(!ev.altKey||ev.ctrlKey||ev.metaKey||ev.shiftKey||ev.repeat||$("modal").open||$("creator").open)return;
  if(ev.target?.isContentEditable||["INPUT","TEXTAREA","SELECT"].includes(ev.target?.tagName))return;
  const id={KeyC:"captions",KeyP:"pause",KeyM:"bookmark",KeyR:"backward",KeyG:"compact",KeyS:"record"}[ev.code];
  if(!id||$(id).hidden||$(id).disabled||id==="record"&&(!ongoing()||job.state==="importing"))return;

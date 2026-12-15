@@ -11,7 +11,8 @@ import sys
 import time
 
 from helper import VERSION, mcp, server
-from helper.storage import RUN, private
+from helper import workshop, documents, providers
+from helper.storage import RUN, private, clock
 
 
 def call(op,args=None,timeout=12):
@@ -43,7 +44,9 @@ def launch_engine(desktop):
     if desktop:
         args.append("--desktop")
     with (RUN/"engine.log").open("w") as log:
-        proc=sp.Popen(args,stdin=sp.DEVNULL,stdout=log,stderr=log,start_new_session=True)
+        env=dict(os.environ)
+        env.pop("HEX_HELPER_MODEL_KEY",None)
+        proc=sp.Popen(args,stdin=sp.DEVNULL,stdout=log,stderr=log,start_new_session=True,env=env)
     for _ in range(100):
         time.sleep(.05)
         try:
@@ -107,6 +110,62 @@ def watch(text=False):
         time.sleep(.45)
 
 
+def produce(opts):
+    """Same request format as the studio. Do not put credentials in the argument vector."""
+    launch_engine(False)
+    if opts["id"]:
+        items=[]
+        cursor=0
+        while True:
+            page=call("read",{"id":opts["id"],"after":cursor})
+            session=page["session"]
+            for entry in page["rows"]:
+                cursor=entry["seq"]
+                stamp="["+clock(entry["start"])+"] " if session["source"]=="mic" else ""
+                items.append(stamp+entry["text"])
+            if not page["more"]:
+                break
+        text="\n".join(items)
+        default_title=session["title"]
+        dest=Path(session["path"]).parent
+    else:
+        file=opts["input"]
+        text=sys.stdin.read(90001) if file=="-" else Path(file).expanduser().read_text(encoding="utf-8")
+        default_title="" if file=="-" else Path(file).stem
+        dest=Path.cwd()
+    kind=opts["provider"]
+    if kind in providers.CLOUD and not opts["allow_cloud"]:
+        raise ValueError("This sends text externally. Pass --allow-cloud to proceed.")
+    if kind!="offline" and not opts["model"]:
+        raise ValueError("Choose --model ID")
+    args=workshop.prepare(dict(title=opts["title"] or default_title,source=text,
+                               guidance=opts["instructions"],mask=opts["mask"]))
+    args.update(provider=kind,model=opts["model"],mode=opts["mode"],size=opts["size"],lang=opts["lang"],
+                project=opts["project"],profile=opts["profile"],port=opts["port"],allowCloud=opts["allow_cloud"])
+    if kind in ("openai","deepseek","router","claude","gemini","local"):
+        args["key"]=os.getenv("HEX_HELPER_MODEL_KEY","")
+    if kind=="managed":
+        args["port"]=call("connections")["runtime"]["port"]
+    result=call("compose",args)
+    try:
+        while True:
+            state=call("production",result)
+            if state["state"]!="running":
+                break
+            time.sleep(.5)
+    except KeyboardInterrupt:
+        call("production",dict(result,cancel=True))
+        raise
+    if state["state"]!="ready":
+        raise ValueError(state.get("message","Cancelled"))
+    if "draft" not in state:
+        raise ValueError("Model did not produce a structured document. Try a different model or the desktop editor.")
+    folder=str(Path(opts["folder"] or dest).expanduser().resolve())
+    for kind in dict.fromkeys(opts["format"] or ["report"]):
+        event(call("publish-file",dict(draft=state["draft"],format=kind,theme=opts["theme"],folder=folder,
+                                       evidence=opts["evidence"]),timeout=30))
+
+
 def main():
     os.umask(0o077)
     parser=argparse.ArgumentParser(description="Jarvis • Hex Helper")
@@ -118,6 +177,22 @@ def main():
     p=sub.add_parser("opencode",help="Print a config fragment without changing OpenCode files")
     p.add_argument("--v1",action="store_true")
     sub.add_parser("mcp", help="Read-only MCP over stdio")
+    sub.add_parser("connections",help="Show connector status without secrets")
+    p=sub.add_parser("compose",help="Create one draft and export one or more files")
+    source=p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--id",help="Journal session ID")
+    source.add_argument("--input",help="UTF-8 source file or - for stdin")
+    p.add_argument("--provider",choices=sorted(providers.CLOUD|providers.LOCAL|{"offline"}),default="offline")
+    p.add_argument("--mode",choices=workshop.MODES,default="general")
+    p.add_argument("--lang",choices=workshop.LANG,default="tr")
+    p.add_argument("--theme",choices=documents.PALETTES,default="ink")
+    p.add_argument("--size",type=int,choices=range(1,13),default=5)
+    p.add_argument("--format",choices=documents.FORMATS,action="append")
+    p.add_argument("--port",type=int,default=1337)
+    for name in ("model","title","instructions","project","profile","folder"):
+        p.add_argument("--"+name,default="")
+    for name in ("evidence","allow-cloud","mask"):
+        p.add_argument("--"+name,action="store_true")
     sub.add_parser("watch").add_argument("--text",action="store_true",help="Print finalized lines as plain text")
     for action in ("status","toggle","pause","resume","stop","shutdown","devices","doctor"):
         sub.add_parser(action)
@@ -145,6 +220,10 @@ def main():
         return gui()
     if cmd=="engine":
         return server.serve(args["desktop"])
+    if cmd=="compose":
+        return produce(args)
+    if cmd=="connections":
+        launch_engine(False)
     if cmd=="mcp":
         return mcp.main()
     if cmd=="opencode":
