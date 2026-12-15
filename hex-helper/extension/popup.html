@@ -23,11 +23,20 @@ select{display:block;width:100%;height:35px;font-size:12px;min-width:0;padding:5
 input{accent-color:#74e4c4;margin:0 6px 0 0;vertical-align:-2px}#originalRow{display:flex;align-items:center;margin:8px 0;font-size:12px}#originalRow span{margin:0}
 #originalRow[hidden]{display:none}footer{margin-top:12px}#toggle{flex:1;color:#102522;background:#7de6c5;border:0;padding:11px 6px;font-size:14px}
 #toggle.off{background:#ffbcad;color:#3b201b}#save{padding:11px}footer button:hover:enabled{filter:brightness(1.09)}
+#connection{display:flex;align-items:center;justify-content:space-between;margin:5px 0 0;gap:8px}
+#connection span{font-size:11.5px;font-weight:600;color:#88e8ca}
+#connection span.alert{color:#ffd39e}
+#retry{font-size:11px;background:transparent;padding:4px 8px;color:#c5d5e6}
+#repair{padding:7px 8px;border:1px solid #393e4b;background:#151c27;border-radius:6px;color:#cbdbed;margin-top:6px;user-select:all;white-space:normal;font:12px/1.35 monospace}
+#repair:not([hidden]){display:block}
+#hint:empty,#models:empty{display:none}
 </style></head>
 <body>
 <header><img alt="" src="icon.svg"><div><h1>Hex Helper</h1><span id="sub"></span></div>
 <div class="seg" role="group" aria-label="Interface language"><button id="en" lang="en" title="English">EN</button><button id="tr" lang="tr" title="Türkçe">TR</button></div></header>
 <div class="line" role="status"><span id="state">OFF</span><div id="status"></div></div>
+<div id="connection"><span id="route"></span><button id="retry" disabled></button></div>
+<code id="repair" hidden>~/.local/bin/hex-helper browser-repair</code>
 <section class="row"><label><span id="speechTitle"></span><select id="speech"></select></label>
 <label><span id="sourceTitle"></span><select id="source"></select></label></section>
 <div id="models"></div>
@@ -40,4 +49,4 @@ input{accent-color:#74e4c4;margin:0 6px 0 0;vertical-align:-2px}#originalRow{dis
 <section id="translation"><label><span id="translatorTitle"></span><select id="translator"></select></label>
 <div id="hint"></div></section>
 <footer><button id="toggle" disabled></button><button id="save" disabled></button></footer>
-<script src="popup.js"></script></body></html>
+<script src="transport.js"></script><script src="popup.js"></script></body></html>

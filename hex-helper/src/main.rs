@@ -2,6 +2,7 @@
 mod accounts;
 mod audio;
 mod browser;
+mod browser_link;
 mod common;
 mod documents;
 mod layout;
@@ -9,6 +10,7 @@ mod mcp;
 mod media;
 mod memory;
 mod providers;
+mod registration;
 mod server;
 mod store;
 mod studio;
@@ -46,6 +48,19 @@ enum Action {
     },
     /// Print the configured local browser extension paths
     Browsers,
+    /// Inspect local browser registrations and desktop link availability (never prints keys)
+    BrowserCheck {
+        /// Full Profile Path shown by brave://version
+        #[arg(long)]
+        profile_path: Option<String>,
+    },
+    /// Repair managed browser records and open the local caption service
+    BrowserRepair {
+        #[arg(long)]
+        profile_path: Option<String>,
+        #[arg(long)]
+        no_start: bool,
+    },
     #[command(hide = true)]
     Native,
     Connections,
@@ -431,6 +446,47 @@ fn main() -> Result<()> {
         Action::Native => return browser::host(),
         Action::Browsers => {
             println!("{}", browser::locations());
+            return Ok(());
+        }
+        Action::BrowserCheck { profile_path } => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&registration::inspect(
+                    profile_path.as_deref(),
+                    false
+                )?)?
+            );
+            return Ok(());
+        }
+        Action::BrowserRepair {
+            profile_path,
+            no_start,
+        } => {
+            let info = registration::inspect(profile_path.as_deref(), true)?;
+            if no_start {
+                println!(
+                    "Registered {} browser hosts. Run hex-helper browser-check for details.",
+                    info["registered"].rows().len()
+                );
+                if let Ok(folder) = info.req("flatpakBrave") {
+                    println!("Brave Flatpak → Load unpacked → {folder}");
+                }
+                for warning in info["warnings"].rows() {
+                    eprintln!("{}", warning.as_str().unwrap_or_default());
+                }
+            } else {
+                launch(false)?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&registration::inspect(
+                        profile_path.as_deref(),
+                        false
+                    )?)?
+                );
+                if call("status", json!({}))?.s("version") != VERSION {
+                    eprintln!("Finish any recording, quit the previous engine and run browser-repair again.");
+                }
+            }
             return Ok(());
         }
         Action::Doctor => {

@@ -12,6 +12,7 @@ use tiny_http::{Header, Method, Request, Response, Server};
 struct Service {
     origin: String,
     auth: String,
+    link: crate::browser_link::Link,
     desktop: bool,
     engine: audio::Engine,
     hub: Arc<Hub>,
@@ -86,7 +87,7 @@ fn browse(a: &V) -> Result<V> {
     items.sort_by_key(|r| (!r.yes("dir"), fold(r.s("name"))));
     Ok(json!({"path":p,"parent":p.parent().unwrap_or(&p),"home":home(),"items":items}))
 }
-fn archive(a: &V) -> Result<V> {
+pub(crate) fn archive(a: &V) -> Result<V> {
     let entries = a["cues"].rows();
     ensure!(
         (1..=12000).contains(&entries.len()),
@@ -247,6 +248,34 @@ impl Service {
             return send(req, 404, "application/json", "{}");
         }
         let auth = get("Authorization").unwrap_or("");
+        if url == "/browser/captions" {
+            let client = self.link.authorize(get("Origin"), auth);
+            if !valid_host
+                || client.is_none()
+                || req.method() != &Method::Post
+                || !get("Content-Type")
+                    .is_some_and(|v| v.split(';').next() == Some("application/json"))
+            {
+                return send(req, 403, "application/json", r#"{"error":"Access denied"}"#);
+            }
+            if !req.body_length().is_some_and(|n| n <= 1_000_000) {
+                return send(req, 413, "application/json", "{}");
+            }
+            let mut buf = Vec::new();
+            req.as_reader().take(1_000_001).read_to_end(&mut buf)?;
+            let result = serde_json::from_slice::<V>(&buf)
+                .map_err(anyhow::Error::from)
+                .and_then(|v| self.link.post(client.unwrap(), &v));
+            return match result {
+                Ok(data) => send(req, 200, "application/json", &data.to_string()),
+                Err(e) => send(
+                    req,
+                    400,
+                    "application/json",
+                    &json!({"error":plain(&e.to_string(),350)}).to_string(),
+                ),
+            };
+        }
         let exact = auth.len() == self.auth.len()
             && auth
                 .bytes()
@@ -322,6 +351,7 @@ pub fn serve(desktop: bool) -> Result<()> {
         origin: origin.clone(),
         desktop,
         auth: format!("Bearer {token}"),
+        link: crate::browser_link::Link::new(port),
         engine: audio::Engine::default(),
         hub: Arc::new(Hub::new(origin.clone())?),
         queue: Arc::new(studio::Queue::default()),
@@ -343,6 +373,7 @@ pub fn serve(desktop: bool) -> Result<()> {
         }
         if last.elapsed().as_millis() > 500 {
             last = Instant::now();
+            let captions_active = server.link.active();
             let (clients, since) = *server.windows.lock().unwrap();
             if clients == 0 && since.elapsed().as_secs() >= 12 {
                 let state = server.engine.status();
@@ -355,6 +386,7 @@ pub fn serve(desktop: bool) -> Result<()> {
                     let _ = server.engine.control("stop", &json!({}));
                 }
                 if desktop
+                    && !captions_active
                     && since.elapsed().as_secs() >= 45
                     && !server.engine.active()
                     && !server.queue.active()
@@ -367,6 +399,7 @@ pub fn serve(desktop: bool) -> Result<()> {
             }
         }
     }
+    server.link.close();
     let _ = fs::remove_file(discovery());
     let _ = fs::remove_file(run().join("open.html"));
     if server.engine.active() {

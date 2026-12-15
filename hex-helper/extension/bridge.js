@@ -1,18 +1,96 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use strict";
+if(typeof importScripts==="function")importScripts("transport.js");
 const api=globalThis.browser||chrome;
+const transport=globalThis.HexTransport;
 api.runtime.onConnect.addListener(tab=>{
  if(tab.name!=="captions"||tab.sender?.id!==api.runtime.id||!tab.sender?.tab||tab.sender.frameId!==0)return tab.disconnect();
- const host=api.runtime.connectNative("io.github.tihulu.hex_helper");
- let active=true;
+ let active=true,native=null,ready=false,desktop=null,session="",starting=false;
+ const queue=[];
+ function post(packet){if(active)try{tab.postMessage(packet)}catch{stop()}}
+ function closeDesktop(){
+  if(!session)return;
+  const id=session;session="";
+  desktop.send({op:"close",session:id}).catch(()=>{})
+ }
+ function stop(){
+  if(!active)return;
+  active=false;queue.length=0;closeDesktop();
+  try{native?.disconnect()}catch{}
+ }
+ function fail(e){
+  if(!active)return;
+  const detail=e?.message||String(e);
+  post({error:detail.startsWith("DESKTOP_")?"Open Hex Helper and retry the connection.":detail});
+  stop();try{tab.disconnect()}catch{}
+ }
+ async function poll(){
+  while(active&&session){
+   const result=await desktop.send({op:"poll",session});
+   if(!active)return;
+   for(const packet of result.frames)post(packet);
+   if(!result.frames.length)post({event:"heartbeat"})
+  }
+ }
+ async function relay(data){
+  if(data.op==="close"){closeDesktop();return}
+  if(data.op==="hello"){post({...desktop.info,id:data.id});return}
+  if(data.op==="start"){
+   if(starting||session)throw Error("Already started");
+   starting=true;
+   const result=await desktop.send({...data,session:undefined});
+   if(!result.session)throw Error("No caption session");
+   session=result.session;
+   if(!active){closeDesktop();return}
+   for(const packet of result.frames)post(packet);
+   poll().catch(fail);return
+  }
+  if(data.op==="pcm"&&!session)throw Error("Start captions first");
+  const r=await desktop.send({...data,session});
+  for(const packet of r.frames)post(packet)
+ }
+ let pending=Promise.resolve();
+ function forward(data){
+  if(!active)return;
+  if(native){try{native.postMessage(data)}catch(e){fail(e)}}
+  else pending=pending.then(()=>active&&relay(data)).catch(fail)
+ }
+ function connected(){
+  ready=true;
+  for(const data of queue.splice(0))forward(data)
+ }
+ async function fallback(error){
+  if(!active)return;
+  if(ready||!transport.missing(error))return fail(error);
+  try{
+   desktop=await transport.desktop();
+   if(active)connected()
+  }catch(e){fail(e)}
+ }
+ tab.onDisconnect.addListener(stop);
  tab.onMessage.addListener(data=>{
-  if(active&&["hello","start","pcm","save","close"].includes(data.op))host.postMessage(data)
+  if(!active||!["hello","start","pcm","save","close"].includes(data?.op))return;
+  if(ready)forward(data);
+  else if(queue.length<5)queue.push(data);
+  else fail("Connection stalled")
  });
- host.onMessage.addListener(data=>{if(active)tab.postMessage(data)});
- host.onDisconnect.addListener(()=>{
-  const error=api.runtime.lastError?.message;
-  if(active){tab.postMessage({error:error||"Local host disconnected."});tab.disconnect()}
-  active=false
- });
- tab.onDisconnect.addListener(()=>{active=false;host.disconnect()})
+ if(transport.desktopOnly){fallback("Native host unavailable");return}
+ try{
+  native=api.runtime.connectNative(transport.host);
+  native.onDisconnect.addListener(()=>{
+   const error=api.runtime.lastError?.message||"Native host has exited";
+   native=null;
+   if(active)fallback(error)
+  });
+  native.onMessage.addListener(data=>{
+   if(!ready&&data.id===-1){
+    if(transport.valid(data))connected();
+    else fail(data.error||"Update Hex Helper");
+    return
+   }
+   if(ready)post(data)
+  });
+  // Complete the handshake before accepting audio. Never replay a sent clip.
+  native.postMessage({op:"hello",id:-1})
+ }catch(e){native=null;fallback(e)}
 });

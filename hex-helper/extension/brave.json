@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Hex Helper · Video captions",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Optional on-device subtitles for the selected video. Start or stop from the toolbar.",
   "permissions": [
     "activeTab",
@@ -15,5 +15,8 @@
   "background": {
     "service_worker": "bridge.js"
   },
-  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApYi74bSQjh92KOfud3IBlXqNmfrIePv3DoGN0QHd+pGd67G+32M4n44XHzJi9TNwjGmt3jSy0NZpELnlqoWDOVa/FA9Qk5OHMHsmGGI2LxrDg9Wcz7TR5BMLoH5fcDVDZ8PlY3KyJeggRCLwmvQYrykMZOolspaGeiL3NM8sttFdDML0jNOWOg7VA4t1Y+sH8Hw8ucVbJUgOzAVENtBu5q29FEG7O3sL4xKAVpq5fBQTmyca9Isu5BNF88Jm8t9PA+Ls2WWkTqChQ//vXnnhHgK4TqEhQvh5GNVNx62VMzwwgelixl+DJZHekKtLYX7BWtCjpIYbQ8YKUiZQnKXMrQIDAQAB"
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApYi74bSQjh92KOfud3IBlXqNmfrIePv3DoGN0QHd+pGd67G+32M4n44XHzJi9TNwjGmt3jSy0NZpELnlqoWDOVa/FA9Qk5OHMHsmGGI2LxrDg9Wcz7TR5BMLoH5fcDVDZ8PlY3KyJeggRCLwmvQYrykMZOolspaGeiL3NM8sttFdDML0jNOWOg7VA4t1Y+sH8Hw8ucVbJUgOzAVENtBu5q29FEG7O3sL4xKAVpq5fBQTmyca9Isu5BNF88Jm8t9PA+Ls2WWkTqChQ//vXnnhHgK4TqEhQvh5GNVNx62VMzwwgelixl+DJZHekKtLYX7BWtCjpIYbQ8YKUiZQnKXMrQIDAQAB",
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ]
 }

@@ -10,8 +10,6 @@ base="$data/jarvis/hex-helper"
 bin="$HOME/.local/bin/hex-helper"
 desktop="$data/applications/io.github.Tihulu.HexHelper.desktop"
 browser="$base/browser"
-id=io.github.tihulu.hex_helper
-brave=bccidkieaiejhikfjhdgonejgnbldjbp
 for p in "$HOME" "$data" "$config"; do
   [[ $p == /* && $p != *$'\n'* && $p != *$'\r'* && $p != *$'\t'* ]] || { echo "Use absolute home and XDG paths"; exit 1; }
 done
@@ -44,7 +42,7 @@ if [[ -z "$exe" ]]; then
    exe="$target/release/hex-helper"
  fi
 fi
-[[ "$("$exe" --version)" == "0.5.0" ]] || { echo 'Expected Hex Helper Rust 0.5.0'; exit 1; }
+[[ "$("$exe" --version)" == "0.5.1" ]] || { echo 'Expected Hex Helper Rust 0.5.1'; exit 1; }
 version=$(mktemp -d "$base/versions/rust-XXXXXXXX")
 install -m 755 "$exe" "$version/hex-helper"
 cp README.md ui/icon.svg "$version/"
@@ -92,30 +90,18 @@ for family in firefox brave; do
  dest="$browser/$family"
  [[ ! -L "$dest" ]] || exit 1
  mkdir -p "$dest"
- for f in extension/{bridge.js,popup.html,popup.js,video.js} ui/icon.svg; do install -m 600 "$f" "$dest/"; done
+ for f in extension/{bridge.js,transport.js,popup.html,popup.js,video.js} ui/icon.svg; do install -m 600 "$f" "$dest/"; done
  install -m 600 "extension/$family.json" "$dest/manifest.json"
 done
 if [[ -z "${HEX_HELPER_NO_HOSTS:-}" ]]; then
- path=$(printf %s "$base/native-host" | sed 's/[\\"]/\\&/g')
- for dir in "$HOME/.mozilla/native-messaging-hosts" "$config/BraveSoftware/Brave-Browser/NativeMessagingHosts" "$config/chromium/NativeMessagingHosts"; do
-  mkdir -p "$dir"
-  out="$dir/$id.json"
-  if [[ -L "$out" ]] || { [[ -f "$out" ]] && ! grep -Fq 'Jarvis Hex Helper captions' "$out"; }; then echo "Keeping existing host at $out"; continue; fi
-  if [[ "$dir" == */native-messaging-hosts ]]; then
-   allowed='"allowed_extensions":["hex-helper@tihulu.local"]'
-  else
-   allowed="\"allowed_origins\":[\"chrome-extension://$brave/\"]"
-  fi
-  tmp=$(mktemp "$dir/.hex-XXXXXXXX")
-  printf '{"name":"%s","description":"Jarvis Hex Helper captions","path":"%s","type":"stdio",%s}\n' "$id" "$path" "$allowed" > "$tmp"
-  mv -fT "$tmp" "$out"
- done
+ touch "$browser/.desktop-link"
+ "$bin" browser-repair --no-start
 fi
 command -v update-desktop-database >/dev/null && update-desktop-database "$data/applications" >/dev/null 2>&1 || :
-echo "Installed Hex Helper Rust 0.5.0 • $bin"
+echo "Installed Hex Helper Rust 0.5.1 • $bin"
 echo "Optional browser add-ons are ready in $browser"
 if ! command -v parec >/dev/null && ! command -v pw-record >/dev/null; then echo 'Audio capture needs pulseaudio-utils or pipewire-bin.'; fi
-if active=$("$bin" status 2>/dev/null) && [[ $active != *'"version":"0.5.0"'* ]]; then
+if active=$("$bin" status 2>/dev/null) && [[ $active != *'"version":"0.5.1"'* ]]; then
  echo "An older Hex Helper is still running. Save, quit the engine, then reopen Hex Helper."
  exit 0
 fi

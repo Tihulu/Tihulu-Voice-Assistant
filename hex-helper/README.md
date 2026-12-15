@@ -1,4 +1,4 @@
-# Hex Helper 0.5.0 · Rust
+# Hex Helper 0.5.1 · Rust
 
 A Rust desktop and command-line companion for [Hex](https://anoma.ly/hex/linux), maintained inside the Jarvis repository. Use it as an application, a headless transcription engine, or a read-only MCP server. It does not change the Jarvis assistant, Hex settings, your desktop shortcuts, or OpenCode configuration.
 
@@ -48,8 +48,23 @@ hex-helper stop
 
 Run `hex-helper browsers` to print the installed paths. On a standard Linux installation, use the following locations. The installer writes per-user [native messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging) manifests for Firefox, Brave and Chromium. It does not activate extensions. Set `HEX_HELPER_NO_HOSTS=1` during installation to skip writing these manifests.
 
+### Brave installed with Flatpak
+
+For a profile under `~/.var/app/com.brave.Browser/`, use the Flatpak build. The installer detects that directory and places the add-on in Brave's data folder. It works through a running Hex Helper engine. There is no native messaging host inside the Flatpak and no need to change its sandbox permissions.
+
+1. Quit the old engine after finishing any recording. Install 0.5.1 and open Hex Helper. Alternatively run `~/.local/bin/hex-helper browser-repair` to prepare the files and start the engine without opening the desktop window.
+2. Open `brave://extensions`. Reload the existing unpacked extension first if you already have one. It can switch to **Connected · Desktop link** when the native host is missing.
+3. For the dedicated build use **Developer mode → Load unpacked**. In the file chooser press **Ctrl+L** and enter `~/.var/app/com.brave.Browser/data/hex-helper/brave`. The two builds share an extension ID. If Brave reports a duplicate, save any unsaved captions and remove the previous unpacked copy first. Removing it may reset the panel preferences. Allow access to `http://127.0.0.1/*` for the local connection.
+4. Refresh the video tab. The panel should show **Connected · Flatpak** as soon as the engine responds. **OFF** refers to caption playback. Press **Start captions**. If Hex Helper was closed, reopen it and press **Retry connection**.
+5. For verification, `~/.local/bin/hex-helper browser-check` displays the discovered folders and checks for a running engine and its connection files. Look for `flatpakLinkReady` and `flatpakBrave`. The panel performs the actual connection check. Never share `desktop.json` or `engine.json`.
+
+The extension background and popup access the existing loopback listener at a random port. The installed extension directory holds a per-launch, caption-only key. The server verifies the host, extension origin when provided, and key. The extension verifies the response before sending tab audio. The desktop API key stays outside the browser add-on. The caption route supports startup, model availability, speech, translation updates, an explicit archive save and shutdown of that caption session. Idle sessions expire. To disable the desktop link start the engine with `HEX_HELPER_DISABLE_DESKTOP_LINK=1`. Standard native messaging is still available in the regular build.
+
+### Video and language settings
+
+
 1. In Brave open `brave://extensions`, enable Developer mode and choose **Load unpacked**. Select `~/.local/share/jarvis/hex-helper/browser/brave`. In Firefox 142+ open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `~/.local/share/jarvis/hex-helper/browser/firefox/manifest.json`. This [temporary Firefox installation](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/) lasts until a browser restart. These development builds are unsigned. Reload after upgrades. Sandboxed browsers may be unable to reach a native host.
-2. After an upgrade, reload the add-on in the browser's extension manager and refresh the video page. The panel should show **0.5.0**. Start a video in a regular tab. On YouTube wait for the intended video, then open the Hex Helper toolbar icon. The add-on prefers the visible main player. There is no all-sites permission.
+2. After an upgrade, reload the add-on in the browser's extension manager and refresh the video page. The panel should show **0.5.1**. Start a video in a regular tab. On YouTube wait for the intended video, then open the Hex Helper toolbar icon. The add-on prefers the visible main player. There is no all-sites permission.
 3. **EN / TR** switches the panel and player controls. New installations start in English. Each browser remembers its settings separately from the desktop. **Spoken language → Auto-detect** uses the recognizer's language when available, then estimates it from recognized text. Short utterances can be ambiguous. Select the language manually to guide the recognizer and translator. The 100 selectable inputs reflect Whisper language codes. Actual coverage depends on the loaded speech model.
 4. **Speech engine → Automatic** tries a compatible Media Center model with your desktop compute preference. It can retry with Hex when unavailable. Select **Media Center** or **Hex CLI** to require one backend. The desktop speech settings are unchanged. The panel checks the native connection before you start.
 5. **Original only** leaves translation off. Select **EN + TR**, or add up to six of the 32 target languages. Remove a target with its × button. **Also show the original** keeps the source visible alongside translations. A matching source and target appear once. Unsupported pairs and late translations leave the original visible. If automatic detection is uncertain, set **Spoken language** manually.
@@ -58,7 +73,7 @@ Run `hex-helper browsers` to print the installed paths. On a standard Linux inst
 8. **Live** avoids video re-encoding and shows captions as results arrive. In buffered mode a replay error can switch to Live with a notice. A protected stream, cross-origin restrictions, embedded frames or a sandboxed browser can prevent capture. Some full-screen and picture-in-picture modes hide overlays. If the main video replaces an ad or the page changes, start again. On a silent capture check the signal indicator and try the standalone app's **Computer audio** option for permitted content.
 9. Choose **Stop captions → Save** before closing or refreshing to keep timed text and the page title in **History**. The tab holds unsaved captions in memory. A single save is limited to 12,000 entries and 900 KB. Save longer recordings in sections. From History export SRT or use the assistant actions. MCP sharing is off by default.
 
-If the panel reports a missing native host, run `~/.local/bin/hex-helper --version` and `~/.local/bin/hex-helper browsers`. Load the unpacked folder again if needed. The expected Brave extension ID is `bccidkieaiejhikfjhdgonejgnbldjbp`. For local model discovery run `~/.local/bin/hex-helper media`. The add-on runs under the browser's environment, so custom model paths need to be visible to the browser as well as your shell.
+If a regular browser reports a missing native host, run `~/.local/bin/hex-helper browser-repair`. For a custom profile, pass `--profile-path` followed by the full Profile Path from `brave://version`. This repairs managed files and leaves unrelated records untouched. On Flatpak use the separate build above. The expected Brave extension ID is `bccidkieaiejhikfjhdgonejgnbldjbp`. For local model discovery run `~/.local/bin/hex-helper media`. The add-on runs under the browser's environment, so custom model paths need to be visible to the browser as well as your shell.
 
 ## Floating captions and recent audio
 
@@ -210,7 +225,7 @@ All offsets and time fields in speech entries are milliseconds except the sequen
 - Persistent audio clips require an enabled buffer and an explicit save. The optional buffer uses ordinary process memory and may be subject to OS swap. CLI transcription uses temporary WAV files under `/dev/shm`, removed on normal completion. Hex retains its own settings. Abnormal termination can leave temporary files. Exported files and the journal are separate copies.
 - The live assistant and journal search model calls use numeric loopback only. Studio cloud generation uses fixed HTTPS destinations for the selected provider. It sends the reviewed text, title, instructions, selected excerpts, generation parameters and any intermediate summaries. The speech engine handles audio separately. Account sign-in and model discovery contact the selected service independently. Treat transcripts and model output as untrusted text. External services and MCP clients may process or store data.
 - The installer keeps versioned application directories and points `current` at the newest. To remove the launchers, quit the engine, remove `~/.local/bin/hex-helper` and `$XDG_DATA_HOME/applications/io.github.Tihulu.HexHelper.desktop` (default data home as above). The application data directory contains the journal, preferences and installed code. Back it up before removing it.
-- To remove browser integration, unload both add-ons and remove only the Hex Helper manifest `io.github.tihulu.hex_helper.json` in `~/.mozilla/native-messaging-hosts/`, `~/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/` and `~/.config/chromium/NativeMessagingHosts/` as applicable. Account for a custom XDG configuration home.
+- To remove browser integration, unload the installed add-ons, quit the engine, remove the managed Flatpak add-on folder `~/.var/app/com.brave.Browser/data/hex-helper/brave` if present, and remove only the Hex Helper manifest `io.github.tihulu.hex_helper.json` in `~/.mozilla/native-messaging-hosts/`, `~/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/` and `~/.config/chromium/NativeMessagingHosts/` as applicable. Check `hex-helper browser-check` for other registered directories, including browser channels and a custom XDG configuration home.
 - For a model issue check `hex model list`, `hex status --json`, and `hex-helper doctor`. For audio issues check `pactl list short sources` or `wpctl status`. Desktop engine logs are in `hex-helper-run/engine.log`. Do not share token files.
 
 ## Verification
@@ -222,7 +237,10 @@ cargo build --locked
 cargo test --locked
 python3 -m unittest discover -s tests -v
 node tests/ui.test.cjs
+node tests/browser_link.test.cjs
 ```
+
+The browser link test uses Node 20+, a simulated extension port, real loopback requests to an isolated Rust engine and fixtures for the speech model and Flatpak filesystem. It covers the missing-host error, the dedicated Flatpak build, plaintext subtitle delivery, translation events, save, and rejection of unauthorized requests.
 
 With FFmpeg and Playwright installed, run `python3 tests/browser_qa.py` for a local split-track MediaSource test, including seeking, replay, translated captions and a journal save. Set `HEX_TEST_BROWSER` to a Chromium executable if needed. The test simulates the WebExtension port and local speech and translation providers.
 

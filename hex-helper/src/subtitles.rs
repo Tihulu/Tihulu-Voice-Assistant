@@ -80,6 +80,7 @@ fn detect(words: &str) -> Option<&'static str> {
 
 pub struct Session {
     decoder: media::Decoder,
+    out: crate::browser::Output,
     fallback: Option<V>,
     source: String,
     history: String,
@@ -98,7 +99,7 @@ impl Drop for Session {
     }
 }
 impl Session {
-    pub fn start(v: &V) -> Result<Self> {
+    pub fn start(v: &V, out: crate::browser::Output) -> Result<Self> {
         let mut cfg = store::prefs(&json!({}), false)?;
         let legacy = v.s("op") == "pcm";
         let source = if legacy {
@@ -170,6 +171,7 @@ impl Session {
         if !targets.is_empty() {
             let info = media::inventory()["translation"].take();
             let mut engine = Translator {
+                out: out.clone(),
                 cfg,
                 info,
                 service: service.into(),
@@ -189,6 +191,7 @@ impl Session {
         }
         Ok(Self {
             decoder,
+            out,
             fallback,
             source,
             targets,
@@ -262,7 +265,7 @@ impl Session {
             targets: self.targets.clone(),
         };
         if tx.try_send(job).is_err() {
-            crate::browser::send(
+            self.out.send(
                 &json!({"event":"translation","id":reply["id"],"done":true,"warning":"busy"}),
             )?
         }
@@ -277,6 +280,7 @@ struct Job {
     targets: Vec<String>,
 }
 struct Translator {
+    out: crate::browser::Output,
     cfg: V,
     info: V,
     service: String,
@@ -295,10 +299,10 @@ impl Translator {
             }
             match self.translate(&job, to) {
                 Ok(text) if !text.is_empty() => {
-                    if crate::browser::send(
-                        &json!({"event":"translation","id":job.id,"target":to,"text":text}),
-                    )
-                    .is_err()
+                    if self
+                        .out
+                        .send(&json!({"event":"translation","id":job.id,"target":to,"text":text}))
+                        .is_err()
                     {
                         return;
                     }
@@ -307,9 +311,9 @@ impl Translator {
             }
         }
         if !self.cancel.load(SeqCst) {
-            let _ = crate::browser::send(
-                &json!({"event":"translation","id":job.id,"done":true,"missing":missed}),
-            );
+            let _ = self
+                .out
+                .send(&json!({"event":"translation","id":job.id,"done":true,"missing":missed}));
         }
     }
     fn translate(&mut self, job: &Job, to: &str) -> Result<String> {

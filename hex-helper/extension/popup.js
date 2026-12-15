@@ -3,7 +3,7 @@
 const api=globalThis.browser||chrome, $=id=>document.getElementById(id);
 const defaults={ui:"en",lead:6,sourceLanguage:"auto",speech:"smart",targets:[],keep:true,translator:"offline"};
 const key="hex.preferences.v5";
-let opt={...defaults},tab,info,state={},busy=true,problem="",ready=false;
+let opt={...defaults},tab,info,state={},busy=true,problem="",ready=false,route="",linkError="";
 try{opt={...defaults,...JSON.parse(localStorage.getItem(key)||"{}")}}catch{}
 const t=(a,b)=>opt.ui==="tr"?b:a;
 const name=code=>{
@@ -23,6 +23,18 @@ function change(values){
  if(ready&&values.ui)message("status").then(paint).catch(()=>{})
 }
 function models(){
+ $("retry").disabled=busy||!!state?.active;
+ $("retry").textContent=t("Retry connection","Yeniden bağlan");
+ $("route").classList.toggle("alert",!!linkError);
+ $("route").textContent=info?(route==="flatpak"?t("Connected · Flatpak","Bağlı · Flatpak"):route==="native"?t("Connected · Native","Bağlı · Doğrudan"):t("Connected · Desktop link","Bağlı · Masaüstü")):linkError?t("Disconnected","Bağlantı yok"):t("Connecting…","Bağlanıyor…");
+ $("repair").hidden=!linkError;
+ if(!info){
+  $("models").textContent="";
+  $("models").title="";
+  $("hint").classList.remove("alert");
+  $("hint").textContent=linkError?t("Reconnect to check installed models.","Kurulu modelleri görmek için yeniden bağlan."):"";
+  return
+ }
  const found=info?.translation||{};
  const installed=["argos","nllb","madlad"].filter(k=>found[k]);
  const available=opt.translator==="offline"?installed.length:opt.translator==="local"?info?.localModel:found[opt.translator];
@@ -41,7 +53,7 @@ function draw(){
  document.documentElement.lang=opt.ui;
  for(const lang of ["en","tr"])$(lang).setAttribute("aria-pressed",String(lang===opt.ui));
  const labels={
- sub:t("Video captions","Video altyazıları")+" · 0.5.0",speechTitle:t("Speech engine","Ses motoru"),sourceTitle:t("Spoken language","Konuşma dili"),
+ sub:t("Video captions","Video altyazıları")+" · 0.5.1",speechTitle:t("Speech engine","Ses motoru"),sourceTitle:t("Spoken language","Konuşma dili"),
  delayTitle:t("Playback delay","Oynatma gecikmesi"),targetTitle:t("Target languages","Hedef diller")+" · "+opt.targets.length+"/6",
  original:t("Original only","Sadece özgün"),keepText:t("Also show the original","Özgün metni de göster"),
  translatorTitle:t("Translation engine","Çeviri motoru"),save:t("Save","Kaydet")
@@ -71,12 +83,17 @@ function paint(s){
  for(const e of document.querySelectorAll("section button,section select,section input"))e.disabled=on||busy;
  $("add").disabled=on||busy||opt.targets.length>=6;
  $("toggle").disabled=busy||!tab||(!on&&!info);
- $("save").disabled=busy||on||!state.count;
+ $("save").disabled=busy||on||!state.count||!info;
+ $("retry").disabled=busy||on;
  let details=state.message||t("Open a video and start captions.","Videoyu açıp altyazıyı başlat.");
  if(state.language)details+=" · "+name(state.language);
  if(state.count)details+=" · "+state.count+t(" cues"," satır");
- $("status").classList.toggle("alert",!!problem||!!state.error);
- $("status").textContent=problem||details
+ const issue=linkError?(linkError==="DESKTOP_OFF"?
+  t("Open Hex Helper and retry. If it stays offline, run the command below.","Hex Helper’ı açıp yeniden bağlan. Bağlantı kurulamazsa aşağıdaki komutu çalıştır."):
+  linkError==="DESKTOP_PAIR"?t("Reload this extension and retry.","Eklentiyi yenileyip tekrar bağlan."):
+  linkError==="UPDATE"?t("Update Hex Helper to 0.5.1.","Hex Helper’ı 0.5.1 sürümüne güncelle."):linkError):"";
+ $("status").classList.toggle("alert",!!problem||!!state.error||!!issue);
+ $("status").textContent=problem||issue||details
 }
 async function invoke(op){
  busy=true;problem="";paint(state);
@@ -85,6 +102,14 @@ async function invoke(op){
   paint(await message(op,op==="on"?opt:{}))
  }catch(e){ready=false;problem=t("Reload the video tab, then retry. ","Video sekmesini yenileyip tekrar dene. ")+e.message}
  finally{busy=false;paint(state)}
+}
+async function connect(){
+ busy=true;problem="";linkError="";info=null;route="";draw();
+ try{
+  const result=await globalThis.HexTransport.probe();
+  info=result.info;route=result.mode
+ }catch(e){linkError=e.message||"DESKTOP_OFF"}
+ finally{busy=false;draw()}
 }
 async function init(){
  draw();
@@ -98,13 +123,8 @@ async function init(){
  $("toggle").onclick=()=>invoke(state.active?"off":"on");$("save").onclick=()=>invoke("save");
  tab=(await api.tabs.query({active:true,currentWindow:true}))[0]?.id;
  try{state=await message("status");ready=!!state;if(state?.active&&state.options)opt={...opt,...state.options,ui:opt.ui}}catch{}
- try{
-  info=await api.runtime.sendNativeMessage("io.github.tihulu.hex_helper",{op:"hello",id:1});
-  if(!info?.sources||!info?.targets)throw Error(info?.error||t("Update Hex Helper to 0.5.0.","Hex Helper’ı 0.5.0 sürümüne güncelle."))
- }catch(e){
-  info=null;problem=t("Local host unavailable. Reinstall Hex Helper, reload the extension and reopen this tab. ","Yerel motora ulaşılamıyor. Hex Helper’ı tekrar kurup eklentiyi ve sekmeyi yenile. ")+e.message
- }
- busy=false;draw();
+ $("retry").onclick=connect;
+ await connect();
  setInterval(async()=>{
   if(ready&&state.active&&!busy)try{const next=await message("status");if(!busy&&state.active)paint(next)}catch{ready=false;paint({});}
  },600)

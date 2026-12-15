@@ -5,9 +5,13 @@ use crate::{call, common::*, launch, store, subtitles};
 use base64::engine::general_purpose::STANDARD;
 pub fn locations() -> V {
     let path = data().join("browser");
-    json!({"brave":path.join("brave"),"firefox":path.join("firefox/manifest.json")})
+    let mut out = json!({"brave":path.join("brave"),"firefox":path.join("firefox/manifest.json")});
+    if crate::registration::flatpak_installed() {
+        out["flatpakBrave"] = json!(crate::registration::flatpak_dir())
+    }
+    out
 }
-fn handle(v: &V, decoder: &mut Option<subtitles::Session>) -> Result<V> {
+pub(crate) fn handle(v: &V, decoder: &mut Option<subtitles::Session>, out: &Output) -> Result<V> {
     match v.s("op") {
         "hello" => {
             if !store::db_path().exists() {
@@ -21,7 +25,7 @@ fn handle(v: &V, decoder: &mut Option<subtitles::Session>) -> Result<V> {
                 launch(false)?
             }
             *decoder = None;
-            let session = subtitles::Session::start(v)?;
+            let session = subtitles::Session::start(v, out.clone())?;
             let info = json!({"backend":session.name(),"version":VERSION});
             *decoder = Some(session);
             Ok(info)
@@ -36,7 +40,7 @@ fn handle(v: &V, decoder: &mut Option<subtitles::Session>) -> Result<V> {
                 if !store::db_path().exists() {
                     launch(false)?
                 }
-                *decoder = Some(subtitles::Session::start(v)?);
+                *decoder = Some(subtitles::Session::start(v, out.clone())?);
             }
             decoder.as_mut().unwrap().pcm(&pcm)
         }
@@ -54,7 +58,22 @@ fn handle(v: &V, decoder: &mut Option<subtitles::Session>) -> Result<V> {
         _ => bail!("Unknown extension operation"),
     }
 }
-pub(crate) fn send(reply: &V) -> Result<()> {
+#[derive(Clone)]
+pub(crate) enum Output {
+    Native,
+    Desktop(std::sync::mpsc::SyncSender<V>),
+}
+impl Output {
+    pub fn send(&self, reply: &V) -> Result<()> {
+        match self {
+            Self::Native => send(reply),
+            Self::Desktop(tx) => tx
+                .try_send(reply.clone())
+                .map_err(|_| anyhow!("Caption channel closed or full")),
+        }
+    }
+}
+fn send(reply: &V) -> Result<()> {
     let packet = serde_json::to_vec(reply)?;
     let mut out = io::stdout().lock();
     out.write_all(&(packet.len() as u32).to_ne_bytes())?;
@@ -76,8 +95,8 @@ pub fn host() -> Result<()> {
         let mut bytes = vec![0; n];
         input.read_exact(&mut bytes)?;
         let v: V = serde_json::from_slice(&bytes)?;
-        let mut reply =
-            handle(&v, &mut decoder).unwrap_or_else(|e| json!({"error":plain(&e.to_string(),350)}));
+        let mut reply = handle(&v, &mut decoder, &Output::Native)
+            .unwrap_or_else(|e| json!({"error":plain(&e.to_string(),350)}));
         reply["id"] = json!(v.n("id"));
         send(&reply)?;
         if let Some(session) = &decoder {
