@@ -1,4 +1,4 @@
-# Hex Helper 0.5.0 for Pop!_OS
+# Hex Helper 0.5.1 for Pop!_OS
 
 Before upgrading, finish recording and choose **Engine status → Quit engine**. The Rust edition reads existing notes and preferences from your user data directory. No change to your Hex shortcut, Jarvis assistant or OpenCode configuration is needed.
 
@@ -22,9 +22,13 @@ The launcher downloads a pinned source revision, checks SHA-256 digests, builds 
 For background operation, run `~/.local/bin/hex-helper start`, then `~/.local/bin/hex-helper stop` when done. Run `~/.local/bin/hex-helper doctor` to check your setup. See the [user guide](README.md) for GPU discovery paths, browser limits, privacy and MCP configuration.
 
 
+## Brave Flatpak
+
+When `brave://version` shows `/app/brave/brave`, use the [Flatpak instructions](README.md#brave-installed-with-flatpak). The recommended add-on directory is `~/.var/app/com.brave.Browser/data/hex-helper/brave`. After upgrading run `~/.local/bin/hex-helper browser-repair` and check for **Connected · Flatpak**. The engine must be running. No Flatpak overrides are needed.
+
 ## Update an existing Brave add-on
 
-1. At `brave://extensions` reload Hex Helper and refresh the YouTube tab. Check the panel shows 0.5.0.
+1. At `brave://extensions` reload Hex Helper and refresh the YouTube tab. Check the panel shows 0.5.1.
 2. Play the intended video, open the toolbar panel and choose **Spoken language → Auto-detect** or the known spoken language.
 3. Try **6 sec → Start captions**. For translation choose **EN + TR** and a compatible installed Media Center model. Use **Live** for immediate playback. If the browser requests a gesture, click **Start playback** on the video.
 4. To change the panel language click **TR**. Türkçe kullanım için **Konuşma dili → Otomatik algıla**, ardından **EN + TR → 6 sn → Altyazıyı başlat** seç. Çeviri için uygun bir dil paketi veya model gerekir.
