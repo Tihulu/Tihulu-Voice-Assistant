@@ -3,6 +3,10 @@
 const $=id=>document.getElementById(id);
 const $$=sel=>[...document.querySelectorAll(sel)];
 const icons={
+ captions:"M3 5h18v14H3ZM6 11h4m3 0h5M6 15h7m3 0h2",
+ rewind:"M4 10a8 8 0 1 1 1 7M4 4v6h6M12 8v5l3 2",
+ keys:"M2 5h20v14H2ZM6 9h1m4 0h1m4 0h1M6 12h1m4 0h1m4 0h1M8 15h8",
+ stack:"M2 7l10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5",
  plus:"M12 5v14M5 12h14", import:"M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5",
  download:"M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5",
  refresh:"M20 5v6h-6M4 19v-6h6M5 9a8 8 0 0 1 14-2l1 4M4 13l1 4a8 8 0 0 0 14-2",
@@ -43,8 +47,8 @@ let language="en",cfg={},audio={},setup={},job={state:"idle"},view=null,session=
 const token=location.hash.slice(1)||sessionStorage.getItem("access");
 if(token){sessionStorage.setItem("access",token);window.history.replaceState(null,"","/")}
 const auth={"Content-Type":"application/json","Authorization":"Bearer "+token};
-async function api(name,data={}){
- const r=await fetch("/api/"+name,{method:"POST",headers:auth,body:JSON.stringify(data)});
+async function api(name,data={},signal){
+ const r=await fetch("/api/"+name,{method:"POST",headers:auth,body:JSON.stringify(data),signal});
  const value=await r.json();if(!r.ok)throw Error(value.error||"Connection error");
  return value
 }
@@ -151,6 +155,7 @@ async function loadHistory(p=page){
  if(req===historyRequest){page=p;sessionList=items;renderHistory()}
 }
 function resetSession(){
+ studioReset();
  rows=[];seq=0;session=null;marking=false;following=true;edit++;
  $("response").hidden=true;report="";set("result","");$("question").value="";
  $("search").value="";$("search").hidden=true;
@@ -159,7 +164,7 @@ function resetSession(){
  $("sheet").scrollTop=0;tab(false);renderRows()
 }
 async function openSession(id){
- view=id;resetSession();
+ view=id;resetSession();captionDraw();
  if(!id){$("title").value="";render();renderHistory();return}
  await readPage();render();renderHistory()
 }
@@ -192,7 +197,7 @@ function renderRows(fresh){
  if(!fresh)body.replaceChildren();
  for(const r of fresh||rows){
   if(marking&&r.kind!=="mark"||!fold(r.text).includes(q))continue;
-  const node=el("div",null,"row "+r.kind);
+  const node=el("div",null,"row "+r.kind);node.dataset.seq=r.seq;
   if(session?.source!=="file")node.append(el("time",clock(r.start)));
   node.append(el("span",(r.kind==="mark"?"★  ":"")+r.text));
   body.append(node)
@@ -235,6 +240,7 @@ function render(){
  $("record").classList.toggle("stop",live);
  const recLabel=live?(state==="importing"?tr("Cancel","İptal"):tr("Stop & save","Bitir ve kaydet")):
     historyView?(active()?tr("Return to live","Canlıya dön"):tr("New session","Yeni oturum")):tr("Start recording","Kaydı başlat");
+ $("record").title=recLabel;$("record").setAttribute("aria-label",recLabel);
  if($("record").dataset.label!==recLabel){
   const sym=el("i");sym.innerHTML=icon(live?"stop":historyView?"plus":"mic");
   $("record").replaceChildren(sym,el("span",recLabel));$("record").dataset.label=recLabel
@@ -267,7 +273,7 @@ function render(){
  set("path",path);$("path").title=path;
  $("run").disabled=sending||!rows.length;
  $("new").disabled=active()&&live;
- renderMeta();
+ renderMeta();studioRender();
  const caption=live?stateLabel(state)+" · "+clock(job.elapsed):"Hex Helper";
  if(document.title!==caption+" · Jarvis")document.title=caption+" · Jarvis"
 }
@@ -279,15 +285,15 @@ async function poll(){
   job=snapshot;
   const change=prev.id!==job.id||prev.state!==job.state;
   if(active()&&!view&&!busy)await openSession(job.id);
-  if(view&&view===job.id&&(change||active()))await readPage();
+  if(view&&view===job.id&&(change||active()||session?.state==="active"))await readPage();
   if(change)await loadHistory();
   if(job.state==="recording"){
    level=job.level||0;peaks.push(level);
    if(peaks.length>250)peaks.shift()
   }else level=0;
-  render()
- }catch(e){connected=false;render()}
- setTimeout(poll,active()&&!document.hidden?280:1300)
+  liveTick();render()
+ }catch(e){connected=false;stopLive();render()}
+ setTimeout(poll,active()&&(!document.hidden||hasCaptions())?280:1300)
 }
 async function start(file=""){
  if(active()||busy)return;
@@ -297,12 +303,13 @@ async function start(file=""){
   const settings={...preferences(),title:val("title").trim()};
   if(file&&settings.fmt==="srt")settings.fmt="txt";
   if(file&&view)settings.title="";
-  job=await api("start",{ui:true,file,settings});
+  job=await api("start",{ui:true,file,settings,buffer:file?0:Number(val("buffer"))||0});
+  $("buffer").value="0";
   peaks=[];await openSession(job.id);await loadHistory(0)
  }finally{busy=false;render()}
 }
 async function control(op,args={}){
- job=await api(op,args);if(view===job.id)await readPage();render()
+ job=await api(op,args);if(view===job.id)await readPage();render();if(!active())await loadHistory()
 }
 async function choose(kind,initial,done){
  const v=await api("choose",{kind,path:initial});
@@ -387,6 +394,7 @@ async function diagnostics(){
  if(!active())button(box,tr("Quit engine","Motoru kapat"),async()=>{await api("shutdown");closeDialog();window.close()},"outline full")
 }
 function bind(){
+ studioBind();
  action("record",()=>ongoing()?control("stop"):view?newSession():start());
  action("pause",()=>control(job.state==="paused"?"resume":"pause"));
  action("bookmark",async()=>{
@@ -435,6 +443,7 @@ function bind(){
   $(id).onchange=()=>{
    if(id==="mode"&&val("mode")==="stream"){$("language").value="";$("stt").value=""}
    if((id==="stt"||id==="language")&&(val("stt")||val("language")))$("mode").value="clips";
+   if(["port","model"].includes(id))stopLive();
    if(id==="port"){$("key").value="";$("models").replaceChildren();modelTarget()}
    persist().catch(failure);render()
   }
@@ -458,11 +467,13 @@ function bind(){
  });
  action("aiTab",()=>tab(true));action("settingsTab",()=>tab(false));
  $("provider").onchange=()=>{
+  stopLive();
   if(val("provider")!=="0")$("port").value=val("provider");else $("port").focus();
   $("key").value="";$("model").value="";$("models").replaceChildren();modelTarget();persist().catch(failure)
  };
  $("task").onchange=()=>{$("question").hidden=val("task")!=="ask";if(val("task")==="translate"&&val("output")==="auto")$("output").value=language};
  action("discover",async()=>{
+   stopLive();
    const models=await api("models",{port:Number(val("port")),key:val("key")});
    $("models").replaceChildren(...models.map(m=>new Option(m,m)));
    if(models.length&&!models.includes(val("model")))$("model").value=models[0];

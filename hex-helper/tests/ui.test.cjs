@@ -13,7 +13,8 @@ class View {
   querySelector(){return new View()}
   addEventListener(){}
   getContext(){}
-  append(...items){this.children.push(...items)}
+  append(...items){for(const x of items){if(typeof x==="object")x.parentElement=this;this.children.push(x)}}
+  click(){return this.onclick?.()}
   replaceChildren(...items){this.children=items;if(this.nodeName==="select")this.options=items}
   add(item){this.options.push(item)}
   get childElementCount(){return this.children.length}
@@ -28,7 +29,7 @@ for(const [,tag,attrs,id] of source("index.html").matchAll(/<(\w+)([^>]*? id="([
   let node=fields[id]=new View(tag,id);
   node.hidden=attrs.includes(" hidden");
 }
-let current={state:"idle"},entries=[],requests=[],share=false;
+let current={state:"idle"},entries=[],requests=[],share=false,writes=[],sent=[];
 const session={id:"aa",title:"Laboratuvar",path:"/test/Lab.txt",created:900,source:"mic",
                duration:2000,backend:"Hex"};
 const settings={folder:"/test",title:"",mode:"auto",device:"",ui:"en",model:"m",
@@ -41,23 +42,33 @@ const handlers={
  mark:a=>{entries.push({seq:2,kind:"mark",text:a.label,start:1200});return current},
  stop:()=>current={...current,state:"done",draft:""},
  pause:()=>current={...current,state:"paused"}, resume:()=>current={...current,state:"recording"},
+ live:a=>({text:"Live output",after:a.after+1,start:1000}),
+ excerpt:a=>({text:"A recent line",path:a.save?"/test/Last.txt":undefined}),
+ search:a=>({items:[{...session,seq:1,start:1000,offset:0,text:"İstanbul denemesi"}]}),
+ answer:a=>({text:"İstanbul [1]"}),
  share:a=>{share=a.enabled;return {}},assist:()=>({text:"Done"}),export:()=>({path:"/test/copy.txt"})
 };
+const pip={closed:false,document:{documentElement:{},head:new View(),body:new View(),createElement:t=>new View(t)},
+           close(){this.closed=true},addEventListener(){}};
 const context=vm.createContext({
+ AbortController,location:{hash:"#fake",origin:"http://127.0.0.1:1234"},
+ navigator:{clipboard:{writeText:async text=>writes.push(text)}},
  document:{getElementById:key=>fields[key],body:new View(),documentElement:{},createElement:t=>new View(t),
            querySelectorAll:()=>[],addEventListener(){}},
- sessionStorage:{setItem(){}},location:{hash:"#fake"},window:{history:{replaceState(){}}},
+ sessionStorage:{setItem(){}},window:{documentPictureInPicture:{requestWindow:async()=>pip},addEventListener(){},history:{replaceState(){}}},
  setTimeout(){},clearTimeout(){},setInterval(){},confirm(){return true},Option:View,
  fetch:async (url,opt)=>{
     if(url.endsWith("/window"))return {ok:false};
     const op=url.slice(5);
     requests.push(op);
+    sent.push([op,JSON.parse(opt.body)]);
     const payload=handlers[op](JSON.parse(opt.body));
     return {ok:true,json:async()=>payload}
  }
 });
 const evaluate=s=>vm.runInContext(s,context);
 (async()=>{
+ evaluate(source("studio.js"));
  await evaluate(source("app.js").replace(/init\(\)\.catch.*$/m,"init()"));
  assert.equal(fields.stage.textContent,"New session");
  assert(!requests.includes("start"));
@@ -67,9 +78,47 @@ const evaluate=s=>vm.runInContext(s,context);
  await fields.record.onclick();
  assert.equal(fields.draft.textContent,"Draft");
  assert.equal(fields.pause.hidden,false);
+ await fields.captions.onclick();
+ assert.equal(evaluate("floating.draft.textContent").trim(),"Draft");
+ assert.equal(evaluate("hasCaptions()"),true);
+ evaluate("floating.larger.click()");
+ assert.equal(evaluate("textSize"),3);
+ assert(!requests.includes("live"));
+ fields.liveTask.value="translate";
+ fields.liveLang.value="tr";
+ await fields.liveToggle.onclick();
+ assert(evaluate("assistantJob.active"));
  entries.push({seq:1,start:1000,kind:"speech",text:"İstanbul denemesi"});
  await evaluate("poll()");
  assert.equal(fields.rows.childElementCount,1);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(evaluate("assistantJob.latest"),"Live output");
+ assert.equal(evaluate("floating.translated.textContent"),"Live output");
+ assert.equal(requests.filter(op=>op==="live").length,1);
+ assert.deepEqual(writes,[]);
+ evaluate('studioKeys({altKey:true,code:"KeyS",target:{tagName:"INPUT"}})');
+ assert(!requests.includes("stop"));
+ evaluate('studioKeys({altKey:true,code:"KeyR",preventDefault(){}})');
+ await new Promise(resolve=>setImmediate(resolve));
+ assert(fields.modal.open);
+ assert.equal(fields.content.children.find(n=>n.nodeName==="pre").textContent,"A recent line");
+ assert.deepEqual(writes,[]);
+ await fields.content.children.find(n=>n.textContent==="Metni kaydet").click();
+ assert(!fields.modal.open);
+ assert.equal(sent.filter(([name])=>name==="excerpt").at(-1)[1].save,true);
+ assert.deepEqual(writes,[]);
+ await fields.liveToggle.onclick();
+ assert(!evaluate("assistantJob.active"));
+ await fields.liveToggle.onclick();
+ assert(evaluate("assistantJob.active"));
+ await evaluate('openSession("bb")');
+ assert.equal(evaluate("assistantJob"),null);
+ assert.equal(evaluate("floating.translated.textContent"),"");
+ await evaluate('openSession("aa")');
+ await evaluate('poll()');
+ assert.equal(requests.filter(op=>op==="live").length,1);
+ await fields.captions.onclick();
+ assert(!evaluate("hasCaptions()"));
  await fields.bookmark.onclick();
  assert.equal(fields.rows.childElementCount,2);
  await fields.pause.onclick();
@@ -92,5 +141,31 @@ const evaluate=s=>vm.runInContext(s,context);
  await fields.new.onclick();
  assert.equal(fields.rows.childElementCount,0);
  assert.equal(fields.title.value,"");
+ assert.equal(evaluate("assistantJob"),null);
+ assert.equal(fields.assistStrip.hidden,true);
+ await fields.shortcuts.onclick();
+ assert(fields.modal.open);
+ await fields.close.onclick();
+ await fields.memory.onclick();
+ assert(fields.modal.open);
+ assert(!requests.includes("search"));
+ const area=fields.content.children;
+ area[0].children[0].value="İstanbul";
+ await area.find(n=>n.textContent==="Geçmişte ara").click();
+ const results=area.at(-1);
+ const ask=results.children.find(n=>n.textContent==="Seçilen metinleri sor");
+ await ask.click();
+ assert(!requests.includes("answer"));
+ results.children.find(n=>n.className==="sourceCard").children[0].children[0].checked=true;
+ await ask.click();
+ assert.deepEqual(sent.filter(([name])=>name==="answer").at(-1)[1].refs,[{id:"aa",seq:1,offset:0}]);
+ assert(!requests.includes("index"));
+ assert.deepEqual(writes,[]);
+ await fields.close.onclick();
+ await evaluate('openSession("aa")');
+ assert.equal(fields.copy.disabled,false);
+ await fields.copy.onclick();
+ assert.equal(writes.length,1);
+ assert(writes[0].includes("İstanbul denemesi"));
  console.log("UI logic OK");
 })().catch(err=>{console.error(err);process.exitCode=1});

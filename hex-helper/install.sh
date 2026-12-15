@@ -31,7 +31,7 @@ trap 'rm -rf -- "$stage"' EXIT
 mkdir "$version/helper" "$version/ui"
 cp main.py README.md "$version/"
 cp helper/*.py "$version/helper/"
-cp ui/{app.js,index.html,style.css,icon.svg} "$version/ui/"
+cp ui/{app.js,studio.js,index.html,style.css,icon.svg} "$version/ui/"
 if [[ -f ../LICENSE ]]; then cp ../LICENSE "$version/"; fi
 touch "$version/.hex-helper"
 "$python" -EsB "$version/main.py" --version
@@ -77,6 +77,11 @@ if { ! command -v parec >/dev/null || ! command -v pactl >/dev/null; } && { ! co
 fi
 if ! command -v hex >/dev/null && [[ ! -x "$HOME/.local/bin/hex" ]]; then
   echo "Set up Hex with a downloaded speech model first: https://anoma.ly/hex/linux"
+fi
+if active_version=$("$bin" status 2>/dev/null | "$python" -Es -c 'import json,sys; print(json.load(sys.stdin)["version"])' 2>/dev/null) && [[ "$active_version" != "$("$bin" --version)" ]]; then
+  echo "Hex Helper $active_version is still running. Save your session, quit the engine and reopen Hex Helper to use the update."
+  printf 'After saving, run %q shutdown\n' "$bin"
+  exit 0
 fi
 if [[ -z "${HEX_HELPER_NO_LAUNCH:-}" && -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
   "$bin" gui

@@ -121,6 +121,12 @@ def main():
     sub.add_parser("watch").add_argument("--text",action="store_true",help="Print finalized lines as plain text")
     for action in ("status","toggle","pause","resume","stop","shutdown","devices","doctor"):
         sub.add_parser(action)
+    p=sub.add_parser("clip",help="Save an explicitly buffered microphone tail as WAV")
+    p.add_argument("seconds",type=int,choices=[30,60,120,300])
+    p=sub.add_parser("excerpt",help="Read the last seconds of confirmed speech, optionally save TXT")
+    p.add_argument("seconds",type=int)
+    p.add_argument("--id")
+    p.add_argument("--save",action="store_true")
     sub.add_parser("mark").add_argument("label",nargs="?",default="Bookmark")
     sub.add_parser("list").add_argument("query",nargs="?",default="")
     p=sub.add_parser("read")
@@ -129,6 +135,8 @@ def main():
     p=sub.add_parser("start",help="Start background transcription, including when no UI is open")
     for opt in ("folder","title","language","stt","device","file"):
         p.add_argument("--"+opt)
+    p.add_argument("--buffer",type=int,choices=[0,30,60,120,300],default=0,
+                   help="Keep a short rolling PCM buffer in memory for this session")
     p.add_argument("--format",choices=["txt","md","srt"],dest="fmt")
     p.add_argument("--mode",choices=["auto","stream","clips"])
     args=vars(parser.parse_args())
@@ -157,9 +165,10 @@ def main():
     if cmd=="start":
         launch_engine(False)
         file=args.pop("file")
+        buffer=args.pop("buffer")
         if args["folder"]:
             args["folder"]=str(Path(args["folder"]).expanduser().resolve())
-        args=dict(settings={k:v for k,v in args.items() if v is not None},
+        args=dict(buffer=buffer,settings={k:v for k,v in args.items() if v is not None},
                   file=str(Path(file).expanduser().resolve()) if file else "")
     event(call(cmd,args))
 

@@ -61,8 +61,8 @@ def folder_path(name, create=True):
     return path
 
 
-def new_file(folder, stem, fmt):
-    if fmt not in FORMATS:
+def new_file(folder, stem, fmt, *, audio=False):
+    if (audio and fmt != "wav") or (not audio and fmt not in FORMATS):
         raise ValueError("Unsupported format")
     safe = re.sub(r"[^\w .()-]+", "-", stem, flags=re.UNICODE).strip(" .-") or "Transcript"
     safe = safe.encode()[:170].decode(errors="ignore")
@@ -70,6 +70,8 @@ def new_file(folder, stem, fmt):
         name = f"{safe}{' (' + str(number) + ')' if number else ''}.{fmt}"
         try:
             fd = os.open(folder / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            if audio:
+                return os.fdopen(fd, "wb"), str(folder / name)
             return os.fdopen(fd, "w", encoding="utf-8"), str(folder / name)
         except FileExistsError:
             continue
@@ -114,6 +116,8 @@ class Journal:
     def __init__(self):
         private(DATA)
         self.db = connect()
+        # A long history search must not delay writes from the microphone.
+        self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS sessions (
           id TEXT PRIMARY KEY, title TEXT, created INTEGER, path TEXT, format TEXT,
@@ -123,6 +127,12 @@ class Journal:
           seq INTEGER PRIMARY KEY, session TEXT REFERENCES sessions(id) ON DELETE CASCADE,
           start INTEGER, end INTEGER, kind TEXT, text TEXT);
         CREATE INDEX IF NOT EXISTS idx_entries ON entries(session,seq);
+        CREATE TABLE IF NOT EXISTS memory (
+          session TEXT REFERENCES sessions(id) ON DELETE CASCADE,
+          seq INTEGER REFERENCES entries(seq) ON DELETE CASCADE,
+          pos INTEGER,size INTEGER,port INTEGER,model TEXT,vector BLOB,
+          PRIMARY KEY(session,seq,pos));
+        CREATE INDEX IF NOT EXISTS idx_mem_model ON memory(port,model);
         CREATE TABLE IF NOT EXISTS preferences (name TEXT PRIMARY KEY, value TEXT);
         """)
         with self.db:
@@ -182,7 +192,8 @@ class Journal:
 
     def get(self, sid, after=0, limit=500):
         with LOCK:
-            session = self.db.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
+            session = self.db.execute("""SELECT *, (SELECT model FROM memory
+                WHERE session=sessions.id LIMIT 1) AS embedding FROM sessions WHERE id=?""", (sid,)).fetchone()
             if session is None:
                 raise ValueError("Session not found")
             rows = self.db.execute("""SELECT seq,start,end,kind,text FROM entries

@@ -13,13 +13,13 @@ import subprocess as sp
 import threading
 import time
 
-from . import VERSION, audio, mcp, models
+from . import VERSION, audio, mcp, models, rewind, memory
 from .storage import HOME, RUN, LOCK, Journal, private, folder_path
 
 UI = Path(__file__).resolve().parents[1]/"ui"
 DISCOVERY = RUN/"engine.json"
 STATIC = {"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
-          "/style.css":("style.css","text/css"),"/icon.svg":("icon.svg","image/svg+xml")}
+          "/style.css":("style.css","text/css"),"/studio.js":("studio.js","text/javascript"),"/icon.svg":("icon.svg","image/svg+xml")}
 
 
 def choose(kind, initial):
@@ -95,7 +95,16 @@ class Service(ThreadingHTTPServer):
         if op=="start":
             if self.closing.is_set():
                 raise ValueError("Engine is closing")
-            return e.start(a.get("settings",{}),a.get("file",""),"ui" if a.get("ui") else "cli")
+            return e.start(a.get("settings",{}),a.get("file",""),"ui" if a.get("ui") else "cli",a.get("buffer",0))
+        if op=="clip":
+            return e.save_clip(a["seconds"],a.get("id"))
+        if op=="excerpt":
+            active=e.status()
+            sid=a.get("id") or active.get("id")
+            end=a.get("until")
+            if end is None and sid==active.get("id") and active.get("state") in ("recording","paused"):
+                end=active["elapsed"]
+            return rewind.text_excerpt(j,sid,a["seconds"],end,a.get("save") is True)
         if op in ("pause","resume","mark","stop"):
             return e.control(op,a.get("label",""))
         if op=="list":
@@ -128,6 +137,16 @@ class Service(ThreadingHTTPServer):
             return {}
         if op=="models":
             return models.request(a["port"],a.get("key",""))
+        if op=="index":
+            return memory.index(j,a)
+        if op=="unindex":
+            return memory.clear(j,a["id"])
+        if op=="search":
+            return memory.lookup(j,a)
+        if op=="answer":
+            return memory.answer(j,a)
+        if op=="live":
+            return models.live(j,a)
         if op=="assist":
             return {"text":models.run(j,a)}
         if op=="shutdown":

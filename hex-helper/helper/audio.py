@@ -14,6 +14,7 @@ import threading
 import time
 import wave
 
+from .rewind import Tail
 from .storage import DATA, HOME, LOCK, plain, validate
 
 HEX_INFO = DATA.parent.parent / "hex/local-api.json"
@@ -267,7 +268,9 @@ def backend(job):
 
 
 class Job:
-    def __init__(self, journal, cfg, source, media, owner):
+    def __init__(self, journal, cfg, source, media, owner, buffer):
+        self.tail = Tail(buffer)
+        self.silence = 0
         self.cfg, self.source, self.media, self.owner = cfg, source, media, owner
         self.writer = journal.begin(cfg, "file" if media else "mic")
         self.stop, self.pause, self.resume = (threading.Event() for _ in range(3))
@@ -281,7 +284,8 @@ class Job:
     def snapshot(self):
         return dict(id=self.writer.id, state=self.state, elapsed=self.elapsed, level=self.level,
                     lag=self.lag, draft=self.draft, backend=self.name, error=self.error,
-                    partial=self.partial, owner=self.owner)
+                    partial=self.partial, owner=self.owner, silence=self.silence,
+                    buffer=self.tail.seconds, available=self.tail.size//32)
 
     def control(self, action, label=""):
         if not self.thread.is_alive():
@@ -328,7 +332,8 @@ class Job:
         except Exception as exc:
             self.error = plain(exc, 350) or type(exc).__name__
         finally:
-            self.level = self.lag = 0
+            self.tail.clear()
+            self.level = self.lag = self.silence = 0
             self.draft = ""
             try:
                 self.writer.close(self.error, self.elapsed)
@@ -379,7 +384,10 @@ class Job:
                         if not (self.stop.is_set() or self.pause.is_set()):
                             errors.append("Microphone disconnected. Check the input in Sound settings.")
                         return
-                    self.level = min(100, int((max(map(abs,array.array("h",block)))/32768)**0.5*125))
+                    peak = max(map(abs,array.array("h",block)))
+                    self.level = min(100, int((peak/32768)**0.5*125))
+                    self.silence = self.silence + len(block)//32 if peak < 160 else 0
+                    self.tail.append(block)
                     self.elapsed += len(block)//32
                     pending.put(block,timeout=1)
             except queue.Full:
@@ -424,7 +432,7 @@ class Engine:
         with LOCK:
             return self.job.snapshot() if self.job else {"state":"idle"}
 
-    def start(self, changes, file="", owner="cli"):
+    def start(self, changes, file="", owner="cli", buffer=0):
         with self.serial:
             if self.job and self.job.thread.is_alive():
                 raise ValueError("A session is already running")
@@ -446,9 +454,20 @@ class Engine:
                 if not HEX_INFO.is_file():
                     require_hex()
             with LOCK:
-                self.job = Job(self.journal,cfg,source,path,owner)
+                self.job = Job(self.journal,cfg,source,path,owner,0 if path else buffer)
                 self.job.thread.start()
                 return self.job.snapshot()
+
+    def save_clip(self,seconds,sid=None):
+        with LOCK:
+            job = self.job
+            if (not job or job.state not in ("recording","paused")
+                    or (sid is not None and sid != job.writer.id)):
+                raise ValueError("No matching active mic session")
+            if not job.tail.seconds:
+                raise ValueError("Enable the audio buffer before starting a session")
+            path = self.journal.get(job.writer.id,limit=0)["session"]["path"]
+        return job.tail.save(seconds, path)
 
     def control(self,action,label=""):
         with LOCK:

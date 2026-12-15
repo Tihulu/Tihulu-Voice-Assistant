@@ -119,6 +119,20 @@ class Model(Mock):
         self.send(dict(choices=[dict(message=dict(content="Local answer"))]))
 
 
+class StudioModel(Mock):
+    requests=[]
+    def do_POST(self):
+        payload=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.requests.append(payload)
+        if self.path=="/v1/embeddings":
+            vector=[0.,0.] if payload["model"]=="bad" else [5,3]
+            self.send(dict(data=[dict(index=i,embedding=vector) for i in range(len(payload["input"]))]))
+        elif self.path=="/v1/chat/completions":
+            self.send(dict(choices=[dict(message=dict(content="Model result"))]))
+        else:
+            self.send({},404)
+
+
 class Suite(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
@@ -293,9 +307,10 @@ class Suite(unittest.TestCase):
         for _ in range(2):
             sp.run(["bash",str(ROOT/"install.sh")],check=True,env=self.env,stdout=sp.DEVNULL)
         app=self.root/".local/bin/hex-helper"
-        self.assertEqual(sp.check_output([str(app),"--version"],env=self.env,text=True).strip(),"0.1.0")
+        self.assertEqual(sp.check_output([str(app),"--version"],env=self.env,text=True).strip(),"0.2.0")
         desktop=self.root/"data/applications/io.github.Tihulu.HexHelper.desktop"
         self.assertIn(str(app),desktop.read_text())
+        self.assertTrue((self.root/"data/jarvis/hex-helper/current/ui/studio.js").is_file())
         if shutil.which("desktop-file-validate"):
             sp.run(["desktop-file-validate",str(desktop)],check=True)
         app.write_text("someone else's file")
@@ -370,9 +385,141 @@ class Suite(unittest.TestCase):
             time.sleep(.2)
         self.assertEqual(self.api("status")["state"],"done")
 
+    def test_tail_controls_and_privacy(self):
+        for size in (1, 900, "30", True):
+            self.api("start",400,buffer=size)
+        self.api("preferences",400,settings={"buffer":30})
+        sid=self.api("start")["id"]
+        self.await_state("recording")
+        time.sleep(.2)
+        self.api("clip",400,id=sid,seconds=30)
+        self.api("stop")
+        self.await_state("done")
+        self.assertFalse(any(self.root.rglob("*.wav")))
+        self.assertNotIn("buffer",self.api("setup")["settings"])
+
+    def test_tail_exact_wav_and_excerpt(self):
+        import wave
+        j=json.loads(self.cli_run("start","--buffer","30"))
+        sid=j["id"]
+        self.await_state("recording")
+        time.sleep(.4)
+        self.api("pause")
+        ms=self.await_state("paused")["available"]
+        self.assertTrue(0<ms<=30000)
+        self.api("clip",400,id=sid,seconds=60)
+        self.api("clip",400,id="wrong",seconds=30)
+        saved=json.loads(self.cli_run("clip","30"))
+        with wave.open(saved["path"],"rb") as wav:
+            self.assertEqual(wav.getframerate(),16000)
+            self.assertEqual(wav.getnframes(),ms*16)
+            self.assertEqual(wav.readframes(1),b"\x20\x10")
+            self.assertEqual(wav.getnchannels(),1)
+        self.assertEqual(Path(saved["path"]).stat().st_mode&0o777,0o600)
+        self.assertNotEqual(self.api("clip",seconds=30)["path"],saved["path"])
+        self.assertIn("Mikrofon",self.api("excerpt",seconds=30)["text"])
+        self.api("resume")
+        self.await_state("recording")
+        time.sleep(.22)
+        self.api("stop")
+        self.assertEqual(self.await_state("done")["available"],0)
+        self.api("clip",400,seconds=30)
+        out=json.loads(self.cli_run("excerpt","30","--save"))
+        self.assertEqual(Path(out["path"]).read_text(),out["text"]+"\n")
+
+    def test_tail_rollover(self):
+        sys.path.insert(0,str(ROOT))
+        self.addCleanup(sys.path.remove,str(ROOT))
+        from helper.rewind import Tail
+        for seconds in (30,60,120,300):
+            buf=Tail(seconds)
+            for i in range(seconds+2):
+                buf.append(bytes([i%255])*32000)
+            buf.append(b"ab"*3200)
+            start,end,audio=buf.snapshot(seconds)
+            self.assertEqual(len(audio),seconds*32000)
+            self.assertEqual(start,2200)
+            self.assertEqual(end,(seconds+2)*1000+200)
+            self.assertEqual(audio[:16],bytes([2])*16)
+            self.assertEqual(audio[-6400:],b"ab"*3200)
+            self.assertEqual(len(buf.snapshot(1)[2]),32000)
+            buf.clear()
+            buf.append(b"cd")
+            self.assertEqual(buf.size,0)
+
+    def test_live_advances_only_confirmed_lines(self):
+        with mock_server(StudioModel) as port:
+            StudioModel.requests.clear()
+            self.api("start")
+            self.await_state("recording")
+            time.sleep(.25)
+            self.api("mark",label="Private marker")
+            self.api("pause")
+            self.await_state("paused")
+            args=dict(port=port,model="q",task="translate",language="de",id=self.api("status")["id"])
+            msg=self.api("live",**args)
+            self.assertEqual(msg["text"],"Model result")
+            self.assertNotIn("Private marker",str(StudioModel.requests))
+            empty=self.api("live",**args,after=msg["after"])
+            self.assertEqual(empty["text"],"")
+            self.assertEqual(len(StudioModel.requests),1)
+            args["task"]="summary"
+            self.api("live",**args,previous="old notes")
+            self.assertIn("old notes",str(StudioModel.requests))
+            self.api("stop")
+            self.await_state("done")
+
+    def test_semantic_index_and_ask(self):
+        with mock_server(StudioModel) as port:
+            StudioModel.requests.clear()
+            sid=self.file_session()
+            plain=self.api("search",query="istanbul")
+            self.assertEqual(plain["items"][0]["id"],sid)
+            params=dict(port=port,embedding="vector")
+            self.api("search",400,query="Turkish city",semantic=True,**params)
+            self.assertFalse(StudioModel.requests)
+            self.api("index",id=sid,**params)
+            hit=self.api("search",query="Turkish city",semantic=True,**params)["items"][0]
+            self.assertEqual(hit["id"],sid)
+            self.assertAlmostEqual(hit["score"],1.,places=4)
+            self.assertNotIn("path",hit)
+            self.assertFalse(self.api("read",id=sid)["session"]["shared"])
+            ref={k:hit[k] for k in ("id","seq","offset")}
+            opts=dict(port=port,model="q",question="City?")
+            self.api("answer",400,refs=[dict(ref,seq=-1)],**opts)
+            ans=self.api("answer",refs=[ref],**opts)
+            self.assertEqual(ans["text"],"Model result")
+            self.assertIn("[1]",str(StudioModel.requests[-1]))
+            self.api("unindex",id=sid)
+            self.api("search",400,query="city",semantic=True,**params)
+            self.api("index",id=sid,**params)
+            self.api("forget",id=sid)
+            self.api("search",400,query="city",semantic=True,**params)
+
+    def test_failed_index_does_not_replace_previous_vectors(self):
+        with mock_server(StudioModel) as port:
+            sid=self.file_session()
+            self.api("index",id=sid,port=port,embedding="vector")
+            self.api("index",400,id=sid,port=port,embedding="bad")
+            self.assertEqual(self.api("read",id=sid)["session"]["embedding"],"vector")
+            self.api("live",400,id=sid,port=port,model="q",task="translate",language="de")
+            self.api("excerpt",400,id=sid,seconds=60)
+
+    def test_new_static_assets(self):
+        for path in ("/","/app.js","/studio.js","/style.css","/icon.svg"):
+            c=http.client.HTTPConnection("127.0.0.1",self.conn["port"],timeout=5)
+            try:
+                c.request("GET",path)
+                r=c.getresponse()
+                self.assertEqual(r.status,200,path)
+                self.assertIn("frame-ancestors 'none'",r.headers["Content-Security-Policy"])
+                self.assertTrue(r.read())
+            finally:
+                c.close()
+
     def test_ui_contract(self):
         html=(ROOT/"ui/index.html").read_text()
-        js=(ROOT/"ui/app.js").read_text()
+        js=(ROOT/"ui/app.js").read_text()+(ROOT/"ui/studio.js").read_text()
         ids=re.findall(' id="([^"]+)"',html)
         self.assertEqual(len(set(ids)),len(ids))
         refs=re.findall(r'(?<!\$)(?:\$|action|set|val)\("([A-Za-z]+)"',js)
@@ -381,7 +528,8 @@ class Suite(unittest.TestCase):
             self.assertIn(name+':"',js)
         self.assertNotIn("eval(",js)
         if shutil.which("node"):
-            sp.run(["node","--check",str(ROOT/"ui/app.js")],check=True)
+            for src in ("app.js","studio.js"):
+                sp.run(["node","--check",str(ROOT/"ui"/src)],check=True)
 
 
 if __name__=="__main__":
