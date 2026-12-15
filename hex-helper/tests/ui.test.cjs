@@ -209,5 +209,21 @@ const evaluate=s=>vm.runInContext(s,context);
  assert(requests.includes("publish-file"));
  assert(!JSON.stringify(sent).includes("secret"));
  assert.equal(writes.length,1);
+ await fields.closeMaker.onclick();
+ await fields.openAI.onclick();
+ assert.equal(fields.makeProvider.value,"chatgpt");
+ await fields.apiSwitch.onclick();
+ assert.equal(fields.makeProvider.value,"openai");
+ assert(!requests.includes("link"));
+ for(const [id,kind] of [["actionSlides","slides"],["actionReport","report"],["actionWeb","web"]]){
+  await fields[id].onclick();
+  assert.equal(evaluate("maker.intent"),kind);
+  assert(fields.docSource.value.includes("İstanbul"));
+ }
+ assert(fields.researchBox.open);
+ await fields.useDemo.onclick();
+ assert.equal(evaluate("maker.intent"),"web");
+ assert(fields.researchBox.open);
+ assert(!requests.includes("research"));
  console.log("UI logic OK");
 })().catch(err=>{console.error(err);process.exitCode=1});

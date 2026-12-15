@@ -96,20 +96,22 @@ function translate(){
  $$("[data-ph]").forEach(n=>{n.placeholder=any(n.dataset.ph);n.setAttribute("aria-label",n.placeholder)});
  $$("[data-tip]").forEach(n=>{n.title=any(n.dataset.tip);n.setAttribute("aria-label",n.title)});
  $("lang").querySelector("span").textContent=language.toUpperCase();
- updateInputs();formatUI();renderHistory();renderRows();render();modelTarget()
+ updateInputs();paintDevices();formatUI();renderHistory();renderRows();render();modelTarget()
 }
 function updateInputs(){
- let selected=$("device").options.length?$("device").value:cfg.device||"";
- $("device").replaceChildren(new Option(tr("System default","Sistem varsayılanı"),""));
- (audio.devices||[]).forEach(d=>$("device").add(new Option(d.name,d.id)));
- if(selected&&!audio.devices?.some(d=>d.id===selected))
-  $("device").add(new Option(tr("Unavailable","Kullanılamıyor"),selected));
- $("device").value=selected;
- $("device").title=selected||audio.default||""
+ for(const [id,list,preferred] of [["device",audio.devices||[],audio.default],["monitor",audio.monitors||[],audio.monitor]]){
+  const node=$(id),selected=node.options.length?node.value:cfg[id]||"",linked=list.find(d=>d.id===preferred);
+  const title=linked?tr("Default · ","Varsayılan · ")+linked.name:tr("System default","Sistem varsayılanı");
+  node.replaceChildren(new Option(title,""));
+  for(const d of list)node.add(new Option(d.name,d.id));
+  if(selected&&!list.some(d=>d.id===selected))node.add(new Option(tr("Unavailable","Kullanılamıyor"),selected));
+  node.value=selected;node.title=selected||preferred||""
+ }
 }
 function preferences(){
  return {folder:val("folder").trim(),fmt:format,timestamps:$("timestamps").checked,
-         device:val("device"),mode:val("mode"),language:val("language"),stt:val("stt").trim(),
+         input:val("captureSource")||"mic",speech:val("speechEngine")||"hex",compute:val("compute")||"auto",mediaModel:val("mediaModel"),chunk:Number(val("chunk")),delay:Number(val("captionDelay")),
+         device:val("device"),monitor:val("monitor"),mode:val("mode"),language:val("language"),stt:val("stt").trim(),
          model:val("model").trim(),port:Number(val("port")),ui:language}
 }
 let saveQueue=Promise.resolve();
@@ -235,7 +237,7 @@ function render(){
  set("state",stateLabel(state));$("state").classList.toggle("hot",state==="recording");
  set("timer",session?.source==="file"?"– – : – –":clock(live?job.elapsed:session?.duration));
  set("modeInfo",live?((job.lag>1?job.lag+" s · ":"")+(job.backend||"Hex")):
-   selected?session?.backend||"Hex CLI":(val("mode")==="clips"||val("language")||val("stt")?"Hex CLI":"Hex · "+tr("Local","Yerel")));
+   selected?session?.backend||"Hex CLI":val("speechEngine")==="media"?"Media Center · "+val("compute").toUpperCase():(val("mode")==="clips"||val("language")||val("stt")?"Hex CLI":"Hex · "+tr("Local","Yerel")));
  $("record").disabled=busy||!connected||(live&&["finishing","pausing"].includes(state));
  $("record").classList.toggle("stop",live);
  const recLabel=live?(state==="importing"?tr("Cancel","İptal"):tr("Stop & save","Bitir ve kaydet")):
@@ -263,11 +265,11 @@ function render(){
  set("emptyBody",filtered?tr("Try another filter.","Filtreyi değiştir."):live?
     state==="importing"?tr("Hex is processing the file.","Hex dosyayı işliyor."):
     paused?tr("The microphone is off.","Mikrofon kapalı."):
-    job.partial?tr("Speak into the selected microphone.","Seçtiğin mikrofona konuş."):
+    job.partial?tr("Waiting for audio…","Ses bekleniyor…"):
       tr("Text appears as speech segments finish.","Konuşma parçaları tamamlandıkça metin görünür."):
     selected?"":tr("Start recording or transcribe a file to see text here.","Metni burada görmek için kayıt başlat veya bir dosya seç."));
  const error=!connected?tr("Connection lost. Reopen Hex Helper.","Bağlantı kesildi. Hex Helper'ı tekrar aç."):
-    session?.error||(!selected?(audio.error||(!audio.cli&&!audio.api?tr("Open Hex and load a speech model.","Hex'i aç ve bir konuşma modeli yükle."):"")):"");
+    session?.error||(!selected?(audio.error||(val("speechEngine")!=="media"&&!audio.cli&&!audio.api?tr("Open Hex and load a speech model.","Hex'i aç ve bir konuşma modeli yükle."):"")):"");
  $("issue").hidden=!error;set("issue",error);
  const path=session?.path||val("folder")+"  /  "+format.toUpperCase();
  set("path",path);$("path").title=path;
@@ -297,6 +299,7 @@ async function poll(){
 }
 async function start(file=""){
  if(active()||busy)return;
+ if(!file&&["mix","system"].includes(val("captureSource"))&&!confirm(tr("Record all apps on the selected audio output?","Seçili çıkıştaki tüm uygulamaların sesleri kaydedilsin mi?")))return;
  busy=true;render();
  try{
   await persist();
@@ -419,7 +422,7 @@ function bind(){
  action("saveResult",()=>exportDialog(true));
  action("choose",()=>choose("directory",val("folder"),async path=>{$("folder").value=path;await persist();render()}));
  action("reveal",()=>api("open",{folder:folderOfSession()}));
- action("refresh",async()=>{audio=await api("devices");updateInputs();render();notify(tr("Inputs refreshed","Girişler yenilendi"))});
+ action("refresh",async()=>{audio=await api("devices");Object.assign(setup,await api("media"));updateInputs();paintDevices();render();notify(tr("Inputs refreshed","Girişler yenilendi"))});
  action("integration",connections);action("diagnostics",diagnostics);action("close",closeDialog);
  action("lang",async()=>{language=tr("tr","en");translate();await persist()});
  action("railToggle",()=>{document.body.classList.toggle(matchMedia("(max-width:1040px)").matches?"showRail":"hideRail");document.body.classList.remove("showPanel")});
@@ -439,8 +442,10 @@ function bind(){
  $("folder").addEventListener("input",()=>{$("path").textContent=val("folder")+"  /  "+format.toUpperCase()});
  let delay;
  $("query").oninput=()=>{clearTimeout(delay);delay=setTimeout(()=>loadHistory(0).catch(failure),200)};
- for(const id of ["folder","device","mode","stt","language","timestamps","model","port"]){
+ for(const id of ["captureSource","speechEngine","mediaModel","compute","chunk","captionDelay","folder","device","monitor","mode","stt","language","timestamps","model","port"]){
   $(id).onchange=()=>{
+   if(["chunk","captionDelay"].includes(id))$(id).value=Math.min(Number($(id).max),Math.max(Number($(id).min),Math.round(Number(val(id)))));
+   if(["captureSource","speechEngine","compute","mediaModel"].includes(id))paintDevices();
    if(id==="mode"&&val("mode")==="stream"){$("language").value="";$("stt").value=""}
    if((id==="stt"||id==="language")&&(val("stt")||val("language")))$("mode").value="clips";
    if(["port","model"].includes(id))stopLive();
@@ -471,7 +476,7 @@ function bind(){
   if(val("provider")!=="0")$("port").value=val("provider");else $("port").focus();
   $("key").value="";$("model").value="";$("models").replaceChildren();modelTarget();persist().catch(failure)
  };
- $("task").onchange=()=>{$("question").hidden=val("task")!=="ask";if(val("task")==="translate"&&val("output")==="auto")$("output").value=language};
+ $("task").onchange=()=>{set("run",["slides","report","web"].includes(val("task"))?tr("Open studio","Stüdyoda hazırla"):tr("Send to model","Modele gönder"));$("question").hidden=val("task")!=="ask";if(val("task")==="translate"&&val("output")==="auto")$("output").value=language};
  action("discover",async()=>{
    stopLive();
    const models=await api("models",{port:Number(val("port")),key:val("key")});
@@ -481,6 +486,7 @@ function bind(){
  });
  action("run",async()=>{
   if(!view||sending)return;
+  if(["slides","report","web"].includes(val("task")))return fromAction(val("task"),true);
   const prev=edit;
   sending=true;$("run").disabled=true;$("response").hidden=false;$("saveResult").hidden=true;
   set("result",tr("Waiting for model…","Model yanıtı bekleniyor…"));$("result").scrollIntoView({block:"nearest"});
@@ -513,16 +519,36 @@ function draw(){
    c.beginPath();c.moveTo(x,h*.5-y);c.lineTo(x,h*.5+y);c.stroke()
  }
 }
+function paintDevices(){
+ const media=val("speechEngine")==="media",models=setup.media?.models||[],preferred=$("mediaModel").options.length?val("mediaModel"):cfg.mediaModel||"";
+ $("mcFields").hidden=!media;$("hexMode").hidden=$("hexStt").hidden=media;
+ $("micLine").hidden=val("captureSource")==="system";$("monitorLine").hidden=$("systemNotice").hidden=val("captureSource")==="mic";
+ $("mediaModel").replaceChildren(new Option(tr("Auto · installed models","Otomatik · kurulu modeller"),""));
+ for(const m of models)$("mediaModel").add(new Option(m.name+" · "+([m.gpu&&"GPU",m.cpu&&"CPU"].filter(Boolean).join(" / ")||tr("Runtime missing","Motor eksik")),m.id));
+ if(preferred&&!models.some(m=>m.id===preferred))$("mediaModel").add(new Option(tr("Unavailable","Kullanılamıyor"),preferred));
+ $("mediaModel").value=preferred;
+ const count=models.length;
+ set("gpuInfo",[setup.gpu?.description||tr("NVIDIA status unavailable","NVIDIA durumu alınamadı"),count?count+tr(" installed models"," kurulu model"):tr("No model found. Check ","Model bulunamadı. ")+(setup.media?.root||"Media Center")].join(" · "));
+ $("testGPU").disabled=!models.some(m=>m.gpu&&(!preferred||m.id===preferred))
+}
 async function init(){
  if(!token)throw Error("Open Hex Helper from the app menu.");
  windowConnection();
  setup=await api("setup");audio=setup.audio;cfg=setup.settings;language=cfg.ui;format=cfg.fmt;
  for(const id of ["folder","mode","language","stt","port","model"])$(id).value=cfg[id];
  $("timestamps").checked=cfg.timestamps;
+ $("captureSource").value=cfg.input||"mic";$("speechEngine").value=cfg.speech||"hex";$("compute").value=cfg.compute||"auto";
+ $("chunk").value=cfg.chunk||4;$("captionDelay").value=cfg.delay||0;
  $("provider").value=[1337,11434,1234].includes(cfg.port)?String(cfg.port):"0";
  $("speech").open=!!(cfg.language||cfg.stt);
  job=await api("status");connected=true;
  bind();translate();
+ action("testGPU",async()=>{
+   $("testGPU").disabled=true;
+   set("gpuInfo",tr("Testing a one-second audio sample…","Bir saniyelik örnek deneniyor…"));
+   try{const r=await api("test-gpu",{settings:preferences()});set("gpuInfo",r.cuda_tested?tr("CUDA inference passed","CUDA çıkarımı başarılı"):tr("Audio decoded. GPU use not verified.","Ses işlendi. GPU kullanımı doğrulanamadı."))}
+   catch(e){set("gpuInfo",e.message)}finally{$("testGPU").disabled=false}
+ });
  if(active())await openSession(job.id);
  await loadHistory();draw();setInterval(draw,200);poll()
 }

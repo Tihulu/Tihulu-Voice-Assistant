@@ -141,13 +141,14 @@ class Suite(unittest.TestCase):
         home.mkdir()
         self.root=home
         self.env=dict(os.environ, HOME=str(home),XDG_DATA_HOME=str(home/"data"),
-                      XDG_RUNTIME_DIR=str(home/"run"),LANG="C.UTF-8",
+                      XDG_RUNTIME_DIR=str(home/"run"),XDG_CONFIG_HOME=str(home/".config"),LANG="C.UTF-8",
                       PATH=str(home)+":"+os.environ["PATH"],HEX_HELPER_NO_LAUNCH="1")
         for cmd,src in (("hex",MOCK_HEX),("parec",MOCK_AUDIO),("pactl",MOCK_PULSE)):
             exe=home/cmd
             exe.write_text("#!/usr/bin/env python3\n"+src)
             exe.chmod(0o700)
-        self.cli=[sys.executable,str(ROOT/"main.py")]
+        self.cli=[os.environ.get("HEX_TEST_BIN",str(ROOT/"target/debug/hex-helper"))]
+        self.env["HEX_HELPER_BINARY"]=self.cli[0]
         self.process=sp.Popen([*self.cli,"engine"],env=self.env,stdout=sp.DEVNULL)
         self.addCleanup(self.cleanup)
         info=home/"run/hex-helper-run/engine.json"
@@ -310,10 +311,10 @@ class Suite(unittest.TestCase):
         for _ in range(2):
             sp.run(["bash",str(ROOT/"install.sh")],check=True,env=self.env,stdout=sp.DEVNULL)
         app=self.root/".local/bin/hex-helper"
-        self.assertEqual(sp.check_output([str(app),"--version"],env=self.env,text=True).strip(),"0.3.0")
+        self.assertEqual(sp.check_output([str(app),"--version"],env=self.env,text=True).strip(),"0.4.0")
         desktop=self.root/"data/applications/io.github.Tihulu.HexHelper.desktop"
         self.assertIn(str(app),desktop.read_text())
-        self.assertTrue((self.root/"data/jarvis/hex-helper/current/ui/studio.js").is_file())
+        self.assertTrue((self.root/"data/jarvis/hex-helper/current/hex-helper").is_file())
         if shutil.which("desktop-file-validate"):
             sp.run(["desktop-file-validate",str(desktop)],check=True)
         app.write_text("someone else's file")
@@ -430,26 +431,6 @@ class Suite(unittest.TestCase):
         out=json.loads(self.cli_run("excerpt","30","--save"))
         self.assertEqual(Path(out["path"]).read_text(),out["text"]+"\n")
 
-    def test_tail_rollover(self):
-        sys.path.insert(0,str(ROOT))
-        self.addCleanup(sys.path.remove,str(ROOT))
-        from helper.rewind import Tail
-        for seconds in (30,60,120,300):
-            buf=Tail(seconds)
-            for i in range(seconds+2):
-                buf.append(bytes([i%255])*32000)
-            buf.append(b"ab"*3200)
-            start,end,audio=buf.snapshot(seconds)
-            self.assertEqual(len(audio),seconds*32000)
-            self.assertEqual(start,2200)
-            self.assertEqual(end,(seconds+2)*1000+200)
-            self.assertEqual(audio[:16],bytes([2])*16)
-            self.assertEqual(audio[-6400:],b"ab"*3200)
-            self.assertEqual(len(buf.snapshot(1)[2]),32000)
-            buf.clear()
-            buf.append(b"cd")
-            self.assertEqual(buf.size,0)
-
     def test_live_advances_only_confirmed_lines(self):
         with mock_server(StudioModel) as port:
             StudioModel.requests.clear()
@@ -548,6 +529,200 @@ class Suite(unittest.TestCase):
         if shutil.which("node"):
             for src in ("app.js","studio.js","create.js"):
                 sp.run(["node","--check",str(ROOT/"ui"/src)],check=True)
+
+
+
+    def test_mix_and_output(self):
+        src=MOCK_AUDIO.replace("assert '--device=alsa_input.usb' in sys.argv",
+            "import pathlib\nwith (pathlib.Path.home()/'used').open('a') as f: print(' '.join(sys.argv),file=f)")
+        (self.root/"parec").write_text("#!/usr/bin/env python3\n"+src)
+        self.api("start",400,settings=dict(input="system",monitor="alsa_input.usb"))
+        self.api("start",400,settings=dict(input="system",monitor="unknown.monitor"))
+        for choice in ["mix","system"]:
+            sid=self.api("start",settings=dict(input=choice,chunk=1,delay=3,monitor="speaker.monitor" if choice=="mix" else ""))["id"]
+            state=self.await_state("recording")
+            self.assertEqual((state["input"],state["delay"]),(choice,3))
+            time.sleep(.45)
+            self.api("stop")
+            self.await_state("done")
+            devices=(self.root/"used").read_text()
+            self.assertIn("speaker.monitor",devices)
+            self.assertEqual("alsa_input.usb" in devices,choice=="mix")
+            self.assertTrue(self.api("read",id=sid)["rows"])
+            (self.root/"used").unlink()
+        for settings in [dict(chunk=0),dict(delay=31),dict(input="other"),dict(speech="other")]:
+            self.api("start",400,settings=settings)
+        self.api("preferences",settings=dict(input="system"))
+        self.cli_run("toggle")
+        self.assertEqual(self.await_state("recording")["input"],"mic")
+        for _ in range(120):
+            if self.api("status")["elapsed"]>=800: break
+            time.sleep(.025)
+        self.cli_run("toggle")
+        self.await_state("done")
+
+    def native(self,*requests):
+        import struct
+        messages=bytearray()
+        for i,v in enumerate(requests):
+            payload=json.dumps(dict(v,id=i+1)).encode()
+            messages+=struct.pack("=I",len(payload))+payload
+        r=sp.run([*self.cli,"native"],input=messages,env=self.env,timeout=12,check=True,capture_output=True)
+        packet=r.stdout
+        replies=[]
+        while packet:
+            size,=struct.unpack("=I",packet[:4])
+            replies.append(json.loads(packet[4:4+size]))
+            packet=packet[4+size:]
+        self.assertEqual([x["id"] for x in replies],list(range(1,len(requests)+1)))
+        return replies
+
+    def test_browser_isolation_and_save(self):
+        import base64
+        pcm=base64.b64encode(b"\x20\x10"*3200).decode()
+        hello,bad,small,voice,done=self.native(dict(op="hello"),dict(op="list"),dict(op="pcm",data="AQ=="),
+            dict(op="pcm",data=pcm),dict(op="close"))
+        self.assertEqual(hello["version"],"0.4.0")
+        self.assertNotIn("token",hello)
+        self.assertIn("error",bad)
+        self.assertIn("error",small)
+        self.assertIn("3200",voice["text"])
+        self.assertTrue(done["closed"])
+        self.assertFalse(self.api("list"))
+        saved,=self.native(dict(op="save",title="Tarayıcı",cues=[dict(start=1225,end=3050,text="Altyazı")]))
+        self.assertEqual(saved["saved"],1)
+        item=self.api("read",id=self.api("list")[0]["id"])
+        self.assertFalse(item["session"]["shared"])
+        self.assertEqual(item["rows"][0]["text"],"Altyazı")
+        self.assertEqual(item["rows"][0]["start"],1225)
+        self.assertFalse(self.api("connections")["accounts"]["profiles"])
+
+    def test_media_center_ggml(self):
+        import base64
+        m=self.root/"models with spaces/ggml-small.bin"
+        m.parent.mkdir()
+        m.write_bytes(b"lmgg"+b"\x00"*1048576)
+        (m.parent/"bad.bin").write_bytes(b"gguf"+b"\x00"*1048576)
+        config=self.root/".config/tihulu-tv-center/ai-settings.json"
+        config.parent.mkdir(parents=True)
+        config.write_text(json.dumps(dict(model_dir=str(m.parent),model_path=str(m))))
+        exe=self.root/".local/share/tihulu-tv-center/whisper-runtime/build-cuda/bin/whisper-cli"
+        exe.parent.mkdir(parents=True)
+        exe.write_text("""#!/usr/bin/env python3
+import sys,pathlib
+args=sys.argv
+assert '-ng' not in args and args[args.index('-m')+1].endswith('ggml-small.bin')
+pathlib.Path(args[args.index('-of')+1]+'.txt').write_text('GPU subtitle')
+""")
+        exe.chmod(0o700)
+        models=self.api("media")["media"]["models"]
+        self.assertEqual([r["id"] for r in models],[str(m)])
+        self.assertTrue(models[0]["gpu"])
+        self.api("preferences",settings=dict(speech="media",mediaModel=str(m),compute="gpu"))
+        self.assertTrue(self.api("test-gpu")["decoded"])
+        voice,=self.native(dict(op="pcm",data=base64.b64encode(b"\x20\x10"*25000).decode()))
+        self.assertEqual(voice["text"],"GPU subtitle")
+        exe.unlink()
+        self.api("test-gpu",400)
+
+    def test_media_center_cuda_worker(self):
+        import base64
+        rt=self.root/".local/share/tihulu-tv-center"
+        m=rt/"faster-whisper-models/large-v3-turbo"
+        venv=rt/"cuda-faster-whisper"
+        for path in [m,venv/"bin",venv/"lib",rt/"tv_center",rt/"textcenter"]:
+            path.mkdir(parents=True)
+        for filename in [".tihulu-verified-faster-whisper-turbo","model.bin","config.json","tokenizer.json"]:
+            (m/filename).touch()
+        (venv/".tihulu-owned-faster-whisper-cuda").touch()
+        (rt/"tv_center/cuda_faster_whisper.py").touch()
+        (rt/"textcenter/compute.py").touch()
+        exe=venv/"bin/python3"
+        exe.write_text("""#!/usr/bin/env python3
+import sys,json,os
+assert os.environ["HF_HUB_OFFLINE"]=="1"
+assert "tv_center.cuda_faster_whisper" in sys.argv
+if "--selftest" in sys.argv:
+ print(json.dumps({"cuda_tested":True}))
+else:
+ assert "--serve" in sys.argv
+ for i,s in enumerate(sys.stdin):
+  obj=json.loads(s)
+  assert obj["audio"] and obj["model"].endswith("large-v3-turbo")
+  print(json.dumps({"text":"CT2 "+str(i)}),flush=True)
+""")
+        exe.chmod(0o700)
+        self.assertTrue(self.api("media")["media"]["cudaWorker"])
+        self.api("preferences",settings=dict(speech="media",compute="gpu"))
+        self.assertTrue(self.api("test-gpu")["cuda_tested"])
+        msg=dict(op="pcm",data=base64.b64encode(b"\x20\x10"*16000).decode())
+        first,second=self.native(msg,msg)
+        self.assertEqual((first["text"],second["text"]),("CT2 0","CT2 1"))
+
+    def test_model_research_and_safe_exports(self):
+        import zipfile,xml.etree.ElementTree as ET
+        seen=[]
+        class Assistant(Mock):
+            def do_POST(self):
+                body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                seen.append(json.loads(body["messages"][1]["content"]))
+                doc=dict(title="Deneme",summary="Ses",sections=[dict(title="Başlık",body="Metin </script><script>window.pwned=1</script>",
+                    points=["Gözlem"],refs=[1,30],webRefs=[1,99,1],notes="Anlatım",question="Ne değişti?",answer="Konum")])
+                self.send(dict(choices=[dict(message=dict(content=json.dumps(doc)))]))
+        web=[dict(url="https://example.org/study",title="Study",text="Selected study excerpt")]
+        self.api("research",400,engine="wiki",query="do not send")
+        self.api("research",400,engine="openai",allowSearch=True,query="key missing")
+        self.api("prepare",400,source="abc",web=[dict(url="javascript:alert(1)",title="bad")])
+        with mock_server(Assistant) as port:
+            job=self.api("compose",provider="local",model="model",port=port,source="Mikrofon denemesi",web=web,mode="class")
+            for _ in range(120):
+                status=self.api("production",ticket=job["ticket"])
+                if status["state"]!="running":break
+                time.sleep(.02)
+        self.assertEqual(status["state"],"ready",status)
+        self.assertEqual(seen[0]["external"][0]["text"],web[0]["text"])
+        d=status["draft"]
+        self.assertEqual(d["sections"][0]["refs"],[1])
+        self.assertEqual(d["sections"][0]["webRefs"],[1])
+        for kind in ["report","slides","web"]:
+            path=Path(self.api("publish-file",draft=d,format=kind,folder=str(self.root),evidence=True)["path"])
+            if kind=="web":
+                page=path.read_text()
+                self.assertIn("Ne değişti?",page)
+                self.assertIn("https://example.org/study",page)
+                self.assertNotIn("Selected study excerpt",page)
+                self.assertNotIn("<script>window.pwned",page)
+            else:
+                with zipfile.ZipFile(path) as f:
+                    for part in f.namelist():
+                        if part.endswith((".xml",".rels")): ET.fromstring(f.read(part))
+                    self.assertIn(b"example.org/study",b"".join(f.read(n) for n in f.namelist()))
+
+    def test_openai_login_challenge_and_denial(self):
+        from urllib.parse import urlparse,parse_qs
+        exe=self.root/"xdg-open"
+        exe.write_text('#!/bin/sh\nprintf "%s" "$1" > "$HOME/login"\n')
+        exe.chmod(0o700)
+        self.assertTrue(self.api("link",provider="chatgpt")["pending"])
+        file=self.root/"login"
+        for _ in range(80):
+            if file.exists() and file.stat().st_size: break
+            time.sleep(.03)
+        url=urlparse(file.read_text())
+        self.assertEqual(url.hostname,"auth.openai.com")
+        q=parse_qs(url.query)
+        self.assertEqual(q["code_challenge_method"],["S256"])
+        self.assertTrue(q["state"] and q["nonce"] and q["code_challenge"])
+        self.assertNotIn("code_verifier",q)
+        self.assertNotIn(self.conn["token"],file.read_text())
+        for state in ["wrong",q["state"][0]]:
+            conn=http.client.HTTPConnection("127.0.0.1",self.conn["port"],timeout=5)
+            conn.request("GET","/auth/callback?error=access_denied&state="+state)
+            self.assertEqual(conn.getresponse().status,400)
+            conn.close()
+            info=self.api("connections")["accounts"]
+            self.assertEqual("chatgpt" in info["pending"],state=="wrong")
+            self.assertFalse(info["profiles"])
 
 
 if __name__=="__main__":

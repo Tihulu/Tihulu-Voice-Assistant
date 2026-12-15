@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="UTF-8"><title>Hex Helper</title><style>
+*{box-sizing:border-box}body{background:#121c25;color:#eff8f8;font:14px/1.5 system-ui,sans-serif;width:320px;padding:18px;margin:0;color-scheme:dark}
+header{display:flex;align-items:center;gap:12px}b{color:#71e6c6;margin-left:auto}h1{font-size:17px;margin:0}img{width:28px}
+select,button{display:block;width:100%;margin:6px 0 12px;padding:10px;font:inherit;border:1px solid #354450;background:#1a2934;color:inherit;border-radius:8px;cursor:pointer}
+button{color:#061e19;background:#71e6c6;font-weight:700}button.off{background:#ffab9d}button:disabled{opacity:.5}
+#save{background:transparent;color:#aff2e3}#status{color:#b7c9d1;overflow-wrap:anywhere;min-height:40px}small{display:block;font-size:12px;color:#b1bfcb}
+</style></head>
+<body><header><img src="icon.svg" alt=""><h1>Hex Helper</h1><b id="state">OFF</b></header>
+<p id="status" role="status">Bu sekmedeki en büyük videoya altyazı ekle.</p>
+<label>Yerel motor<select id="speech"><option value="">Masaüstü ayarını kullan</option><option value="hex">Hex CLI</option><option value="media">TIHULU Media Center</option></select></label>
+<label>Oynatma<select id="lead"><option value="0">Canlı · ek bekleme yok</option><option value="6">6 sn ön tampon</option><option value="10" selected>10 sn ön tampon</option><option value="16">16 sn ön tampon</option></select></label>
+<button id="toggle">Altyazıyı aç</button><button id="save" disabled>Oturumlara kaydet</button>
+<small>Ön tampon aynı sitedeki doğrudan video dosyalarını ikinci bir oynatıcıda okur. Geçici altyazıları kaydetmek için önce durdur. Ses yerel motorda işlenir.</small>
+<script src="popup.js"></script></body></html>

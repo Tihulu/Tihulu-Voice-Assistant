@@ -103,3 +103,23 @@
  .makeHeader #loadDoc span{display:none}
 }
 @media(max-width:405px){#makeTabs button{font-size:11px;padding:6px 4px}#makeTabs{gap:2px}}
+
+.quickActions{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:12px 0}
+.quickActions button,#actionOpenAI,#openAI{color:var(--teal);background:#193431;border:1px solid #285849}
+.quickActions button:last-child{grid-column:span 2;color:#aed0ff;background:#172d45;border-color:#264765}
+#actionOpenAI,#apiSwitch,#testGPU{margin:8px 0;color:var(--blue)}
+#systemNotice,#gpuInfo{color:#f3c687;overflow-wrap:anywhere;display:block;font-size:12px}
+#researchBox{padding:10px 14px;background:#171e25;border:1px solid #304254;border-radius:12px;flex-shrink:0}
+#researchBox summary{color:#adcfff;font-size:14px;font-weight:650}
+#researchBox .flexLine{margin:10px 0;gap:6px;flex-wrap:wrap}
+#researchEngine{max-width:215px}#researchQuery{flex:1;min-width:130px}
+#searchWeb{color:#092820;background:var(--teal);padding-inline:19px}
+#researchBox p,#webResults p{font-size:12px;line-height:1.55;color:var(--muted);overflow-wrap:anywhere}
+#webResults section{border-top:1px solid var(--line);margin-top:12px;padding:8px 0}
+#webResults label{display:flex;align-items:center;gap:8px;margin:3px 0}
+#sourceView #webResults input{width:16px;height:16px;margin:0}
+.sourceLink{display:block;color:var(--blue);font-size:13px;font-weight:550;margin:8px 0;overflow-wrap:anywhere}
+#sourceView:has(#researchBox[open]){height:auto}
+#sourceView:has(#researchBox[open]) #docSource{min-height:180px}
+#makeFields #apiSwitch{margin-top:12px}
+

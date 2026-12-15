@@ -1,16 +1,16 @@
-# Hex Helper 0.3
+# Hex Helper 0.4.0 · Rust
 
-A small Linux companion for [Hex](https://anoma.ly/hex/linux), maintained inside the Jarvis repository. Use it as an application, a headless transcription engine, or a read-only MCP server. It does not change the Jarvis assistant, Hex settings, your desktop shortcuts, or OpenCode configuration.
+A Rust desktop and command-line companion for [Hex](https://anoma.ly/hex/linux), maintained inside the Jarvis repository. Use it as an application, a headless transcription engine, or a read-only MCP server. It does not change the Jarvis assistant, Hex settings, your desktop shortcuts, or OpenCode configuration.
 
-**Create** turns selected text into an editable brief, report and slide deck. Try it without a microphone or account by choosing **Create → Try example → Offline → Generate draft**. Open **Slides** to present or **Save** for PowerPoint and Word.
+**Assistant → Actions** turns selected speech into a PowerPoint deck, Word report or interactive HTML lesson. Choose **Connect OpenAI** on the main screen for ChatGPT sign-in or an API key. Try it without a microphone or account by choosing **Create → Try example → Offline → Generate draft**. Open **Slides** to present or **Save** for PowerPoint and Word.
 
 ## Install on Pop!_OS
 
-Use the download command in the [installation guide](INSTALL.md) or run `bash hex-helper/install.sh` from a checkout. The installer targets your user account, adds a **Hex Helper** launcher and starts the window if a graphical session is available. Set `HEX_HELPER_NO_LAUNCH=1` for unattended installs. No root privileges, pip environment or Node runtime are required. Before upgrading, save the current recording and choose **Engine status → Quit engine**. If an older engine is still running, the installer leaves it active and prints a reminder to restart it.
+Use the download command in the [installation guide](INSTALL.md) or run `bash hex-helper/install.sh` from a checkout. The installer targets your user account, adds a **Hex Helper** launcher and starts the window if a graphical session is available. Set `HEX_HELPER_NO_LAUNCH=1` for unattended installs. The local web interface, SQLite journal, audio pipeline, model clients, export code, MCP server and browser host ship in one Rust executable. The launcher runs under your user account. Before upgrading, save the current recording and choose **Engine status → Quit engine**. If an older engine is still running, the installer leaves it active and prints a reminder to restart it.
 
 Requirements
 
-- Linux and Python 3.10+ with SQLite. Speech transcription needs the [Hex application](https://anoma.ly/hex/linux) with an installed speech model. Run Hex once and choose a model that supports your language. You can use the document editor directly with text files.
+- Linux x86_64 with glibc 2.39+ for the prebuilt package. Source builds require a C compiler and Rust 1.88+ with Cargo. The source installer can fetch a temporary pinned toolchain for Linux x86_64. Use the [Hex application](https://anoma.ly/hex/linux) with a speech model or use a local Media Center installation. Media Center file import requires FFmpeg. You can use the document editor directly with text files.
 - PipeWire with PulseAudio compatibility and `pactl` / `parec` (Ubuntu package `pulseaudio-utils`), or native `pw-dump` / `pw-record` (package `pipewire-bin`). The native fallback lists Audio/Source nodes. If no default is available, choose the input explicitly.
 - Brave, Chrome or Chromium for an app-style window. The fallback opens your default browser. Set `HEX_HELPER_BROWSER=default` to force that path. The UI assets are local. File selection uses Zenity or KDialog when available and includes a built-in folder browser.
 - If the launcher is outside your shell PATH, use `"$HOME/.local/bin/hex-helper"` in place of `hex-helper`.
@@ -19,10 +19,40 @@ Requirements
 
 1. Open Hex Helper, name the session, choose an input and set the destination. A new folder is created on first save. You can type an absolute path or a path beginning with `~/`. The default is `~/Hex-Notlar`. Switch between English and Turkish with the globe button.
 2. Choose plain text, Markdown or SRT and press **Start recording**. Use **Focus** for larger captions, the downward arrow to enable or disable auto-scroll, and the flag to mark a moment. The flag uses the latest visible speech as a label. A bookmark time is relative to captured audio. It can precede a delayed transcription in arrival order. Pause releases the microphone. Resume starts a fresh stream in the same journal, excluding the gap.
-3. Switch applications freely. Only the explicit copy button writes to the clipboard. The waveform shows recent microphone peak levels during recording. While idle it is decorative. Provisional text may change. Final segments append to disk immediately. Press **Stop & save** to drain pending audio. If all windows disconnect for about 15 seconds, a GUI-started mic session stops automatically. Minimize to keep working.
-4. Use **History** to find notes by title or content. **Export** creates a fresh TXT, Markdown, SRT or JSON copy. No existing note is overwritten. SRT stores speech cues only. Marks remain in the journal and other exports. For existing audio/video, choose **Transcribe file**. Hex CLI returns continuous text without segment times, so file imports do not support SRT.
+3. Switch applications freely. Only the explicit copy button writes to the clipboard. The waveform shows recent input peak levels during recording. While idle it is decorative. Provisional text may change. Final segments append to disk immediately. Press **Stop & save** to drain pending audio. If all windows disconnect for about 15 seconds, a GUI-started recording stops automatically. Minimize to keep working.
+4. Use **History** to find notes by title or content. **Export** creates a fresh TXT, Markdown, SRT or JSON copy. No existing note is overwritten. SRT stores speech cues only. Marks remain in the journal and other exports. For existing audio/video, choose **Transcribe file**. Use TXT or Markdown for file imports. SRT export is available for timestamped recordings and saved browser sessions.
 
-Automatic mode uses the [Hex local streaming API](https://github.com/anomalyco/hex/blob/dev/docs/streams.md) with the model and language already loaded in Hex. Models without partials show finalized segments at pauses. Select a specific speech language or installed model ID to use the [CLI](https://github.com/anomalyco/hex/blob/dev/docs/cli.md) instead. CLI fallback continuously captures while processing short clips, usually 3–8 seconds plus inference time. Words crossing a hard clip boundary can be less accurate. No automatic model downloads. If a running stream fails, the session reports the error and retains finalized entries. Unfinalized audio can be lost. An input queue of 120 seconds bounds the backlog. Keep the computer awake for continuous recording.
+Automatic mode uses the [Hex local streaming API](https://github.com/anomalyco/hex/blob/dev/docs/streams.md) with the model and language already loaded in Hex. Models without partials show finalized segments at pauses. Select a specific speech language or installed model ID to use the [CLI](https://github.com/anomalyco/hex/blob/dev/docs/cli.md) instead. CLI fallback continuously captures while processing short clips, 1–12 seconds plus inference time. Words crossing a hard clip boundary can be less accurate. No automatic model downloads. If a running stream fails, the session reports the error and retains finalized entries. Unfinalized audio can be lost. An input queue of 120 seconds bounds the backlog. Keep the computer awake for continuous recording.
+
+## Computer sound, microphone or both
+
+Choose **Session → Audio source**. **Microphone** is the initial setting. **Computer audio** uses the output chosen in **Audio output to capture**. The default follows your selected output at recording start. Use `--monitor ID` with an ID from `hex-helper devices` for an explicit CLI selection. **Computer + microphone** mixes these sources to mono at 16 kHz. A headset helps avoid recording speaker audio twice. The desktop asks for confirmation before capturing output. A monitor can include other apps, voices and notification sounds. Get permission from the people being recorded and stop before switching to private material.
+
+Choose **Caption engine → TIHULU Media Center** to reuse installed speech models. Try **Auto** first. **GPU · CUDA** requires a compatible runtime. Use **Test GPU model** to run a local inference check. NVIDIA device discovery alone cannot verify inference. The embedded Rust engine can also be used from a terminal.
+
+```sh
+hex-helper media
+hex-helper test-gpu
+hex-helper start --input mix --speech media --compute gpu --language tr --chunk 4 --delay 2 --format srt
+hex-helper gui
+hex-helper stop
+```
+
+- **Caption timing and buffer** sets a 1–12 second window for Media Center and Hex CLI. Short windows trade context for latency. The 0–30 second minimum delay holds the floating caption until that much time has elapsed after the audio segment. Recognition time still applies. Desktop audio and video keep playing. The browser add-on below can hold video playback.
+- The model list reads `~/.config/tihulu-tv-center/ai-settings.json`, including `model_path` and `model_dir`, and the usual `~/.local/share/tihulu-tv-center` and TIHULU model roots. For extra whisper.cpp weights, set `HEX_HELPER_MODELS` to an absolute, trusted directory. Use `TIHULU_ASSET_HOME` for an alternate Media Center home. Assets are read in place. The helper does not install or modify models.
+- For GGML, the engine looks for the Media Center `whisper-runtime/build-cuda/bin/whisper-cli` or CPU `build/bin/whisper-cli`, then `whisper-cli-cuda` or `whisper-cli` on PATH. The GPU setting requests the CUDA build. Some builds do not confirm hardware execution, so the test reports that separately.
+- For Faster-Whisper Large v3 Turbo it expects the verified Media Center model, its managed CUDA runtime and a trusted installed Media Center package. If discovery misses the package, set `TIHULU_MEDIA_PACKAGE` to the absolute folder containing both `tv_center` and `textcenter` and restart the engine. This option starts Media Center's existing Python worker locally with offline model loading. It keeps the model warm for a session. Other backends and the Rust application need no Python runtime.
+- The subtitle engine and the text generation provider are independent. GPU offloading for the managed llama.cpp model needs a GPU build of `llama-server`. A separate Jan, Ollama or LM Studio server controls its own hardware use.
+
+## Optional Firefox and Brave add-ons
+
+Run `hex-helper browsers` to print the installed paths. On a standard Linux installation, use the following locations. The installer writes per-user [native messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging) manifests for Firefox, Brave and Chromium. It does not activate extensions. Set `HEX_HELPER_NO_HOSTS=1` during installation to skip writing these manifests.
+
+1. In Brave open `brave://extensions`, enable Developer mode and choose **Load unpacked**. Select `~/.local/share/jarvis/hex-helper/browser/brave`. In Firefox 142+ open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `~/.local/share/jarvis/hex-helper/browser/firefox/manifest.json`. This [temporary Firefox installation](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/) lasts until a browser restart. These development builds are unsigned. Reload after upgrades. Sandboxed browsers may be unable to reach a native host.
+2. Open a video page. The toolbar panel uses Turkish labels. Choose a speech engine and playback mode. Click **Altyazıyı aç** (ON), then **Altyazıyı başlat** over the video. Only the largest visible video in that tab's top document is targeted. The add-on has no all-sites permission. The native connection accepts session setup, audio chunks, a caption save and close. It cannot retrieve your other sessions.
+3. For a seekable direct video on the same origin, choose **6, 10 or 16 seconds**. A silent second player reads ahead while the visible player waits for the initial buffer and a decoded response. This may increase traffic. The initial lead can vary. Seeking, buffering, playback rate or a slow model can reduce it. Captions are timed in roughly three-second blocks.
+4. For streaming video try **Canlı** (live), then play the video. This uses [captureStream](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement/captureStream) where supported and may lag. Cross-origin restrictions, embedded frames and protected media can block access. The add-on does not bypass restrictions. For permitted content, desktop computer audio is a separate option.
+5. Turn **OFF** and click **Oturumlara kaydet** before leaving the page to keep the page title and timed text in the local journal. The retained cues are bounded to 3,500 entries and 900 KB per save. Reloading or closing a tab discards unsaved cues. Open the saved note to export SRT or use the assistant actions. MCP sharing is off by default.
 
 ## Floating captions and recent audio
 
@@ -45,7 +75,7 @@ For audio, choose **Audio buffer** before recording. It is off by default and re
 
 ## Create a brief, report or presentation
 
-1. Open a session. Click **Create** in the header or **Brief, report and slides** under Assistant. Only the currently visible finalized lines are copied into the studio. If you have filtered the transcript, clear the filter to include everything. **Use visible lines** refreshes this snapshot. **Add session** searches your journal and appends a different note. **Open** accepts UTF-8 TXT, Markdown and Hex Helper draft JSON.
+1. Open a session. Click **Create** in the header or a document action under **Assistant**. Only the currently visible finalized lines are copied into the studio. If you have filtered the transcript, clear the filter to include everything. **Use visible lines** refreshes this snapshot. **Add session** searches your journal and appends a different note. **Open** accepts UTF-8 TXT, Markdown and Hex Helper draft JSON.
 2. Review and edit the source. **Mask sensitive details** replaces common email, telephone and key patterns in the title, source and instructions. It may miss private information or replace measurement numbers. Inspect the result. The original transcript remains unchanged. The studio accepts 90,000 characters and 3,200 passages per request.
 3. Choose a connection below. With a model, select a writing style, output language, section target and audience. Choose **Research and lab** for methods, units and uncertainties, **Lesson and study notes** for examples and questions, **Decisions and tasks** for follow-ups, or **Engineering and OpenCode** for implementation tasks. Offline mode uses original sentences and leaves model-only controls disabled.
 4. **Generate draft** uses one shared result for all outputs. Before model generation, review the destination and request count. Long sources are summarized in groups of about 9,600 characters followed by one synthesis request. Context limits, charges and language quality depend on your model. Stop generation to prevent later requests. A request already delivered may still run. Closing the studio panel leaves generation running in the application.
@@ -56,10 +86,26 @@ For audio, choose **Audio buffer** before recording. It is off by default and re
 | --- | --- |
 | PowerPoint PPTX | Editable widescreen slides, light or dark theme, speaker notes and action items. Up to four points fit on each page. Long slide text may be shortened visually. Full paragraphs and points stay in the notes. |
 | Word DOCX | Report with headings, paragraphs, action list and optional cited excerpts |
-| HTML | Standalone printable report. Open in a browser to print or save as PDF |
+| HTML | Standalone interactive lesson, review cards, local narration, source links and print view |
 | Markdown and TXT | Markdown report for note apps and a plain-text brief |
 | OpenCode MD | A task brief to review before using in a code project. No command execution |
 | JSON draft | Editable document including **all** source passages. Keep this file private |
+
+### Research and interactive HTML
+
+Choose **Assistant → Actions → Make slides**, **Write report** or **Research and create interactive HTML**. Each action opens a snapshot of the visible recording for review, then opens the corresponding view once generation finishes. For a smaller scope, select the last lines or bookmarked speech in the task selector. Continue recording while editing. Refresh the snapshot to include later lines.
+
+1. Expand **Research and add online sources** on the source tab. Review the query. Searching is a separate operation that sends the query to the chosen service. It never silently uploads the recording. Wikipedia provides introductions, Crossref supplies scholarly metadata and available abstracts, and [OpenAI web search](https://developers.openai.com/api/docs/guides/tools-web-search) uses a compatible model and an OpenAI API key. The latter can incur API charges. The ChatGPT connection is available for document generation.
+2. Inspect the returned links. Select up to eight sources. The studio uses the selected excerpts, without crawling arbitrary URLs. A local model can combine them with the transcript. With no model, the app selects sentences and appends source excerpts. Review any generated claims, dates and references. Web labels such as **W1** and numbered transcript passages refer to separate source lists.
+3. Generate, edit, then export **Interactive lesson · HTML**. The file runs locally, including the outline, keyboard navigation, expandable questions, source links, presentation mode and print view. Narration uses a matching local speech synthesis voice, when available. External links open only on click. Enabling evidence embeds referenced transcript text. A saved JSON draft contains every passage and the selected web excerpts.
+
+Example for a local model with a separate online literature query
+
+```sh
+hex-helper compose --id SESSION_ID --provider local --port 1337 --model MODEL_ID --mode class --lang tr --research "speech intelligibility reverberation" --search-engine crossref --allow-search --format slides --format web --format report
+```
+
+CLI search includes the returned results automatically. Use the GUI for individual source selection. A local generation provider keeps the transcript on the configured local server. Check whether that server in turn uses external providers.
 
 ### Connect a model
 
@@ -67,10 +113,11 @@ The studio has a separate connection selector. Changing it does not change the m
 
 | Option | How to connect |
 | --- | --- |
-| Offline | No model or network. Selects sentences for an initial outline. It cannot translate or synthesize new conclusions. |
+| Offline | No model. A separate web search contacts the selected service only on confirmation. Selects sentences for an initial outline. It cannot translate or synthesize new conclusions. |
 | Jan, Ollama, LM Studio, custom | Start an OpenAI-compatible local API. Default ports are 1337, 11434 and 1234 respectively. Enter a key if required. Discover or enter the model ID. Check whether a local server relays data. |
 | Start here | Use an installed `ollama` with local models or `llama-server` with a trusted GGUF file. Hex Helper starts its own process on a loopback port and requests local-only Ollama mode. Allow time for loading, then list models. With GGUF, use the preset alias `hex-helper`. Stop this process from the same panel or quit the engine. Existing servers stay untouched. |
-| ChatGPT | Choose **Continue with ChatGPT**, sign in and grant eligible plan usage. The open-source OAuth flow uses a separate host ID, PKCE, verified ID tokens and the Responses API. Install the system package `python3-cryptography` if needed. Review [usage](https://chatgpt.com/settings/usage). You may also select OpenAI API key billing separately. |
+| OpenAI API | Click **Connect OpenAI → Use OpenAI API key**. Enter a key, choose or type a Responses API model ID and confirm generation. API usage is billed separately. |
+| ChatGPT | Choose **Continue with ChatGPT**, sign in and grant eligible plan usage. The open-source OAuth flow uses a separate host ID, PKCE, verified ID tokens and the Responses API. Review [usage](https://chatgpt.com/settings/usage). You may also select OpenAI API key billing separately. |
 | Google Cloud | Install [gcloud](https://cloud.google.com/sdk/docs/install), choose Google Cloud OAuth, connect in the browser, enter the billing-enabled project ID and type a Gemini model ID supported in the global Vertex AI region. Enable the Vertex AI API and grant your account inference access. Google Gemini API key mode uses the Gemini Developer API separately. |
 | Claude Console | Install the [Anthropic CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/authentication) named `ant`. Connect and approve your Console workspace in the browser. The workspace pays for requests. You can also use an Anthropic developer key. |
 | DeepSeek | Use a [DeepSeek API key](https://api-docs.deepseek.com/) for the direct connection. For OAuth choose OpenRouter, then select an available `deepseek/…` model. |
@@ -127,7 +174,7 @@ hex-helper shutdown                    # finalize active work and close the engi
 
 `hex-helper toggle` starts or stops a background mic session. To assign it in COSMIC, create a custom shortcut using the absolute path to the executable followed by `toggle`. Avoid the existing Hex dictation shortcut. A session started by CLI continues after all windows close. Check `hex-helper status` and explicitly run `hex-helper stop` when done.
 
-For automation, `watch` emits JSON lines with status, drafts and finalized entries. Use `read ID --after SEQ` to resume from a stored sequence. Poll `status` for completion. Commands return the accepted action, not an assurance of successful input. `devices`, `list` and `read` need a running engine. It binds a random IPv4 loopback port. Its owner-only discovery file is `$XDG_RUNTIME_DIR/hex-helper-run/engine.json`, with the data directory as fallback. Treat its bearer token as private. Local clients can POST JSON objects to `/api/status`, `/api/start`, `/api/read`, `/api/mark`, `/api/pause`, `/api/resume` and `/api/stop` with that bearer token. Example request bodies are `{"settings":{"title":"Trial","fmt":"txt"}}`, `{"id":"…","after":0}` and `{"label":"Important"}`. Use the CLI or MCP for third-party integrations.
+For automation, `watch` emits JSON lines with status, drafts and finalized entries. Use `read ID --after SEQ` to resume from a stored sequence. Poll `status` for completion. Check the final state to verify that capture succeeded. `devices`, `list` and `read` need a running engine. It binds a random IPv4 loopback port. Its owner-only discovery file is `$XDG_RUNTIME_DIR/hex-helper-run/engine.json`, with the data directory as fallback. Treat its bearer token as private. Local clients can POST JSON objects to `/api/status`, `/api/start`, `/api/read`, `/api/mark`, `/api/pause`, `/api/resume` and `/api/stop` with that bearer token. Example request bodies are `{"settings":{"title":"Trial","fmt":"txt"}}`, `{"id":"…","after":0}` and `{"label":"Important"}`. Use the CLI or MCP for third-party integrations.
 
 ## OpenCode and other MCP clients
 
@@ -152,11 +199,12 @@ All offsets and time fields in speech entries are milliseconds except the sequen
 
 ## Privacy and maintenance
 
-- Obtain the necessary permission before recording other people. Check the selected input. Hardware or virtual inputs may carry other audio. This helper does not request the system output monitors.
+- Obtain the necessary permission before recording other people. Check the selected input. Hardware and virtual inputs may carry other audio. System or mixed capture includes all audio routed to the chosen output. Desktop and browser capture can run independently. Stop both when finished.
 - The journal and settings live in `$XDG_DATA_HOME/jarvis/hex-helper`, by default `~/.local/share/jarvis/hex-helper`. Plaintext is stored with user-only permissions on filesystems that honor POSIX modes. Files exported to synced folders may be uploaded by other software. **Remove from history** drops the journal entry and MCP visibility, leaving independent files in place. It is not secure erasure.
 - Persistent audio clips require an enabled buffer and an explicit save. The optional buffer uses ordinary process memory and may be subject to OS swap. CLI transcription uses temporary WAV files under `/dev/shm`, removed on normal completion. Hex retains its own settings. Abnormal termination can leave temporary files. Exported files and the journal are separate copies.
-- The live assistant and journal search model calls use numeric loopback only. Studio cloud generation uses fixed HTTPS destinations for the selected provider. It sends the reviewed text, title, instructions, generation parameters and any intermediate summaries, without sending microphone audio. Account sign-in and model discovery contact the selected service independently. Treat transcripts and model output as untrusted text. External services and MCP clients may process or store data.
-- The installer keeps versioned source directories and points `current` at the newest. To remove the launchers, quit the engine, remove `~/.local/bin/hex-helper` and `$XDG_DATA_HOME/applications/io.github.Tihulu.HexHelper.desktop` (default data home as above). The application data directory contains the journal, preferences and installed code. Back it up before removing it.
+- The live assistant and journal search model calls use numeric loopback only. Studio cloud generation uses fixed HTTPS destinations for the selected provider. It sends the reviewed text, title, instructions, selected excerpts, generation parameters and any intermediate summaries. The speech engine handles audio separately. Account sign-in and model discovery contact the selected service independently. Treat transcripts and model output as untrusted text. External services and MCP clients may process or store data.
+- The installer keeps versioned application directories and points `current` at the newest. To remove the launchers, quit the engine, remove `~/.local/bin/hex-helper` and `$XDG_DATA_HOME/applications/io.github.Tihulu.HexHelper.desktop` (default data home as above). The application data directory contains the journal, preferences and installed code. Back it up before removing it.
+- To remove browser integration, unload both add-ons and remove only the Hex Helper manifest `io.github.tihulu.hex_helper.json` in `~/.mozilla/native-messaging-hosts/`, `~/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/` and `~/.config/chromium/NativeMessagingHosts/` as applicable. Account for a custom XDG configuration home.
 - For a model issue check `hex model list`, `hex status --json`, and `hex-helper doctor`. For audio issues check `pactl list short sources` or `wpctl status`. Desktop engine logs are in `hex-helper-run/engine.log`. Do not share token files.
 
 ## Verification
@@ -164,11 +212,13 @@ All offsets and time fields in speech entries are milliseconds except the sequen
 Run from the hex-helper directory.
 
 ```sh
+cargo build --locked
+cargo test --locked
 python3 -m unittest discover -s tests -v
 node tests/ui.test.cjs
 ```
 
-The tests use isolated home directories, generated PCM, protocol fixtures and a presentation logic double. Exercise a physical microphone, your speech model, your window manager and your own OpenCode build separately.
+Python and Node are optional test drivers. Set HEX_TEST_BIN to an absolute binary path when using a nonstandard build directory. Tests use isolated home directories, generated PCM, subprocess fixtures, OAuth cancellation and a simulated UI. They do not verify a paid account, real GPU, model quality or a signed browser installation. Exercise a physical microphone, your speech model, your window manager and your own OpenCode build separately.
 
 [Hex Linux](https://anoma.ly/hex/linux) · [OpenCode MCP](https://opencode.ai/docs/mcp-servers/) · [MCP tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) · [Jan](https://docs.jan.ai/desktop/api-preference) · [Ollama](https://docs.ollama.com/api/openai-compatibility)
 

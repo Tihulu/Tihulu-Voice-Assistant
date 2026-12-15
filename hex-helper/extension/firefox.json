@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "Hex Helper · Video captions",
+  "version": "0.4.0",
+  "description": "Optional on-device subtitles for the selected video. Start or stop from the toolbar.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "nativeMessaging"
+  ],
+  "action": {
+    "default_title": "Hex Helper",
+    "default_popup": "popup.html",
+    "default_icon": "icon.svg"
+  },
+  "background": {
+    "scripts": [
+      "bridge.js"
+    ]
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "hex-helper@tihulu.local",
+      "strict_min_version": "142.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
+  }
+}

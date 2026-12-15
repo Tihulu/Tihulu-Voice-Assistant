@@ -25,6 +25,7 @@
   </section>
   <div class="nav foot">
     <button id="shortcuts"><i data-icon="keys"></i><span data-tr="Kısayollar">Shortcuts</span></button>
+    <button id="openAI"><i data-icon="spark"></i><span data-tr="OpenAI bağlantısı">Connect OpenAI</span></button>
     <button id="integration"><i data-icon="plug"></i>OpenCode &amp; MCP</button>
     <button id="diagnostics"><i data-icon="pulse"></i><span data-tr="Motor durumu">Engine status</span><b class="light" id="lamp"></b></button>
   </div>
@@ -93,17 +94,35 @@
       <div class="sideScroll" id="settings">
         <section id="setup">
           <div class="sectionHead"><i data-icon="mic"></i><h2 data-tr="Ses girişi">Audio input</h2><button id="refresh" data-tip="Refresh inputs|Girişleri yenile"><i data-icon="refresh"></i></button></div>
-          <label><span data-tr="Mikrofon">Microphone</span><select id="device"></select></label>
-          <label><span data-tr="Konuşma tanıma">Transcription</span><select id="mode">
+          <label><span data-tr="Ses kaynağı">Audio source</span><select id="captureSource">
+            <option value="mic" data-tr="Mikrofon">Microphone</option>
+            <option value="system" data-tr="Bilgisayar sesi">Computer audio</option>
+            <option value="mix" data-tr="Bilgisayar + mikrofon">Computer + microphone</option>
+          </select></label>
+          <label id="monitorLine" hidden><span data-tr="Dinlenecek ses çıkışı">Audio output to capture</span><select id="monitor"></select></label>
+          <p id="systemNotice" class="fineprint" hidden data-tr="Seçili çıkıştaki tüm uygulamaların sesi kayda girer.">Records all applications on the selected system output.</p>
+          <label id="micLine"><span data-tr="Mikrofon">Microphone</span><select id="device"></select></label>
+          <label><span data-tr="Altyazı motoru">Caption engine</span><select id="speechEngine"><option value="hex">Hex</option><option value="media">TIHULU Media Center</option></select></label>
+          <section id="mcFields" hidden>
+            <label><span data-tr="İndirilen model">Downloaded model</span><select id="mediaModel"></select></label>
+            <label><span data-tr="İşlemci">Compute</span><select id="compute"><option value="auto" data-tr="Otomatik">Auto</option><option value="gpu">GPU · CUDA</option><option value="cpu">CPU</option></select></label>
+            <small id="gpuInfo"></small><button id="testGPU" class="outline full" data-tr="GPU modelini dene">Test GPU model</button>
+          </section>
+          <label id="hexMode"><span data-tr="Konuşma tanıma">Transcription</span><select id="mode">
             <option value="auto" data-tr="Otomatik · Hex">Automatic · Hex</option><option value="stream" data-tr="Canlı akış">Live stream</option>
             <option value="clips" data-tr="Kısa parçalar · CLI">Short clips · CLI</option></select></label>
+          <details id="subControls"><summary data-tr="Altyazı gecikmesi ve tampon">Caption timing and buffer</summary>
+            <label><span data-tr="Ses parçası (1–12 sn)">Audio chunk (1–12 s)</span><input type="number" id="chunk" min="1" max="12" value="4"></label>
+            <label><span data-tr="En az altyazı gecikmesi (0–30 sn)">Minimum caption delay (0–30 s)</span><input type="number" id="captionDelay" min="0" max="30" value="0"></label>
+            <p data-tr="Parça süresi Media Center ve Hex CLI için geçerli. Yüzen altyazı, ses parçası bittikten en erken bu kadar sonra görünür. Bilgisayar sesi kesintisiz çalar.">Chunk size affects Media Center and Hex CLI. Floating captions wait until this time after speech ends. Computer audio keeps playing.</p>
+          </details>
           <details id="speech"><summary data-tr="Dil ve konuşma modeli">Language &amp; speech model</summary>
             <p data-tr="Özel seçimler Hex CLI kullanır. Canlı akış için dili ve modeli Hex'te ayarla.">Overrides use Hex CLI. For live streaming, choose the language and model in Hex.</p>
             <label><span data-tr="Konuşma dili">Speech language</span><select id="language">
               <option value="" data-tr="Hex ayarı">Use Hex setting</option><option value="tr">Türkçe</option><option value="en">English</option>
               <option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option><option value="auto">Auto</option>
             </select></label>
-            <label><span data-tr="Kurulu Hex model kimliği">Installed Hex model ID</span><input id="stt" data-ph="Use Hex setting|Hex ayarı"></label>
+            <label id="hexStt"><span data-tr="Kurulu Hex model kimliği">Installed Hex model ID</span><input id="stt" data-ph="Use Hex setting|Hex ayarı"></label>
           </details>
           <hr>
           <div class="sectionHead"><i data-icon="folder"></i><h2 data-tr="Kayıt seçenekleri">Save options</h2></div>
@@ -132,6 +151,10 @@
         </section>
       </div>
       <div id="assistant" class="sideScroll" hidden>
+        <div class="sectionHead"><i data-icon="spark"></i><h2 data-tr="Eylemler">Actions</h2></div>
+        <div class="quickActions"><button id="actionSlides" data-tr="Sunum hazırla">Make slides</button><button id="actionReport" data-tr="Rapor çıkar">Write report</button>
+        <button id="actionWeb" data-tr="Araştır ve interaktif HTML hazırla">Research and create interactive HTML</button></div>
+        <button id="actionOpenAI" class="outline full"><i data-icon="plug"></i>OpenAI · ChatGPT / API</button>
         <button id="makeFromAI" class="outline full"><i data-icon="stack"></i><span data-tr="Özet, rapor ve sunum">Brief, report and slides</span></button>
         <div class="sectionHead"><i data-icon="spark"></i><h2 data-tr="Yerel model">Local model</h2></div>
         <div class="pair"><label><span data-tr="Sunucu">Server</span><select id="provider"><option value="1337">Jan</option><option value="11434">Ollama</option><option value="1234">LM Studio</option><option value="0" data-tr="Özel">Custom</option></select></label>
@@ -161,6 +184,9 @@
         </details>
         <hr>
         <label><span data-tr="İşlem">Action</span><select id="task"><option value="summary" data-tr="Özetle">Summarize</option>
+          <option value="slides" data-tr="Sunum hazırla · PPTX">Create presentation · PPTX</option>
+          <option value="report" data-tr="Rapor çıkar · DOCX">Create report · DOCX</option>
+          <option value="web" data-tr="Araştır ve anlat · HTML">Research and explain · HTML</option>
           <option value="tasks" data-tr="Görevleri çıkar">Find action items</option><option value="clean" data-tr="Metni düzelt">Clean up text</option>
           <option value="translate" data-tr="Çevir">Translate</option><option value="ask" data-tr="Soru sor">Ask a question</option></select></label>
         <textarea id="question" rows="2" data-ph="Ask about this transcript|Metin hakkında soru sor" hidden></textarea>
@@ -219,6 +245,7 @@
             <option value="ollama">Ollama</option><option value="gguf">llama.cpp · GGUF</option>
           </select></label>
           <div class="flexLine" id="ggufField" hidden><input id="modelFile" autocomplete="off" placeholder="~/Models/…gguf" aria-label="GGUF"><button id="findModelFile" data-tip="Choose GGUF|GGUF seç"><i data-icon="folder"></i></button></div>
+          <label><span data-tr="İşlemci tercihi">Compute preference</span><select id="modelCompute"><option value="auto" data-tr="Otomatik">Auto</option><option value="gpu">GPU</option><option value="cpu">CPU</option></select></label>
           <button class="outline full" id="runModel"></button>
         </div>
         <label id="portLine"><span data-tr="Yerel port">Local port</span><input id="makePort" type="number" min="1" max="65535"></label>
@@ -240,6 +267,7 @@
           <button id="modelScan" data-tip="List models|Modelleri listele"><i data-icon="refresh"></i></button></div>
           <datalist id="catalog"></datalist>
         </div>
+        <button id="apiSwitch" class="outline full" hidden></button>
         <p id="providerHint"></p>
       </fieldset>
       <div id="generateBar">
@@ -266,6 +294,13 @@
           <label id="instructionsLine"><span data-tr="Hedef kitle ve özel istekler">Audience and instructions</span>
             <textarea id="instructions" maxlength="1200" rows="3" data-ph="For example, explain the method to first-year students and keep equations.|Örneğin yöntemi birinci sınıf öğrencilerine anlat ve denklemleri koru."></textarea>
           </label>
+          <details id="researchBox">
+            <summary data-tr="İnternetten araştır ve kaynak ekle">Research and add online sources</summary>
+            <div class="flexLine"><select id="researchEngine"><option value="wiki">Wikipedia</option><option value="crossref" data-tr="Akademik · Crossref">Papers · Crossref</option><option value="openai">OpenAI · Web Search API</option></select>
+            <input id="researchQuery" placeholder="…" maxlength="350" data-ph="Review search terms|Arama metnini kontrol et"><button id="searchWeb" data-tr="Ara">Search</button></div>
+            <p data-tr="Arama için sadece buraya yazdığın sorgu gönderilir. Kaynakları seçip taslağı yeniden oluştur. OpenAI araması API anahtarı kullanır ve ücretli olabilir.">Only the search terms above are sent for research. Select sources and regenerate the draft. OpenAI search needs an API key and may incur charges.</p>
+            <div id="webResults"></div>
+          </details>
           <p id="sendInfo"></p>
         </section>
         <section id="draftView" hidden></section>

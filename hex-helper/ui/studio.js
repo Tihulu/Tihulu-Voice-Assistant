@@ -21,12 +21,14 @@ function captionDraw(){
  f.win.document.documentElement.lang=language;
  f.win.document.body.className="captionWindow size"+textSize+(faded?" faded":"");
  const lines=[];
+ const delay=live?(job.delay||0)*1000:0;
+ const until=delay?job.elapsed-delay:Infinity;
  for(let i=rows.length-1;i>=0&&lines.length<3;i--){
-  if(rows[i].kind==="speech")lines.unshift(rows[i]);
+  if(rows[i].kind==="speech"&&(!delay||rows[i].end<=until))lines.unshift(rows[i]);
  }
  const original=lines.map(r=>r.text).join(" ").slice(-520);
- const pending=live?job.draft||"":"";
- const output=assistantJob?.task==="translate"?assistantJob.latest:"";
+ const pending=live&&!delay?job.draft||"":"";
+ const output=assistantJob?.task==="translate"&&(!delay||assistantJob.end<=until)?assistantJob.latest:"";
  const latest=[language,original,pending,output].join("|");
  if(f.last!==latest){
   f.last=latest;
@@ -169,7 +171,7 @@ async function liveTick(){
   if(!a.active||assistantJob!==a)return;
   a.after=result.after;
   if(result.text){
-   a.latest=result.text;
+   a.latest=result.text;a.end=result.end;
    if(a.task==="summary")a.text=result.text;
    else a.text+=(a.text?"\n\n":"")+"["+clock(result.start)+"] "+result.text
   }
