@@ -1,4 +1,4 @@
-# Hex Helper 0.5.1 for Pop!_OS
+# Hex Helper 0.5.2 for Pop!_OS
 
 Before upgrading, finish recording and choose **Engine status → Quit engine**. The Rust edition reads existing notes and preferences from your user data directory. No change to your Hex shortcut, Jarvis assistant or OpenCode configuration is needed.
 
@@ -28,7 +28,8 @@ When `brave://version` shows `/app/brave/brave`, use the [Flatpak instructions](
 
 ## Update an existing Brave add-on
 
-1. At `brave://extensions` reload Hex Helper and refresh the YouTube tab. Check the panel shows 0.5.1.
+1. At `brave://extensions` reload Hex Helper and refresh the YouTube tab. Check the panel shows 0.5.2.
 2. Play the intended video, open the toolbar panel and choose **Spoken language → Auto-detect** or the known spoken language.
-3. Try **6 sec → Start captions**. For translation choose **EN + TR** and a compatible installed Media Center model. Use **Live** for immediate playback. If the browser requests a gesture, click **Start playback** on the video.
-4. To change the panel language click **TR**. Türkçe kullanım için **Konuşma dili → Otomatik algıla**, ardından **EN + TR → 6 sn → Altyazıyı başlat** seç. Çeviri için uygun bir dil paketi veya model gerekir.
+3. For Turkish speech with `ggml-small.bin`, select **Media Center → Turkish**, set **English** as the target and choose **Whisper → English**. Enable **Also show the original**. Try **10 sec → Start captions**. Use **Live** for immediate playback. If the browser requests a gesture, click **Start playback** on the video.
+4. For German as a second target choose **Media Center · Automatic** with a compatible text model such as an Argos EN → DE package. See [translation setup](README.md#turkish-speech-with-english-captions).
+5. Türkçe arayüz için **TR** düğmesini kullan. Türkçe konuşmayı İngilizceye çevirmek için **Ses motoru → Media Center**, **Konuşma dili → Türkçe**, **Hedef diller → İngilizce** ve **Çeviri motoru → Whisper → İngilizce** seç. **Özgün metni de göster** ile Türkçeyi koru. **10 sn** seçip **Altyazıyı başlat** düğmesine bas. Almanca için **Media Center · Otomatik** ve uygun bir çeviri modeli gerekir.
