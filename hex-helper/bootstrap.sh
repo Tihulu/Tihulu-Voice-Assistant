@@ -4,7 +4,7 @@
 (
   set -euo pipefail
   umask 077
-  revision=b1e9a7f4fbf0bacda6614fd528affceba7e616db
+  revision=483d2b30601ec9954c2a4b430ba5fa8df72fd425
   repo=Tihulu/Tihulu-Voice-Assistant
   tmp=$(mktemp -d)
   trap 'rm -rf -- "$tmp"' EXIT
@@ -12,21 +12,24 @@
   cat > checksums <<'SUMS'
 0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0  LICENSE
 6feaded4e28ea86e001a6751b4e3d960e8b7c31b9616ff9936b79297086e809b  hex-helper/.gitignore
-c2d58267e3d594a95d9b6735f97d8a87c024bd037f9365f86a4af71239105584  hex-helper/README.md
-c87ffa6af9871a1eb4f1e2ae8ce9f52bc1cd1c58b9e819664f959f192c0961a5  hex-helper/helper/__init__.py
-2bd3973088ac0b2b39c214e353c41af6305c1bddcd5af6ce740bead3830ec029  hex-helper/helper/audio.py
+5b2c4f5f92b38ecca94bd9a889d51500844a2508041d0fb9189c2f4b1fe7c947  hex-helper/README.md
+de390d5d7706e3d778b99c95ecc36feff768f2acfeefe9ac26f088be2fdb1579  hex-helper/helper/__init__.py
+51b20b43370dc7e9defb2be39974b18a8c28a04360da2d9a929a6a20adef5f18  hex-helper/helper/audio.py
 f3d93ee15f4950ca09a05a9e7b945b940925f4f36bc2f257dedac84bcb991e63  hex-helper/helper/mcp.py
-d5777d5d731aca1d0b322a0041b157c4e78d997f4541f50842f22557fb566b6e  hex-helper/helper/models.py
-f3cd5f78f25191f3b55057edfcd84604f4642875db1101b351898a7311eb9561  hex-helper/helper/server.py
-bdc1072e4f6dbfe8a1bf081e76a53515a531b5db1d10bb4ec8c43df706508b5f  hex-helper/helper/storage.py
-58293d2a7f363d4de56dac9cb2390323fcbb15f8c4ca4e00cfec66ade21a9354  hex-helper/install.sh
-5ffc680e8489cfe5a93f750e9685dc4fd29d093c22aed5b0476b86d3b00192ca  hex-helper/main.py
-960af7e4c2c8e48763b5e0911f9604b2aeceee37550744b091025bc33a7202a2  hex-helper/tests/test_helper.py
-997c95aa56bde40f280c269eaaa22821b37bbb12e9c85c4d1e9276fa0163ab97  hex-helper/tests/ui.test.cjs
-a39e6f4593e0bfc43fb02bf273953421933a3c0701bc44301d0b8271bccade2d  hex-helper/ui/app.js
+fbfb9052375a5cf8dc29d44fdf43890f771a662b38b63555a8882ce3a13f89ea  hex-helper/helper/memory.py
+b4019205bbf712bfdabecd24d3bab9c0d86f77afaec3174c102617895d374f0c  hex-helper/helper/models.py
+dca01cbf2b99b3b66e4db549a847894552bb97de4b776227bd8c754b3c943f94  hex-helper/helper/rewind.py
+2f6ad22d1c9d0db69e6fc7fedadca8238937d68029da66bd5fe30f03a4ec7522  hex-helper/helper/server.py
+ad4993af3c70b94690db0982e4700dde81ccbe377bdf19f7a96a6c9a624c05a5  hex-helper/helper/storage.py
+1919b2345eb8cc0728cbaf01e40ea5a2cacdab748e11f67e676afe46f335a55e  hex-helper/install.sh
+cddd32815caace0cf619d5fdc21e698432d0b8b0e5024bed9c86f4bc7153b943  hex-helper/main.py
+b00f0ed1c987f77c75967b02ec5c413d86314a49712f3a188ead82c1ec10ea9b  hex-helper/tests/test_helper.py
+08724a02dfb7e4953a40444776aaebf19c3f87441238f454b7b318a5e60366a9  hex-helper/tests/ui.test.cjs
+b76b276e4bba341f1fd67f511271b742afeccd917a642856cfc59b8615ef338d  hex-helper/ui/app.js
 7bb5eff5c5c2706fbb92d3ecd5ebcb501401a081cbbca53045d5cd4b99ca92c5  hex-helper/ui/icon.svg
-1cd648cfb530137a697be8ab9576d36c484a64e887ed2f6ddcd10b3d9d26aed4  hex-helper/ui/index.html
-609f70a96cca0a95ce77770b75a9466897c65484109a766f36f8c04af0e5a17c  hex-helper/ui/style.css
+bf5d5c9a4904a14971f7632b06c5a3f883fa2029d95418f77a5e5ee5bc0b2200  hex-helper/ui/index.html
+815ebd1addbed657900a98c8acec975c2450e9c02a88ac661cc24a375a19c056  hex-helper/ui/studio.js
+f7fa2c12f19fbb716eeda45608b371e90467ed1224db455b3e9e9ad38f4aad70  hex-helper/ui/style.css
 SUMS
   echo 'Downloading Hex Helper from the Jarvis repository…'
   if curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 100 \
