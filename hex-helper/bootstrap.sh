@@ -4,7 +4,7 @@
 (
  set -euo pipefail
  umask 077
- revision=f850e28e51cf726aa04503de292a28be756402be
+ revision=a0b03aa2849b52e9b0d8be777285f20cf8a7c3da
  repo=Tihulu/Tihulu-Voice-Assistant
  tmp=$(mktemp -d)
  trap 'rm -rf -- "$tmp"' EXIT
@@ -45,7 +45,7 @@ e2731934088ac35fb83036bccf27a7e14d543688619a7108089ac188258a1ec4  hex-helper/ui/
 d469591499a4143a7896e199e3c3b0412dfeee8c3ec0d8bb7ffa64628ead7890  hex-helper/ui/create.js
 7bb5eff5c5c2706fbb92d3ecd5ebcb501401a081cbbca53045d5cd4b99ca92c5  hex-helper/ui/icon.svg
 e07fb97f20d438ae059b84f15a19367f5a9cc23676c449629c6750711dc38005  hex-helper/ui/index.html
-55ec782c0a25ade5bea58dac75be4eb661e130b8dc144249dcc92dd533d56ef6  hex-helper/ui/lesson.html
+a446538050ea56ffb9d03446f3252c9e4efd9fc658407c8359f58840ef34f198  hex-helper/ui/lesson.html
 ee1b841e7b0870182576d1faf58520d69647779536312b981b13c6b53ccd9b70  hex-helper/ui/studio.js
 f7fa2c12f19fbb716eeda45608b371e90467ed1224db455b3e9e9ad38f4aad70  hex-helper/ui/style.css
 SUMS
