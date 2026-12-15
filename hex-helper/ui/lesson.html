@@ -23,13 +23,24 @@ details.quiz summary:hover{background:none;color:#b5eddb}.links{display:grid;gap
 footer{padding-top:20px;margin-top:38px;border-top:1px solid var(--line)}.solid{background:#123d38;color:white}progress{width:100%;height:4px;display:block;accent-color:var(--accent);border:0}
 #status{color:var(--muted);font-size:.85rem}#print{display:none}.wave{display:flex;align-items:center;gap:3px;height:34px}.wave i{background:var(--accent);width:3px;border-radius:4px}
 body.show main{grid-template-columns:1fr;max-width:1050px}body.show nav{display:none}body.show article{max-width:none}body.show .lead{font-size:1.4rem}
-@media(max-width:780px){main{grid-template-columns:1fr;padding:20px 2vw}nav{flex-direction:row;overflow-x:auto}nav .label{display:none}nav button{white-space:nowrap;max-width:220px;overflow:hidden}header{gap:6px}.brand{min-width:100%}article{min-height:0}}
+#contents{display:none}nav button span{min-width:0;overflow-wrap:anywhere}
+@media(max-width:780px){
+ main{grid-template-columns:minmax(0,1fr);padding:20px 2vw;gap:18px}
+ header{gap:6px;justify-content:space-between}header .grow{display:none}header button{padding:.52em .7em;font-size:.81rem}
+ .brand{min-width:100%}article{min-height:0}footer{margin-top:22px}
+ #contents{display:flex;align-items:center;justify-content:space-between;width:100%;padding:.85em 1em;color:var(--accent);font-weight:650;background:#e4efe8;border:none}
+ #contents::after{content:"⌄";font-size:1.2em;line-height:1}#contents[aria-expanded=true]::after{content:"⌃"}
+ nav,nav .label,body.show #contents{display:none}
+ #contents[aria-expanded=true]+nav{display:flex;border-bottom:1px solid var(--line);padding-bottom:12px}
+ nav button{width:100%;text-align:left;padding:.75em}
+ body.show .lead{font-size:1.14rem}
+}
 @media print{body{background:white;font-size:11pt}main,header,footer,progress{display:none}#print{display:block}#print article{min-height:auto;break-inside:avoid}h1{font-size:20pt}details{border:none;padding:0}details.quiz{background:none;color:inherit}button{display:none}}
 </style></head>
 <body>
 <header><div class="brand"><div class="wave" id="wave" aria-hidden="true"></div>HEX HELPER</div><div class="grow"></div><button id="speak"></button><button id="present"></button><button id="paper"></button></header>
 <progress id="progress" value="0" max="1"></progress>
-<main><nav id="nav"></nav><div><article id="slide" aria-live="polite"></article>
+<main><button id="contents" aria-controls="nav" aria-expanded="false"></button><nav id="nav"></nav><div><article id="slide" aria-live="polite"></article>
 <footer><button id="prev">←</button><span id="counter"></span><div class="grow" id="status" role="status"></div><button id="next" class="solid">→</button></footer></div></main>
 <div id="print"></div>
 <script id="data" type="application/json">@@DATA@@</script>
@@ -42,13 +53,14 @@ const pages=[{title:doc.title,body:doc.summary,points:[],intro:true},...doc.sect
 if(doc.actions.length)pages.push({title:tr("Sonraki adımlar","Next steps"),points:doc.actions,actions:true});
 if(doc.web.length)pages.push({title:tr("İnternet kaynakları","Web sources"),points:[],webRefs:doc.web.map((_,i)=>i+1)});
 let curr=0,reading=false,serial=0;
+const checked=new Set();
 const pad=i=>String(i).padStart(2,"0");
 for(let n of [10,18,29,14,26,34,21,10]){let i=make("i");i.style.height=n+"px";$("wave").append(i)}
 function page(p,i){
  const box=make("div");box.append(make("span","HEX     /     "+pad(i+1)+"     ·     "+pad(pages.length),"label"),make("h1",p.title));
  if(p.body)box.append(make("p",p.body,"lead"));
  p.points.forEach((v,k)=>{if(p.body?.includes(v)&&!document.body.classList.contains("show"))return;
- const line=make(p.actions?"label":"div","","point");if(p.actions){const check=make("input");check.type="checkbox";line.append(check)}else line.append(make("b",pad(k+1),"num"));
+ const line=make(p.actions?"label":"div","","point");if(p.actions){const check=make("input");check.type="checkbox";check.checked=checked.has(k);check.onchange=()=>{if(check.checked)checked.add(k);else checked.delete(k)};line.append(check)}else line.append(make("b",pad(k+1),"num"));
  line.append(make("span",v));box.append(line)});
  function reveal(title,t,cls){if(!t)return;let el=make("details","",cls);el.append(make("summary",title),make("p",t));box.append(el)}
  if(p.question&&p.answer)reveal(p.question,p.answer,"quiz");
@@ -67,10 +79,13 @@ function go(i){
  stop();curr=Math.max(0,Math.min(pages.length-1,i));$("status").textContent="";
  $("slide").replaceChildren(page(pages[curr],curr));$("progress").value=(curr+1)/pages.length;
  $("counter").textContent=pad(curr+1)+" / "+pad(pages.length);
+ $("contents").textContent=tr("İçindekiler","Contents")+"  ·  "+$("counter").textContent;
+ $("contents").setAttribute("aria-expanded","false");
  $("prev").disabled=!curr;$("next").disabled=curr===pages.length-1;
  Array.from($("nav").querySelectorAll("button")).forEach((b,k)=>{b.classList.toggle("on",k===curr);b.setAttribute("aria-current",k===curr?"page":"false")});
  window.scrollTo(0,0)
 }
+$("contents").onclick=()=>{$("contents").setAttribute("aria-expanded",String($("contents").getAttribute("aria-expanded")!=="true"))};
 $("nav").append(make("span",tr("İçindekiler","Contents"),"label"));
 pages.forEach((p,i)=>{const b=make("button");b.append(make("b",pad(i+1)),make("span",p.intro?tr("Genel bakış","Overview"):p.title));b.onclick=()=>go(i);$("nav").append(b)});
 $("speak").onclick=()=>{
