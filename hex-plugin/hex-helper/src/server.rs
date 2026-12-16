@@ -24,6 +24,34 @@ struct Service {
 fn static_file(route: &str) -> Option<(&'static str, &'static str)> {
     Some(match route {
         "/" => (include_str!("../ui/index.html"), "text/html"),
+        // A Chromium cold start opens up to six sockets at once. Keep the
+        // initial fetches below the local HTTP pool's four persistent readers.
+        // Preserve the same-origin CSP and original JS/CSS evaluation order.
+        "/desktop.js" => (
+            concat!(
+                "\"use strict\";\n",
+                include_str!("../extension/appearance.js"),
+                "\n;\n",
+                include_str!("../ui/create.js"),
+                "\n;\n",
+                include_str!("../ui/studio.js"),
+                "\n;\n",
+                include_str!("../ui/market.js"),
+                "\n;\n",
+                include_str!("../ui/app.js")
+            ),
+            "text/javascript",
+        ),
+        "/desktop.css" => (
+            concat!(
+                include_str!("../ui/style.css"),
+                "\n",
+                include_str!("../ui/create.css"),
+                "\n",
+                include_str!("../extension/appearance.css")
+            ),
+            "text/css",
+        ),
         "/appearance.js" => (
             include_str!("../extension/appearance.js"),
             "text/javascript",

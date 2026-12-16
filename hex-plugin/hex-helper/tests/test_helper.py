@@ -557,14 +557,21 @@ class Suite(unittest.TestCase):
             self.api("excerpt",400,id=sid,seconds=60)
 
     def test_new_static_assets(self):
-        for path in ("/","/app.js","/studio.js","/create.js","/style.css","/create.css","/appearance.js","/appearance.css","/icon.svg"):
+        for path in ("/","/desktop.js","/desktop.css","/app.js","/studio.js","/create.js","/style.css","/create.css","/appearance.js","/appearance.css","/market.js","/icon.svg"):
             c=http.client.HTTPConnection("127.0.0.1",self.conn["port"],timeout=5)
             try:
                 c.request("GET",path)
                 r=c.getresponse()
                 self.assertEqual(r.status,200,path)
                 self.assertIn("frame-ancestors 'none'",r.headers["Content-Security-Policy"])
-                self.assertTrue(r.read())
+                content=r.read()
+                self.assertTrue(content)
+                if path=="/":
+                    self.assertEqual(len(re.findall(rb'(?:src|href)="/[^"]+?\.(?:js|css)"',content)),2)
+                if path=="/desktop.js":
+                    self.assertIn(b"function openMarket(",content)
+                    if shutil.which("node"):
+                        sp.run(["node","--check"],input=content,check=True)
             finally:
                 c.close()
 
