@@ -4,7 +4,7 @@
 (
  set -euo pipefail
  umask 077
- revision=776eb8c5a68d3be108d494cd531d1bb581ac55c8
+ revision=refs/heads/hex-helper-0.9.1
  repo=Tihulu/Tihulu-Voice-Assistant
  # A source archive carries the exact manifest. Prefer that local copy.
  local_root=
@@ -35,7 +35,7 @@ dd902ddd21206b8d5dace10b307b87703a750f6cd188782ff8caca20a6be77b4  hex-helper/ext
 3e05da1d9052ec811a3f972c6a465b1a020849770803922a9f49b2bd98ce9914  hex-helper/extension/popup.html
 e1df87142e61460c73e5ed1e779c6853b854608ebf85681007ee4cf699a404f7  hex-helper/extension/popup.js
 ab12296a5dc5f8c9e95bf9051c63440c56e548864ca883c717cb6cfae1c1abd6  hex-helper/extension/transport.js
-012a6ff4feb9ba2fc7d44382c3004b50f12a9c064750156756a845b384c89e94  hex-helper/extension/video.js
+6c6d06c334a36c10d92cfbde6ae57af97143594977e44c18e9a18b6749f77a88  hex-helper/extension/video.js
 be4f0333023413d55cfabbcebf6882755b5abc9f57f4aeff5a0f8426d6d8b575  hex-helper/gpu-build.sh
 d1ff2c07f3715a927593e151ad7f7ffd49fda87e8f46b0265127b3936d70d093  hex-helper/install.sh
 6273ed1862fa379814b5580c1cb14a0a9cd1feaf435b5579cb8d6a371d7f1362  hex-helper/src/accelerator.rs
@@ -65,7 +65,7 @@ bf642ed5f15eef61560d8f6e3fcec9015b6a6568d0c24b2e134b261077d7f5e5  hex-helper/src
 b9f94cc06c293cac0d1a4169cc96543d67565324ffbbe25f94667528c7a2cb4a  hex-helper/src/subtitles.rs
 057f571af6ae180a02df2193e1bd65a3125918aa88353947547625faaab31ff2  hex-helper/src/translate.py
 702088692de83c672610fe1c11d74c2872811a72fbe536d5027391f32f32e3d2  hex-helper/tests/appearance_qa.py
-89ab27b522f105e13019fe191566ec256198e3503b06deb6410f9b7c191abdfc  hex-helper/tests/audio_clock.test.cjs
+b7e799696b111325b4911aae01e508b2189cc9792a73d6178c8a89a68ed858c4  hex-helper/tests/audio_clock.test.cjs
 d50f015daf0e91671afa9ace86f408594500761b45e357c244f93239dcd4fdcb  hex-helper/tests/browser_link.test.cjs
 3806e442a972e75bdea0a1c58c88c507327932cf45f8ff48afc7556bf88e8223  hex-helper/tests/browser_qa.py
 752f355a0509f086c0e187df8fce0fad3b46ab19a19a584bb3034e4ecf04c57d  hex-helper/tests/language_timing.test.cjs

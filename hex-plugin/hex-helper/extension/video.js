@@ -326,7 +326,7 @@
  function replayClock(){
   const CLUSTER=0x1f43b675,SEGMENT=0x18538067,EMPTY=new Uint8Array();
   let tail=EMPTY,bypass=false,stream=false,audio=0,video=0;
-  let cluster=null,previous=null,samples=0,pending=[],held=0;
+  let cluster=null,previous=null,samples=0,pending=[],held=0,lastVideo=-1;
   function check(ok){if(!ok)throw Error("Unsupported replay container")}
   function vint(b,i,id=false){
    if(i>=b.length)return;
@@ -407,12 +407,14 @@
     // Interpolate the intervening video frames between adjacent audio
     // anchors. Keep the order even when capture callbacks arrived together.
     const from=previous?.at??0,reference=previous?.raw??0;
-    let lower=from;
+    // A packet boundary may split two frames stamped in the same ms.
+    // Carry the video timestamp across audio packets and recorder chunks.
+    let lower=Math.max(from,lastVideo+1);
     for(let n=0;n<pending.length;n++){
      const item=pending[n],left=pending.length-1-n;
      const fraction=raw>reference?(item.raw-reference)/(raw-reference):(n+1)/(pending.length+1);
      const t=Math.max(lower,Math.min(at-left,Math.round(from+fraction*(at-from))));
-     send(item,Math.min(t,at));lower=t+1
+     lastVideo=Math.min(t,at);send(item,lastVideo);lower=lastVideo+1
     }
     pending=[];held=0
    }
@@ -446,7 +448,7 @@
       const frame={raw,cluster,bytes:b.subarray(i,end),pos:p-i};
       if(tr.n===audio){
        const length=duration(frame.bytes,frame.pos+3);
-       if(!previous)samples=Math.max(0,raw)*48;
+       if(!previous)samples=Math.max(0,raw,pending.length-1)*48;
        const at=Math.round(samples/48);
        release(raw,at);send(frame,at);
        previous={raw,at};samples+=length

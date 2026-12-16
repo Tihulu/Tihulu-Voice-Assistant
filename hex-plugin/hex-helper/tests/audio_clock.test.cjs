@@ -48,6 +48,11 @@ assert.deepEqual(read(output),[
   [2,120,251,3],[1,150,18,52,3],[2,180,251,3],[1,240,18,52,4]
 ]);
 for(const step of [1,2,3,7,23,61,103])assert.deepEqual(processBytes(input,step),output);
+// The same video timestamp can straddle audio packets and Blob boundaries.
+const grouped=bytes(init(),cluster(0),audio(0),video(64,1),audio(64),video(64,2),audio(128));
+assert.deepEqual(read(processBytes(grouped,1)).map(row=>row[1]),[0,60,60,61,120]);
+const first=bytes(init(),cluster(0),video(0,1),video(0,2),audio(0),video(0,3),audio(60));
+assert.deepEqual(read(processBytes(first,3)).map(row=>row[1]),[0,1,1,2,61]);
 // Different TOC modes and frame counts. Rounding each 2.5 ms packet on
 // its own would gradually move the audio away from the video.
 const tocs=[[128],[128],[136],[0],[104],[16],[24],[249],[250],[251,3],[248]];
