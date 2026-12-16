@@ -12,7 +12,10 @@ use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 
 const MAX_SESSIONS: usize = 4;
-const TTL: Duration = Duration::from_secs(45);
+// An active port polls at most every 2.2 s, even while recognition is slow.
+// Bound abandoned sessions if the browser dies before delivering close.
+const TTL: Duration = Duration::from_secs(12);
+const CLEANUP: Duration = Duration::from_secs(3);
 struct Pair {
     file: PathBuf,
     auth: String,
@@ -98,6 +101,7 @@ struct Tab {
     input: SyncSender<V>,
     output: Arc<Mutex<Receiver<V>>>,
     cancelled: Arc<AtomicBool>,
+    finished: Receiver<()>,
     monitor: Option<Monitor>,
 }
 impl Drop for Tab {
@@ -149,20 +153,29 @@ impl Link {
         self.pairs.iter().position(|p| p.allows(origin, auth))
     }
     pub fn active(&self) -> bool {
+        self.session_count() > 0
+    }
+    pub fn session_count(&self) -> usize {
         let mut tabs = self.tabs.lock().unwrap();
         tabs.retain(|_, tab| tab.updated.elapsed() < TTL);
-        !tabs.is_empty()
+        tabs.len()
     }
     pub fn close(&self) {
         self.permits.lock().unwrap().clear();
-        self.tabs.lock().unwrap().clear()
+        let tabs = std::mem::take(&mut *self.tabs.lock().unwrap());
+        for tab in tabs.values() {
+            tab.cancelled.store(true, SeqCst);
+        }
+        let start = Instant::now();
+        for tab in tabs.into_values() {
+            let _ = tab.finished.recv_timeout(CLEANUP.saturating_sub(start.elapsed()));
+        }
     }
     fn open(&self, owner: usize, v: &V) -> Result<V> {
         let (tx, output) = mpsc::sync_channel(64);
         let out = Output::Desktop(tx);
         let (input, jobs) = mpsc::sync_channel(4);
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let stop = cancelled.clone();
+        let (finished_tx, finished) = mpsc::channel();
         let sid = token();
         let mut decoder = None;
         let is_monitor = v.s("input") == "monitor";
@@ -182,6 +195,8 @@ impl Link {
             start["input"] = json!("video");
         }
         let mut info = browser::handle(&start, &mut decoder, &out)?;
+        let cancelled = decoder.as_ref().context("Missing caption decoder")?.cancellation();
+        let stop = cancelled.clone();
         let monitor = is_monitor.then(|| Monitor::new(stop.clone()));
         info["id"] = json!(v.n("id"));
         let mut tabs = self.tabs.lock().unwrap();
@@ -189,9 +204,7 @@ impl Link {
             tabs.len() < MAX_SESSIONS,
             "Too many active caption sessions"
         );
-        if let Some(m) = &monitor {
-            m.clone().run(input.clone(), out.clone())
-        }
+        let capture = monitor.clone().map(|m| m.run(input.clone(), out.clone()));
         tabs.insert(
             sid.clone(),
             Tab {
@@ -200,13 +213,19 @@ impl Link {
                 output: Arc::new(Mutex::new(output)),
                 updated: Instant::now(),
                 cancelled,
+                finished,
                 monitor: monitor.clone(),
             },
         );
         // Decoding may take longer than an extension service worker's fetch timeout.
         // Send results and translation updates through the same bounded queue.
         thread::spawn(move || {
-            while let Ok(job) = jobs.recv() {
+            while !stop.load(SeqCst) {
+                let job = match jobs.recv_timeout(Duration::from_millis(50)) {
+                    Ok(job) => job,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                };
                 if stop.load(SeqCst) {
                     break;
                 }
@@ -236,6 +255,12 @@ impl Link {
                     }
                 }
             }
+            stop.store(true, SeqCst);
+            drop(decoder);
+            if let Some(task) = capture {
+                let _ = task.join();
+            }
+            let _ = finished_tx.send(());
         });
         Ok(json!({"session":sid,"frames":[info]}))
     }
@@ -273,8 +298,13 @@ impl Link {
             .context("Caption session expired")?;
         tab.updated = Instant::now();
         if op == "close" {
-            tabs.remove(id);
-            return Ok(json!({"frames":[]}));
+            // Remove only this owner's session. Never wait for a decoder while
+            // holding the table lock (other tabs must be able to keep playing).
+            let tab = tabs.remove(id).unwrap();
+            drop(tabs);
+            tab.cancelled.store(true, SeqCst);
+            tab.finished.recv_timeout(CLEANUP).context("Caption cleanup still pending")?;
+            return Ok(json!({"frames":[],"closed":true}));
         }
         if op == "pulse" {
             tab.monitor

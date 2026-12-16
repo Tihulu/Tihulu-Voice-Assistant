@@ -126,7 +126,10 @@ async function main(){
  stream.send({op:"start",id:1,speech:"hex",sourceLanguage:"en",targets:[]});
  assert.ok((await stream.read(1)).backend.includes("Hex"));
  stream.send({op:"pcm",id:2,data:Buffer.alloc(96000,1).toString("base64")});
- assert.equal((await stream.read(2)).language,"en");stream.close();
+ assert.equal((await stream.read(2)).language,"en");
+ stream.send({op:"close",id:3});
+ assert.equal((await stream.read(3)).closed,true);
+ stream.close();
  console.log("PASS Flatpak path, independent link, no nativeMessaging, speech and stop");
  // A text-only session never opens a speech model or an output device.
  const cc=channel(ffRuntime);

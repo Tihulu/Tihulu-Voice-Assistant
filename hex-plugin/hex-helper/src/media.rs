@@ -2,7 +2,6 @@
 //! Read-only Media Center model discovery. Never execute a path received from a web page.
 use crate::{accelerator, common::*};
 use base64::engine::general_purpose::STANDARD;
-use std::sync::mpsc;
 pub fn hex() -> Option<PathBuf> {
     exe("hex").or_else(|| {
         [".local/bin/hex", ".local/share/hex/bin/hex"]
@@ -34,6 +33,14 @@ pub fn wav(mut f: impl Write, data: &[u8]) -> Result<()> {
     Ok(())
 }
 pub fn transcribe(path: &Path, cfg: &V, cancel: Option<&AtomicBool>) -> Result<String> {
+    transcribe_with_timeout(path, cfg, cancel, if cancel.is_some() { 7200 } else { 120 })
+}
+fn transcribe_with_timeout(
+    path: &Path,
+    cfg: &V,
+    cancel: Option<&AtomicBool>,
+    timeout: u64,
+) -> Result<String> {
     let mut c = Command::new(require_hex()?);
     c.arg("transcribe").arg(path);
     for (flag, k) in [("--model", "stt"), ("--language", "language")] {
@@ -41,7 +48,7 @@ pub fn transcribe(path: &Path, cfg: &V, cancel: Option<&AtomicBool>) -> Result<S
             c.args([flag, v]);
         }
     }
-    let (code, s, e) = command(&mut c, if cancel.is_some() { 7200 } else { 120 }, cancel)?;
+    let (code, s, e) = command(&mut c, timeout, cancel)?;
     if code == 4 {
         return Ok(String::new());
     }
@@ -254,46 +261,19 @@ pub fn inventory() -> V {
     json!({"models":models,"root":dir,"whisperCPU":cpu,"whisperCUDA":options.contains(&"CUDA"),"accelerators":options,"platform":env::consts::OS,"arch":env::consts::ARCH,"cudaWorker":cuda,"package":package(),"translation":translation})
 }
 struct Worker {
-    proc: Managed,
-    replies: mpsc::Receiver<String>,
+    process: Option<LineWorker>,
     model: PathBuf,
 }
 impl Worker {
-    fn start(model: PathBuf) -> Result<Self> {
-        let mut proc = Managed(
-            cuda_command()?
-                .arg("--serve")
-                .process_group(0)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()?,
-        );
-        let stdout = proc.0.stdout.take().unwrap();
-        let (tx, replies) = mpsc::sync_channel(2);
-        thread::spawn(move || {
-            for s in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if s.len() > 100_000 || tx.send(s).is_err() {
-                    break;
-                }
-            }
-        });
-        Ok(Self {
-            proc,
-            replies,
-            model,
-        })
-    }
-    fn decode(&mut self, pcm: &[u8], language: &str) -> Result<V> {
+    fn decode(&mut self, pcm: &[u8], language: &str, cancel: Option<&AtomicBool>) -> Result<V> {
+        // Start on first audio, on the decoder thread. A desktop HTTP request
+        // thread only creates the session and exits immediately after start.
+        if self.process.is_none() {
+            self.process = Some(LineWorker::spawn(cuda_command()?.arg("--serve"))?);
+        }
         let input = json!({"model":self.model,"audio":STANDARD.encode(pcm),"language":language,"music_mode":false,"speech_priority":true});
-        let stdin = self.proc.0.stdin.as_mut().context("CUDA stopped")?;
-        writeln!(stdin, "{input}")?;
-        stdin.flush()?;
-        let line = self
-            .replies
-            .recv_timeout(Duration::from_secs(90))
-            .context("Media Center CUDA worker timed out or exited")?;
-        let v: V = serde_json::from_str(&line)?;
+        let v = self.process.as_mut().unwrap().request(input, cancel, 90)
+            .context("Media Center CUDA worker stopped or timed out")?;
         ensure!(v["error"].is_null(), "CUDA: {}", plain(v.s("error"), 260));
         v["text"].as_str().context("Invalid CUDA reply")?;
         Ok(v)
@@ -551,10 +531,7 @@ impl Decoder {
 
         let path = PathBuf::from(m.req("id")?);
         let runner = if m["kind"] == "ct2" {
-            match Worker::start(path) {
-                Ok(worker) => Runner::Cuda(worker),
-                Err(e) => return Self::after_cuda_failure(cfg, e),
-            }
+            Runner::Cuda(Worker { process: None, model: path })
         } else {
             Runner::Whisper(WhisperCli {
                 engines: accelerator::candidates()
@@ -583,6 +560,10 @@ impl Decoder {
         })
     }
     pub fn decode(&mut self, pcm: &[u8]) -> Result<String> {
+        self.decode_with_cancel(pcm, None)
+    }
+    pub fn decode_with_cancel(&mut self, pcm: &[u8], cancel: Option<&AtomicBool>) -> Result<String> {
+        ensure!(!cancel.is_some_and(|x| x.load(SeqCst)), "Session stopped");
         ensure!(
             pcm.len() <= 4_000_000 && pcm.len() % 2 == 0,
             "Invalid PCM size"
@@ -593,11 +574,13 @@ impl Decoder {
         }
         let lang = self.cfg.req("language").unwrap_or("auto");
         if let Runner::Cuda(w) = &mut self.runner {
-            let answer = match w.decode(pcm, lang) {
+            let answer = match w.decode(pcm, lang, cancel) {
                 Ok(result) => result,
                 Err(e) => {
+                    w.process.take();
+                    ensure!(!cancel.is_some_and(|x| x.load(SeqCst)), "Session stopped");
                     *self = Self::after_cuda_failure(&self.cfg, e)?;
-                    return self.decode(pcm);
+                    return self.decode_with_cancel(pcm, cancel);
                 }
             };
             self.name = "Media Center · Faster-Whisper Turbo · GPU · CUDA".to_string();
@@ -609,10 +592,10 @@ impl Decoder {
         match &self.runner {
             Runner::Hex => {
                 let dir = Temp::audio(pcm)?;
-                transcribe(&dir.0.join("mic.wav"), &self.cfg, None)
+                transcribe_with_timeout(&dir.0.join("mic.wav"), &self.cfg, cancel, 120)
             }
             Runner::Whisper(cli) => {
-                let (text, err) = cli.run(pcm, lang, false, None)?;
+                let (text, err) = cli.run(pcm, lang, false, cancel)?;
                 self.name = cli.label();
                 if lang == "auto" {
                     self.detected = regex::Regex::new(

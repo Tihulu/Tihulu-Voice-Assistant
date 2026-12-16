@@ -308,13 +308,99 @@ impl Drop for Managed {
         self.stop();
     }
 }
+// Use only for private children owned for their entire lifetime by the
+// spawning thread. The desktop service and shared servers must stay independent.
+pub fn owned_child(c: &mut Command) -> &mut Command {
+    c.process_group(0);
+    #[cfg(target_os = "linux")]
+    {
+        let parent = std::process::id() as libc::pid_t;
+        // SAFETY: only async-signal-safe syscalls between fork and exec.
+        // If a browser forcibly terminates its native host, do not orphan a GPU worker.
+        unsafe {
+            c.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                if libc::getppid() != parent {
+                    return Err(io::Error::from_raw_os_error(libc::ECANCELED));
+                }
+                Ok(())
+            });
+        }
+    }
+    c
+}
+
+// Serialize on a separate thread. A cold CUDA process can stop reading its
+// input before the first 128 kB PCM request fits into the pipe. Keep the child
+// handle on the session thread so cancellation can always close both pipes.
+pub struct LineWorker {
+    _child: Managed,
+    input: std::sync::mpsc::SyncSender<V>,
+    output: std::sync::mpsc::Receiver<String>,
+}
+impl LineWorker {
+    pub fn spawn(cmd: &mut Command) -> Result<Self> {
+        use std::sync::mpsc;
+        let mut child = Managed(
+            owned_child(cmd)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .env_remove("HEX_HELPER_MODEL_KEY")
+                .spawn()?,
+        );
+        let mut stdin = child.0.stdin.take().context("Missing worker input")?;
+        let stdout = child.0.stdout.take().context("Missing worker output")?;
+        let (input, requests) = mpsc::sync_channel::<V>(1);
+        let (replies, output) = mpsc::sync_channel(2);
+        thread::spawn(move || {
+            for request in requests {
+                if writeln!(stdin, "{request}").and_then(|_| stdin.flush()).is_err() {
+                    break;
+                }
+            }
+        });
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if line.len() > 100_000 || replies.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Self { _child: child, input, output })
+    }
+
+    pub fn request(&mut self, data: V, cancel: Option<&AtomicBool>, timeout: u64) -> Result<V> {
+        use std::sync::mpsc::RecvTimeoutError;
+        let stopped = || cancel.is_some_and(|flag| flag.load(SeqCst));
+        ensure!(!stopped(), "Session stopped");
+        self.input.try_send(data).map_err(|_| anyhow!("Worker input closed"))?;
+        let deadline = Instant::now() + Duration::from_secs(timeout);
+        loop {
+            ensure!(!stopped(), "Session stopped");
+            ensure!(Instant::now() < deadline, "Worker timed out");
+            match self.output.recv_timeout(Duration::from_millis(35)) {
+                Ok(line) => {
+                    ensure!(!stopped(), "Session stopped");
+                    return Ok(serde_json::from_str(&line)?);
+                }
+                Err(RecvTimeoutError::Timeout) => (),
+                Err(RecvTimeoutError::Disconnected) => bail!("Worker exited"),
+            }
+        }
+    }
+}
+
 pub fn command(
     c: &mut Command,
     timeout: u64,
     cancel: Option<&AtomicBool>,
 ) -> Result<(i32, String, String)> {
+    ensure!(!cancel.is_some_and(|x| x.load(SeqCst)), "Command cancelled");
     let mut proc = Managed(
-        c.process_group(0)
+        owned_child(c)
             .stdin(Stdio::null())
             .env_remove("HEX_HELPER_MODEL_KEY")
             .stdout(Stdio::piped())

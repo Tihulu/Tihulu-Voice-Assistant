@@ -120,7 +120,9 @@ impl Service {
             "status" => {
                 let mut s = e.status();
                 s["desktop"] = json!(self.desktop);
-                s["busy"] = json!(e.active() || self.link.active() || self.queue.active());
+                let sessions = self.link.session_count();
+                s["captionSessions"] = json!(sessions);
+                s["busy"] = json!(e.active() || sessions > 0 || self.queue.active());
                 s["version"] = json!(VERSION);
                 s["engine"] = json!("rust");
                 Ok(s)

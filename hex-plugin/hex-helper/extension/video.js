@@ -17,7 +17,7 @@
  const pageKey=()=>location.origin+location.pathname+"?"+(new URL(location.href).searchParams.get("v")||"");
  function link(onEvent=()=>{},lost=()=>{},name="captions"){
   const port=api.runtime.connect({name}),waiting=new Map();
-  let closed=false;
+  let closed=false,closing=0,finish=null;
   function end(e,failed=true){
    if(closed)return;
    closed=true;
@@ -25,8 +25,9 @@
    waiting.clear();
    if(failed)lost(e)
   }
-  port.onDisconnect.addListener(()=>end(api.runtime.lastError?.message||t("Local host disconnected.","Yerel motor bağlantısı kesildi.")));
+  port.onDisconnect.addListener(()=>finish?finish(false):end(api.runtime.lastError?.message||t("Local host disconnected.","Yerel motor bağlantısı kesildi.")));
   port.onMessage.addListener(r=>{
+   if(finish&&r.id===closing)return finish(r.closed===true);
    if(closed)return;
    if(!r.id&&r.error)return end(r.error);
    // A fast local worker can deliver a translation in the same task as the transcript.
@@ -35,7 +36,20 @@
    waiting.delete(r.id);clearTimeout(p.timer);
    if(r.error)p.reject(Error(r.error));else p.resolve(r)
   });
-  return {close(){end("Closed",false);try{port.disconnect()}catch{}},ask(data){
+  return {close(){
+   if(closed)return Promise.resolve(false);
+   end("Closed",false);
+   return new Promise(resolve=>{
+    closing=++seq;
+    const timer=setTimeout(()=>finish(false),5500);
+    finish=ok=>{
+     finish=null;clearTimeout(timer);
+     try{port.disconnect()}catch{}
+     resolve(ok)
+    };
+    try{port.postMessage({op:"close",id:closing})}catch{finish(false)}
+   })
+  },ask(data){
     return new Promise((resolve,reject)=>{
      if(closed)return reject(Error("Disconnected"));
      const id=++seq,timer=setTimeout(()=>{waiting.delete(id);reject(Error(t("Native host timed out.","Yerel motor yanıt vermedi.")))},data.op==="start"?12000:160000);
@@ -110,7 +124,7 @@
    const b=node("button","position:absolute;"+side+";cursor:pointer;background:#16242ff2;color:#dbfff5;border:1px solid #6c9e96;border-radius:8px;font:600 13px system-ui;pointer-events:auto;padding:7px 12px");
    b.onclick=e=>{if(e.isTrusted)handler()};return b
   };
-  s.stop=btn("right:10px;top:9px",()=>off(undefined,false,true));
+  s.stop=btn("right:10px;top:9px",()=>off(undefined,false,true,true));
   s.play=btn("left:50%;top:62%;transform:translateX(-50%);white-space:nowrap",()=>activate(s));
   s.play.hidden=true;
   s.toggle=btn("left:10px;bottom:9px",()=>{
@@ -121,17 +135,36 @@
   position(s);
   for(const name of ["resize","scroll","fullscreenchange"])window.addEventListener(name,()=>position(s),{capture:true,passive:true,signal:s.abort.signal})
  }
- function off(reason=t("Captions stopped.","Altyazı durduruldu."),bad=false,resume=false){
+ function off(reason=t("Captions stopped.","Altyazı durduruldu."),bad=false,resume=false,confirm=false){
   const s=session;session=null;tell(reason,bad);
   if(!s)return status();
-  clearInterval(s.timer);clearTimeout(s.promptTimer);s.abort.abort();s.host?.close();restore(s);s.overlay.remove();
-  if(s.node){s.node.onaudioprocess=null;s.node.disconnect()}
-  if(s.rec&&s.rec.state!=="inactive")try{s.rec.stop()}catch{}
+  clearInterval(s.timer);clearTimeout(s.promptTimer);s.abort.abort();
+  const released=s.host?.close()??Promise.resolve(true);
+  restore(s);s.overlay.remove();
+  if(s.node)s.node.onaudioprocess=null;
+  for(const node of [s.input,s.node,s.gain])if(node)try{node.disconnect()}catch{}
+  if(s.rec){
+   s.rec.ondataavailable=s.rec.onstop=s.rec.onerror=null;
+   if(s.rec.state!=="inactive")try{s.rec.stop()}catch{}
+  }
   if(s.stream)for(const track of s.stream.getTracks())track.stop();
-  s.ctx?.close().catch(()=>{});
-  if(s.url){s.replay.pause();s.replay.removeAttribute("src");s.replay.load();URL.revokeObjectURL(s.url)}
+  const audio=s.ctx?.close().then(()=>true,()=>false)??Promise.resolve(true);
+  if(s.queue)s.queue.length=0;
+  if(s.url){
+   s.replay.onerror=s.replay.onended=s.replay.onwaiting=null;
+   for(const buffer of Array.from(s.media.sourceBuffers)){
+    buffer.onupdateend=buffer.onerror=null;
+    try{if(buffer.updating)buffer.abort();s.media.removeSourceBuffer(buffer)}catch{}
+   }
+   s.replay.pause();s.replay.removeAttribute("src");s.replay.load();URL.revokeObjectURL(s.url)
+  }
+  s.waiting.clear();s.trackCache.clear();s.display.length=0;
   if(s.muteSet)s.v.muted=s.muted;
   if(!s.alt&&resume&&s.wasPlaying&&(bad||!s.since)&&s.v.paused&&!s.v.ended&&s.v.currentSrc===s.src)s.v.play().catch(()=>{});
+  if(confirm)return Promise.all([released,audio]).then(([engine,context])=>{
+   if((!engine||!context)&&!session)tell(t("Captions stopped. Resource release was not confirmed.","Altyazı durdu. Kaynakların serbest bırakıldığı doğrulanamadı."),true);
+   return status()
+  });
   return status()
  }
  function notify(v,msg){
@@ -236,10 +269,12 @@
   s.url=URL.createObjectURL(media);r.src=s.url;r.volume=s.v.volume;r.muted=s.muted;
   await new Promise((resolve,reject)=>{
    const timer=setTimeout(()=>reject(Error("MediaSource timeout")),4000);
-   media.addEventListener("sourceopen",()=>{clearTimeout(timer);resolve()},{once:true})
+   const ready=()=>{clearTimeout(timer);resolve()};
+   s.abort.signal.addEventListener("abort",ready,{once:true});
+   media.addEventListener("sourceopen",ready,{once:true,signal:s.abort.signal})
   });
   if(!active(s))return;
-  const buffer=media.addSourceBuffer(mime),queue=[];
+  const buffer=media.addSourceBuffer(mime),queue=s.queue=[];
   // A frame-count interval can leave many seconds between keyframes on slides
   // and low-fps video. MSE eviction can remove frames up to the NEXT keyframe.
   const rec=s.rec=new MediaRecorder(s.stream,{mimeType:mime,videoBitsPerSecond:2800000,
@@ -767,7 +802,8 @@
    allowSystem(session,req).then(respond);return true
   }
   if(req.op==="save"){save().then(respond);return true}
-  respond(req.op==="on"?on(req):req.op==="off"?off(undefined,false,true):status())
+  if(req.op==="off"){Promise.resolve(off(undefined,false,true,true)).then(respond);return true}
+  respond(req.op==="on"?on(req):status())
  });
  document.addEventListener("visibilitychange",()=>{
   if(document.hidden&&session?.kind==="monitor")off(t("Computer audio stopped when you left this tab.","Sekmeden çıkınca bilgisayar sesi durduruldu."))

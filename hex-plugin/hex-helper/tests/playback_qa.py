@@ -103,9 +103,19 @@ def check(browser, url, long):
     page.goto(url + ("?long" if long else ""))
     page.wait_for_function("document.querySelector('video').readyState>=2")
     page.evaluate(PORT)
-    page.evaluate("""() => {window.rpc=async d=>[{
-        id:d.id,backend:"test",text:d.op==="pcm"?"Test":undefined
-    }]}""")
+    page.evaluate("""() => {
+      const capture=clip.captureStream.bind(clip);
+      clip.captureStream=()=>window.sourceStream=capture();
+      const original=AudioContext.prototype.createMediaStreamSource;
+      AudioContext.prototype.createMediaStreamSource=function(s){
+        window.captureContext=this;return original.call(this,s)
+      };
+      window.sent=[];
+      window.rpc=async d=>{
+        sent.push(d.op);
+        return [{id:d.id,backend:"test",text:d.op==="pcm"?"Test":undefined,closed:d.op==="close"}]
+      }
+    }""")
     page.add_script_tag(path=str(ROOT / "extension/appearance.js"))
     page.add_script_tag(path=str(ROOT / "extension/video.js"))
     page.mouse.click(100, 510)
@@ -152,8 +162,14 @@ def check(browser, url, long):
     assert abs(page.evaluate("r.currentTime") - at) < .05
     page.evaluate("clip.play()")
     page.wait_for_function("!r.paused")
-    page.evaluate("send('off')")
-    assert page.evaluate("!clip.muted && !statusNow().active")
+    page.evaluate("window.captured=sourceStream.getTracks()")
+    result = page.evaluate("send('off')")
+    assert not result["error"] and result["count"] > 0, result
+    assert page.evaluate("!clip.muted && !statusNow().active && !clip.paused")
+    assert page.evaluate("captured.length>0 && captured.every(t=>t.readyState==='ended')")
+    assert page.evaluate("captureContext.state==='closed' && !r.isConnected && !r.hasAttribute('src')")
+    page.wait_for_timeout(250)
+    assert page.evaluate("sent.at(-1)==='close' && sent.filter(x=>x==='close').length===1")
     page.evaluate("testAudio.close()")
     assert not errors, errors
     page.close()

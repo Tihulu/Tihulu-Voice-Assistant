@@ -21,7 +21,7 @@ SHIM = """() => {
  chrome.tabs={query:async()=>[{id:1}],sendMessage:async(id,data)=>new Promise(resolve=>
   listener(data,{id:"test",url:chrome.runtime.getURL("popup.html")},resolve))};
  chrome.scripting={executeScript:async()=>{}};
- window.HexTransport={probe:async()=>({info:{version:"0.8.0"},mode:"flatpak"})};
+ window.HexTransport={probe:async()=>({info:{version:"0.8.1"},mode:"flatpak"})};
  const track=clip.addTextTrack("subtitles","Türkçe","tr");
  track.mode="showing";track.addCue(new VTTCue(0,30,"Gece bizim."));
  window.track=track;

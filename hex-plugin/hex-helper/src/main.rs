@@ -71,6 +71,8 @@ enum Action {
     },
     #[command(hide = true)]
     Native,
+    #[command(hide = true)]
+    CaptionTranslator,
     Connections,
     Doctor,
     Devices,
@@ -464,6 +466,7 @@ fn main() -> Result<()> {
         Action::Watch { text } => return watch(text),
         Action::Compose(a) => return produce(*a),
         Action::Native => return browser::host(),
+        Action::CaptionTranslator => return subtitles::local_worker(),
         Action::Browsers => {
             println!("{}", browser::locations());
             return Ok(());

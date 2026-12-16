@@ -1,15 +1,19 @@
-# Hex Helper 0.8.0 for Pop!_OS
+# Hex Helper 0.8.1 for Pop!_OS
 
 Before upgrading, save your work and stop browser captions. The installer closes an idle older engine. It refuses to switch versions during an active or paused recording. The Rust edition reads existing notes and preferences from your user data directory. No change to your Hex shortcut, Jarvis assistant or OpenCode configuration is needed.
 
 The [portable guide](PORTABLE.md) covers Windows, macOS and GPU selection. This developer preview is distributed directly. The Linux package bundles Vulkan, CPU and a starter model.
+
+## Upgrading from 0.8.0
+
+Select **Stop captions** and then **Save** for each active tab that has text you want to keep. After upgrading, reload the add-on and refresh those tabs so the new shutdown code is active. The desktop service can remain available. On Brave Flatpak, `~/.local/bin/hex-helper status` should report `"captionSessions":0` once the last caption session on the desktop link closes. For GPU and shared server behavior, see [Stopping captions](README.md#stopping-captions).
 
 ## Install the Linux package
 
 After saving your work and stopping captions, run this from your download folder.
 
 ```bash
-bash Hex-Helper-0.8.0-Linux-x86_64.run
+bash Hex-Helper-0.8.1-Linux-x86_64.run
 ```
 
 The installer verifies the payload and installs in your user account. Use `--extract new-folder` to inspect the binaries, corresponding sources and notices first. The installer refreshes managed browser files. In Brave, reload Hex Helper at `brave://extensions` and refresh the video page. For the first install, load the unpacked add-on once as described below.
@@ -17,7 +21,7 @@ The installer verifies the payload and installs in your user account. Use `--ext
 ## One-line Linux install from GitHub
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Tihulu/Tihulu-Voice-Assistant/hex-helper-0.8.0/hex-plugin/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Tihulu/Tihulu-Voice-Assistant/hex-helper-0.8.1/hex-plugin/install.sh | bash
 ```
 
 This command uses the separate `hex-plugin` directory. No sudo is needed. It verifies the source manifest before building. On Linux x86_64 you need Bash, curl, a C compiler, tar, xz, sha256sum and internet access. This can take several minutes. The command keeps a bundled CPU runtime and starter model when upgrading. On a first install with CMake and C++ it also builds Whisper and fetches the verified starter model. When those tools are missing, use an existing local speech engine or the prebuilt package. Set `HEX_HELPER_BUILD_SPEECH=0` on the Bash side of the pipe to skip the optional build.
@@ -50,7 +54,7 @@ When `brave://version` shows `/app/brave/brave`, use the [Flatpak instructions](
 
 ## Update an existing Brave add-on
 
-1. At `brave://extensions` reload Hex Helper and refresh the video tab. Check the panel shows 0.8.0.
+1. At `brave://extensions` reload Hex Helper and refresh the video tab. Check the panel shows 0.8.1.
 2. Play the intended video, open the toolbar panel and choose **Spoken language → Auto-detect** or the known spoken language.
 3. For Turkish speech with `ggml-small.bin`, select **Media Center → Turkish**, choose **Compute → Automatic**, set **English** as the target and choose **Whisper → English**. Enable **Also show the original**. Try **10 sec → Start captions**. Use **Live** for immediate playback. If the browser requests a gesture, click **Start playback** on the video.
 4. For German as a second target choose **Media Center · Automatic** with a compatible text model such as an Argos EN → DE package. See [translation setup](README.md#turkish-speech-with-english-captions).

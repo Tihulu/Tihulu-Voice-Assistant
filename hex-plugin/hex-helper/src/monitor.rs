@@ -62,7 +62,7 @@ impl Monitor {
     pub fn millis(&self) -> i64 {
         self.start.elapsed().as_millis() as i64
     }
-    pub fn run(self, jobs: SyncSender<V>, out: Output) {
+    pub fn run(self, jobs: SyncSender<V>, out: Output) -> thread::JoinHandle<()> {
         thread::spawn(move || {
             let result = self.capture(jobs, &out);
             if !self.stop.swap(true, SeqCst) {
@@ -72,7 +72,7 @@ impl Monitor {
                     .unwrap_or_else(|| "Audio permission expired".into());
                 let _ = out.send(&json!({"error":reason}));
             }
-        });
+        })
     }
     fn capture(&self, jobs: SyncSender<V>, out: &Output) -> Result<()> {
         while let Some(epoch) = self.epoch() {
@@ -85,8 +85,7 @@ impl Monitor {
                 continue;
             }
             let mut child = Managed(
-                command
-                    .process_group(0)
+                owned_child(&mut command)
                     .stdin(Stdio::null())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::null())
@@ -130,6 +129,7 @@ impl Monitor {
                 thread::sleep(Duration::from_millis(50))
             }
             child.stop();
+            let _ = reader.join();
             if self.epoch() == Some(epoch) {
                 bail!("System audio disconnected. Check the output device.")
             }

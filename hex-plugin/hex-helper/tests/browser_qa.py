@@ -195,7 +195,7 @@ def alternatives(browser, url, errors):
                   callback({id:m.id,text:m.text,language:"en",translating:true});
                   setTimeout(()=>{callback({event:"translation",id:m.id,text:"Merhaba",target:"tr",engine:"argos"});
                        callback({event:"translation",id:m.id,done:true,missing:[]})},50)
-                } else setTimeout(()=>callback({id:m.id,backend:"Test"}),10)
+                } else setTimeout(()=>callback({id:m.id,backend:"Test",closed:m.op==="close"}),10)
               }}
           };
           window.request=(data,url=chrome.runtime.getURL("popup.html"))=>new Promise(resolve=>listener(
@@ -264,6 +264,7 @@ def alternatives(browser, url, errors):
     assert page.evaluate("statusNow().count===1")
     page.evaluate("""()=>{Object.defineProperty(document,'hidden',{value:true});
       document.dispatchEvent(new Event("visibilitychange"))}""")
+    page.wait_for_function("portCloses===1")
     assert page.evaluate("!statusNow().active && portCloses===1 && !captured && !calls.some(x=>x.op==='pcm')")
     assert not errors, errors
     page.close()

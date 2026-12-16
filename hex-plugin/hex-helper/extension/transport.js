@@ -21,12 +21,12 @@ globalThis.HexTransport=(()=>{
   const url="http://127.0.0.1:"+pair.port+"/browser/captions";
   async function send(data){
    const controller=new AbortController();
-   const timer=setTimeout(()=>controller.abort(),data.op==="hello"?5000:11000);
+   const timer=setTimeout(()=>controller.abort(),data.op==="hello"||data.op==="close"?5000:11000);
    try{
     const reply=await fetch(url,{
      method:"POST",cache:"no-store",redirect:"error",credentials:"omit",referrerPolicy:"no-referrer",
      headers:{"Content-Type":"application/json","Authorization":"Hex-Captions "+pair.key},
-     body:JSON.stringify(data),signal:controller.signal
+     body:JSON.stringify(data),signal:controller.signal,keepalive:data.op==="close"
     });
     if(reply.status===403)throw Error("DESKTOP_PAIR");
     const result=await reply.json();

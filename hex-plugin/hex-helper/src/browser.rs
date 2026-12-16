@@ -89,9 +89,51 @@ fn send(reply: &V) -> Result<()> {
     out.flush()?;
     Ok(())
 }
+// Keep reading native control messages during inference. A separate bounded
+// queue is used only for streaming ports, preserving the batch stdin protocol.
+struct Stream {
+    input: Option<std::sync::mpsc::SyncSender<V>>,
+    cancel: Arc<AtomicBool>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+impl Stream {
+    fn new(session: subtitles::Session) -> Self {
+        let (input, jobs) = std::sync::mpsc::sync_channel::<V>(4);
+        let cancel = session.cancellation();
+        let stop = cancel.clone();
+        let worker = thread::spawn(move || {
+            let mut decoder = Some(session);
+            while let Ok(msg) = jobs.recv() {
+                if stop.load(SeqCst) {
+                    break;
+                }
+                let mut reply = handle(&msg, &mut decoder, &Output::Native)
+                    .unwrap_or_else(|e| json!({"error":plain(&e.to_string(),350)}));
+                reply["id"] = json!(msg.n("id"));
+                if stop.load(SeqCst) || send(&reply).is_err() {
+                    break;
+                }
+                if decoder.as_mut().unwrap().enqueue(&reply).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { input: Some(input), cancel, worker: Some(worker) }
+    }
+}
+impl Drop for Stream {
+    fn drop(&mut self) {
+        self.cancel.store(true, SeqCst);
+        self.input.take();
+        if let Some(task) = self.worker.take() {
+            let _ = task.join();
+        }
+    }
+}
 pub fn host() -> Result<()> {
     let mut input = io::stdin().lock();
     let mut decoder = None;
+    let mut stream: Option<Stream> = None;
     loop {
         let mut length = [0; 4];
         match input.read_exact(&mut length) {
@@ -103,9 +145,23 @@ pub fn host() -> Result<()> {
         let mut bytes = vec![0; n];
         input.read_exact(&mut bytes)?;
         let v: V = serde_json::from_slice(&bytes)?;
+        if matches!(v.s("op"), "close" | "start") {
+            stream.take();
+        } else if let Some(s) = &stream {
+            if matches!(v.s("op"), "pcm" | "cue") {
+                let id = v.n("id");
+                if s.input.as_ref().unwrap().try_send(v).is_err() {
+                    send(&json!({"id":id,"error":"Speech engine queue is full or closed"}))?;
+                }
+                continue;
+            }
+        }
         let mut reply = handle(&v, &mut decoder, &Output::Native)
             .unwrap_or_else(|e| json!({"error":plain(&e.to_string(),350)}));
         reply["id"] = json!(v.n("id"));
+        if v.s("op") == "start" && v.yes("realtime") && reply["error"].is_null() {
+            stream = decoder.take().map(Stream::new);
+        }
         send(&reply)?;
         if let Some(session) = &mut decoder {
             session.enqueue(&reply)?
