@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Per-tab speech and translation. Accept bounded PCM or player-exposed cue text.
 //! No URLs, credentials or model paths are accepted from the extension.
-use crate::{common::*, media, store};
+use crate::{common::*, market, media, store};
 use std::sync::mpsc;
 
 pub const SOURCES: &str = "en tr de fr es it nl pl pt ru uk ar ja ko zh hi sv da fi el cs ro hu sk bg hr sr ca he id vi th ms ta no ur lt la mi ml cy te fa lv bn az sl kn et mk br eu is hy ne mn bs kk sq sw gl mr pa si km sn yo so af oc ka be tg sd gu am yi lo uz fo ht ps tk nn mt sa lb my bo tl mg as tt haw ln ha ba jw su yue";
@@ -99,47 +99,52 @@ impl Profile {
 struct Assets {
     package: Option<PathBuf>,
     profiles: Vec<Profile>,
+    standalone: market::Pairs,
 }
 impl Assets {
-    fn scan(dir: &Path) -> Self {
-        let mut profiles = vec![Profile::scan(media::root(), dir.to_owned())];
-        let preview = home().join(".local/opt/tihulu-media-stable/preview-home");
-        if preview.is_dir() && media::root() == home() && !preview.is_symlink() {
-            let cfg = read_json(&preview.join(".config/tihulu-tv-center/ai-settings.json"))
-                .unwrap_or_default();
-            let path = cfg
-                .req("model_dir")
-                .ok()
-                .map(|s| PathBuf::from(s.replacen("~/", &format!("{}/", preview.display()), 1)))
-                .filter(|p| p.is_absolute())
-                .unwrap_or_else(|| preview.join(".local/share/tihulu-tv-center"));
-            profiles.push(Profile::scan(preview, path));
-        }
+    fn scan(_dir: &Path) -> Self {
+        let profiles = media::profiles()
+            .into_iter()
+            .map(|(h, cfg)| Profile::scan(h, PathBuf::from(cfg.s("model_dir"))))
+            .collect();
         Self {
             package: media::translation_package(),
             profiles,
+            standalone: if market::python().is_some() {
+                market::pairs()
+            } else {
+                Default::default()
+            },
         }
     }
     fn profile(&self, kind: &str, from: &str, to: &str) -> Option<usize> {
-        self.package.as_ref()?;
-        self.profiles.iter().position(|p| p.matches(kind, from, to))
+        if self.package.is_some() {
+            if let Some(idx) = self.profiles.iter().position(|p| p.matches(kind, from, to)) {
+                return Some(idx);
+            }
+        }
+        (kind == "argos" && market::pair_matches(&self.standalone, from, to))
+            .then_some(self.profiles.len())
     }
 }
 pub fn installed(dir: &Path) -> V {
     let assets = Assets::scan(dir);
     let package = assets.package.is_some();
     let runtime = assets.profiles.iter().any(|p| p.ready);
+    let stand = !assets.standalone.is_empty();
     let mut pairs: Vec<_> = assets
         .profiles
         .iter()
+        .filter(|_| package)
         .flat_map(|p| p.pairs.iter())
+        .chain(assets.standalone.keys())
         .collect();
     pairs.sort();
     pairs.dedup();
     let nllb = assets.profiles.iter().any(|p| p.nllb);
     let madlad = assets.profiles.iter().any(|p| p.madlad);
-    json!({"worker":package&&runtime,"package":package,"runtime":runtime,
-        "argos":package&&!pairs.is_empty(),"pairs":pairs,"nllb":package&&nllb,"madlad":package&&madlad})
+    json!({"worker":stand||package&&runtime,"package":package,"runtime":runtime||stand,"standalone":stand,
+        "argos":!pairs.is_empty(),"pairs":pairs,"nllb":package&&nllb,"madlad":package&&madlad})
 }
 
 pub fn capabilities(cfg: &V) -> V {
@@ -148,9 +153,17 @@ pub fn capabilities(cfg: &V) -> V {
     let mut prefer = cfg.clone();
     prefer["preferEnglish"] = json!(true);
     prefer["compute"] = json!("auto");
+    if !cfg.s("englishModel").is_empty() {
+        prefer["mediaModel"] = cfg["englishModel"].clone();
+    }
     let english = media::selected_model(&prefer, &inv).is_some_and(|m| m.yes("english"));
     inv["translation"]["whisperEnglish"] = json!(english);
-    json!({"version":VERSION,"speech":cfg["speech"],"language":cfg["language"],"compute":cfg["compute"],"hex":media::hex().is_some(),
+    let models:Vec<_>=inv["models"].rows().iter().take(128).map(|m|json!({
+        "name":plain(m.s("name"),120),"key":m["key"],"cpu":m["cpu"],"gpu":m["gpu"],"english":m["english"]
+    })).collect();
+    json!({"models":models,"modelKey":media::model_key(cfg.s("mediaModel")),
+      "englishKey":media::model_key(cfg.s("englishModel")),"captionTranslator":cfg.s("captionTranslator"),
+      "version":VERSION,"speech":cfg["speech"],"language":cfg["language"],"compute":cfg["compute"],"hex":media::hex().is_some(),
       "media":inv["models"].rows().iter().any(|m|m.yes("cpu")||m.yes("gpu")),
       "translation":inv["translation"],"accelerators":inv["accelerators"],"cpu":inv["whisperCPU"],"cudaWorker":inv["cudaWorker"],"localModel":cfg.req("model").is_ok(),"sources":SOURCES,"targets":TARGETS})
 }
@@ -231,7 +244,37 @@ impl Session {
             );
             targets.push(s.to_string())
         }
-        let service = v.req("translator").unwrap_or("offline");
+        let service = match v.req("translator").unwrap_or("offline") {
+            "desktop" => cfg.s("captionTranslator"),
+            value => value,
+        }
+        .to_owned();
+        let service = service.as_str();
+        // Browser ports can refer only to entries in this installation's inventory.
+        // Never allow a page to specify an arbitrary path or a command.
+        if !v.s("modelKey").is_empty() || !v.s("englishKey").is_empty() {
+            let inv = media::inventory();
+            for (key, field) in [("modelKey", "mediaModel"), ("englishKey", "englishModel")] {
+                match v.s(key) {
+                    "" => (),
+                    "auto" => cfg[field] = json!(""),
+                    id => {
+                        let m = inv["models"]
+                            .rows()
+                            .iter()
+                            .find(|m| m["key"] == id)
+                            .context(
+                                "Model no longer available. Retry the connection or use Auto.",
+                            )?;
+                        ensure!(
+                            key != "englishKey" || m.yes("english"),
+                            "Choose multilingual Whisper"
+                        );
+                        cfg[field] = m["id"].clone();
+                    }
+                }
+            }
+        }
         ensure!(
             matches!(
                 service,
@@ -253,6 +296,29 @@ impl Session {
         }
         let strict_device =
             matches!(cfg.s("compute"), "gpu" | "cpu") && matches!(v.s("speech"), "smart" | "media");
+        let has_english = targets.iter().any(|t| t == "en");
+        let text_ready = if service == "offline" && has_english {
+            let assets = Assets::scan(Path::new(""));
+            ["argos", "madlad", "nllb"]
+                .iter()
+                .any(|kind| assets.profile(kind, &source, "en").is_some())
+        } else {
+            false
+        };
+        if text_ready {
+            cfg["preferEnglish"] = json!(false)
+        }
+        // A single multilingual Whisper pass can return English directly.
+        // This avoids transcribing and translating every window concurrently.
+        let direct = v["keep"] == false
+            && has_english
+            && targets.len() == 1
+            && source != "en"
+            && (service == "whisper" || service == "offline" && !text_ready);
+        cfg["directEnglish"] = json!(direct);
+        if direct && !cfg.s("englishModel").is_empty() {
+            cfg["mediaModel"] = cfg["englishModel"].clone()
+        }
         let smart = match v.s("speech") {
             "" | "desktop" => false,
             "smart" => true,
@@ -269,7 +335,7 @@ impl Session {
             Some(if smart {
                 cfg["speech"] = json!("media");
                 media::Decoder::new(&cfg).or_else(|e| {
-                    if strict_device {
+                    if strict_device || !cfg.s("mediaModel").is_empty() {
                         return Err(e);
                     }
                     cfg["speech"] = json!("hex");
@@ -280,6 +346,7 @@ impl Session {
             })
         };
         let fallback = if !tracks
+            && cfg.s("mediaModel").is_empty()
             && smart
             && !strict_device
             && cfg["speech"] == "media"
@@ -298,18 +365,36 @@ impl Session {
         if !targets.is_empty() {
             let inv = media::inventory();
             let assets = Assets::scan(Path::new(inv.req("root")?));
-            let english = decoder
-                .as_ref()
-                .and_then(|d| d.english_pass())
-                .filter(|_| {
-                    (service == "offline" || service == "whisper")
-                        && targets.iter().any(|to| {
-                            to == "en"
-                                || (service == "offline"
-                                    && assets.profile("argos", "en", to).is_some())
-                        })
-                })
-                .cloned();
+            let need_audio = !tracks
+                && (service == "offline" || service == "whisper")
+                && targets.iter().any(|to| {
+                    to == "en"
+                        || service == "offline" && assets.profile("argos", "en", to).is_some()
+                });
+            let mut english = if need_audio {
+                decoder.as_ref().and_then(|d| d.english_pass()).cloned()
+            } else {
+                None
+            };
+            if need_audio
+                && (cfg.req("englishModel").is_ok()
+                    || english.is_none() && cfg["speech"] == "media")
+            {
+                let mut english_cfg = cfg.clone();
+                english_cfg["speech"] = json!("media");
+                english_cfg["mediaModel"] = cfg["englishModel"].clone();
+                english_cfg["preferEnglish"] = json!(true);
+                let candidate = media::Decoder::new(&english_cfg)
+                    .ok()
+                    .and_then(|d| d.english_pass().cloned());
+                if !cfg.s("englishModel").is_empty() {
+                    ensure!(
+                        candidate.is_some(),
+                        "Selected English translation model is unavailable"
+                    );
+                }
+                english = candidate;
+            }
             audio_enabled = english.is_some();
             let mut engine = Translator {
                 out: out.clone(),
@@ -388,18 +473,28 @@ impl Session {
                     return Err(e);
                 };
                 *decoder = media::Decoder::new(&cfg)?;
-                decoder.decode_with_cancel(pcm, Some(&self.cancel)).with_context(|| {
-                    format!(
-                        "Media Center failed ({}), Hex failed too",
-                        plain(&e.to_string(), 140)
-                    )
-                })?
+                decoder
+                    .decode_with_cancel(pcm, Some(&self.cancel))
+                    .with_context(|| {
+                        format!(
+                            "Media Center failed ({}), Hex failed too",
+                            plain(&e.to_string(), 140)
+                        )
+                    })?
             }
         };
         ensure!(!self.cancel.load(SeqCst), "Session stopped");
         let text = plain(&decoded, 1200);
         let mut lang = self.source.clone();
-        if lang.is_empty() && !text.is_empty() {
+        if decoder.direct_english && lang.is_empty() {
+            // The output text is English and cannot identify the original speech.
+            lang = decoder
+                .detected
+                .as_deref()
+                .filter(|v| has(SOURCES, v))
+                .unwrap_or_default()
+                .into();
+        } else if lang.is_empty() && !text.is_empty() {
             self.history.push(' ');
             self.history.push_str(&text);
             if self.history.len() > 1400 {
@@ -422,14 +517,20 @@ impl Session {
                 .unwrap_or_default()
                 .into();
         }
+        if decoder.direct_english {
+            return Ok(
+                json!({"text":text,"backend":decoder.name,"language":"en","spokenLanguage":lang,
+                   "timing":decoder.timing,"directEnglish":true,"translating":false,"unknown":false}),
+            );
+        }
         let translate = !text.is_empty() && self.targets.iter().any(|l| *l != lang);
         // The channel is bounded. Never serialize audio in a reply or archive.
-        if translate && self.audio_enabled && lang != "en" && decoder.english_pass().is_some() {
+        if translate && self.audio_enabled && lang != "en" {
             self.pending_audio = Some(pcm.to_vec());
         }
         let unknown = translate && lang.is_empty() && self.pending_audio.is_none();
         Ok(
-            json!({"text":text,"backend":decoder.name,"language":lang,"translating":translate&&!unknown,"unknown":unknown}),
+            json!({"text":text,"backend":decoder.name,"language":lang,"timing":decoder.timing,"translating":translate&&!unknown,"unknown":unknown}),
         )
     }
     pub fn enqueue(&mut self, reply: &V) -> Result<()> {
@@ -585,10 +686,15 @@ impl Translator {
         let request = json!({"port":port(&self.cfg)?, "model":self.cfg.req("model")?,
                              "text":job.text,"source":job.lang,"target":to});
         if self.local_client.is_none() {
-            let client = LineWorker::spawn(Command::new(env::current_exe()?).arg("caption-translator"))?;
+            let client =
+                LineWorker::spawn(Command::new(env::current_exe()?).arg("caption-translator"))?;
             self.local_client = Some(client);
         }
-        let reply = self.local_client.as_mut().unwrap().request(request, Some(&self.cancel), 10);
+        let reply = self
+            .local_client
+            .as_mut()
+            .unwrap()
+            .request(request, Some(&self.cancel), 10);
         if reply.is_err() {
             self.local_client.take();
         }
@@ -607,12 +713,16 @@ impl Translator {
         }
         let key = (kind, idx);
         if let std::collections::hash_map::Entry::Vacant(slot) = self.workers.entry(key) {
-            let worker = Worker::start(
-                kind,
-                self.assets.package.as_deref()?,
-                &self.assets.profiles[idx],
-            )
-            .ok()?;
+            let worker = if idx == self.assets.profiles.len() {
+                Worker(market::worker(&self.assets.standalone).ok()?)
+            } else {
+                Worker::start(
+                    kind,
+                    self.assets.package.as_deref()?,
+                    &self.assets.profiles[idx],
+                )
+                .ok()?
+            };
             slot.insert(worker);
         }
         match self
@@ -673,7 +783,12 @@ impl Worker {
             command.env("ARGOS_PACKAGES_DIR", &profile.argos);
         }
         command
-            .args(["-u", "-m", "tv_center.translation_worker", &format!("--serve-{kind}")])
+            .args([
+                "-u",
+                "-m",
+                "tv_center.translation_worker",
+                &format!("--serve-{kind}"),
+            ])
             .current_dir(package)
             .env("HOME", &profile.home)
             .env("PYTHONPATH", package)

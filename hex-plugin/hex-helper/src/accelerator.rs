@@ -21,6 +21,9 @@ pub fn model_dirs() -> Vec<PathBuf> {
             ".local/opt/tihulu-media-stable/preview-home/.local/share/tihulu-tv-center/models",
         ),
     ];
+    if data().join("current/.hex-helper").is_file() {
+        dirs.push(data().join("current/models"));
+    }
     if let Some(bin) = installed_root() {
         dirs.push(bin.join("models"));
     }
@@ -69,16 +72,19 @@ pub fn candidates() -> Vec<Candidate> {
             });
         }
     };
-    let mc = crate::media::runtime().join("whisper-runtime");
-    let preview = home().join(
-        ".local/opt/tihulu-media-stable/preview-home/.local/share/tihulu-tv-center/whisper-runtime",
-    );
-    let runtimes = [mc, preview];
+    let runtimes: Vec<_> = crate::media::profiles()
+        .into_iter()
+        .map(|(h, _)| h.join(".local/share/tihulu-tv-center/whisper-runtime"))
+        .collect();
     let mut bundles = vec![data().join("runtimes")];
     if let Some(bin) = installed_root() {
         bundles.insert(0, bin.join("runtimes"));
     }
     let mut generic = vec![];
+    // A native host or desktop launcher may not inherit the user's shell PATH.
+    for bin in [home().join(".local/bin"), PathBuf::from("/usr/local/bin")] {
+        generic.push(bin.join("whisper-cli"));
+    }
     let mut cpu = vec![];
     for (name, kind) in [
         ("metal", "Metal"),
@@ -95,14 +101,27 @@ pub fn candidates() -> Vec<Candidate> {
         add(explicit(&format!("HEX_HELPER_WHISPER_{var}")), kind, false);
         add(explicit(&format!("TIHULU_WHISPER_{var}_CLI")), kind, false);
         for root in &runtimes {
+            for sub in [
+                format!("build-{name}/bin"),
+                format!("build-{name}/bin/Release"),
+                format!("build-{name}/examples/cli"),
+            ] {
+                add(Some(root.join(sub).join("whisper-cli")), kind, false);
+            }
             add(
-                Some(root.join(format!("build-{name}/bin/whisper-cli"))),
+                Some(root.join(format!("bin/whisper-cli-{name}"))),
                 kind,
                 false,
             );
         }
         let file = format!("whisper-cli-{name}");
         add(exe(&file), kind, false);
+        add(Some(home().join(".local/bin").join(&file)), kind, false);
+        add(
+            Some(PathBuf::from("/usr/local/bin").join(&file)),
+            kind,
+            false,
+        );
         for root in &bundles {
             if kind != "Vulkan" || bundled_vulkan_compatible(root) {
                 add(Some(root.join(&file)), kind, false);
@@ -140,6 +159,7 @@ pub fn candidates() -> Vec<Candidate> {
     for p in &generic {
         add(Some(p.clone()), "Auto", false);
     }
+    add(exe("whisper-cli-cpu"), "CPU", true);
     for p in cpu.into_iter().chain(generic) {
         add(Some(p), "CPU", true);
     }
@@ -154,6 +174,13 @@ pub fn candidates() -> Vec<Candidate> {
         })
         .collect::<Vec<_>>();
     out.extend(extra);
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|c| {
+        seen.insert((
+            c.path.canonicalize().unwrap_or_else(|_| c.path.clone()),
+            c.force_cpu,
+        ))
+    });
     out
 }
 pub fn device(log: &str) -> Option<&'static str> {
@@ -173,7 +200,11 @@ pub fn device(log: &str) -> Option<&'static str> {
         return None;
     }
     for line in lower.lines() {
-        let Some((_, tail)) = line.split_once("whisper_backend_init_gpu: using ") else {
+        let Some((_, tail)) = line
+            .split_once("whisper_backend_init_gpu: using ")
+            .or_else(|| line.split_once("whisper_backend_init: using "))
+            .or_else(|| line.split_once("whisper_backend_init_gpu: selected "))
+        else {
             continue;
         };
         if !tail.contains(" backend") {

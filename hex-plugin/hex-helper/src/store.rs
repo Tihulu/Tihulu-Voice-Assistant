@@ -54,7 +54,7 @@ pub fn rows(c: &Connection, sql: &str, p: impl rusqlite::Params) -> Result<Vec<V
 }
 pub fn prefs(changes: &V, save: bool) -> Result<V> {
     let mut cfg = json!({"folder":home().join("Hex-Notlar"),"title":"","fmt":"txt","timestamps":true,"device":"","mode":"auto","language":"","stt":"","port":1337,"model":"","ui":"en","documentLanguage":"en","liveLanguage":"en",
- "input":"mic","monitor":"","speech":"hex","chunk":4,"delay":0,"mediaModel":"","compute":"auto","captionStyle":{}});
+ "input":"mic","monitor":"","speech":"hex","chunk":4,"delay":0,"mediaModel":"","englishModel":"","captionTranslator":"offline","compute":"auto","captionStyle":{}});
     if crate::media::hex().is_none() && !crate::media::api().is_file() {
         cfg["speech"] = json!("media");
     }
@@ -91,6 +91,10 @@ pub fn prefs(changes: &V, save: bool) -> Result<V> {
     ensure!(
         matches!(cfg.s("input"), "mic" | "system" | "mix")
             && matches!(cfg.s("speech"), "hex" | "media")
+            && matches!(
+                cfg.s("captionTranslator"),
+                "offline" | "whisper" | "argos" | "nllb" | "madlad" | "local"
+            )
             && matches!(cfg.s("compute"), "auto" | "cpu" | "gpu")
             && (1..=12).contains(&cfg.n("chunk"))
             && (0..=30).contains(&cfg.n("delay")),
@@ -110,6 +114,31 @@ pub fn prefs(changes: &V, save: bool) -> Result<V> {
             || (cfg.s("stt").is_empty() && cfg.s("language").is_empty()),
         "Choose language in Hex, or use automatic mode."
     );
+    // 0.8.x exposed canonical version directories as model IDs. An upgrade
+    // preserves bundled weights under current/ so future selections stay valid.
+    for field in ["mediaModel", "englishModel"] {
+        let old = Path::new(cfg.s(field));
+        if let Ok(rel) = old.strip_prefix(data().join("versions")) {
+            let mut pieces = rel.components();
+            if let Some(std::path::Component::Normal(version)) = pieces.next() {
+                let tail = pieces.as_path();
+                let selected = data().join("current").join(tail);
+                if tail.starts_with("models")
+                    && tail
+                        .components()
+                        .all(|c| matches!(c, std::path::Component::Normal(_)))
+                    && data()
+                        .join("versions")
+                        .join(version)
+                        .join(".hex-helper")
+                        .is_file()
+                    && selected.is_file()
+                {
+                    cfg[field] = json!(selected);
+                }
+            }
+        }
+    }
     cfg["title"] = json!(plain(cfg.s("title"), 90));
     if save {
         for (k, v) in cfg.as_object().unwrap() {

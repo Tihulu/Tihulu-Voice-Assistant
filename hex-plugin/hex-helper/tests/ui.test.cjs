@@ -77,6 +77,7 @@ const evaluate=s=>vm.runInContext(s,context);
  evaluate(source("create.js"));
  evaluate(source("../extension/appearance.js"));
  evaluate(source("studio.js"));
+ evaluate(source("market.js"));
  await evaluate(source("app.js").replace(/init\(\)\.catch.*$/m,"init()"));
  assert.equal(fields.stage.textContent,"New session");
  assert(!requests.includes("start"));

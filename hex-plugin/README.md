@@ -1,16 +1,28 @@
-# Hex Helper 0.8.1
+# Hex Helper 0.9.0
 
-A standalone build of the caption extension and its local Rust companion. This directory has its own installer, source, tests and license. Use this folder for the 0.8.1 version.
+A standalone build of the caption extension and its local Rust companion. This directory has its own installer, source, tests and license. Use this folder for the 0.9.0 version.
 
 ## Linux x86_64 · Tek komutla kurulum
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Tihulu/Tihulu-Voice-Assistant/hex-helper-0.8.1/hex-plugin/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Tihulu/Tihulu-Voice-Assistant/hex-helper-0.9.0/hex-plugin/install.sh | bash
 ```
 
 Önce açık kaydı bitir, altyazıları kaydet ve durdur. Betik kodu doğrular ve kullanıcı hesabında derler. Sistem paketlerini değiştirmez. Bash, curl, tar, xz, sha256sum ve C derleyicisi gerekir. Mevcut ses modeli korunur. CMake ve C++ varsa ilk kurulumda Whisper ve küçük bir model de hazırlanır. Kurulumdan sonra `brave://extensions` üzerinden Hex Helper’ı yeniden yükle ve video sekmesini yenile. İlk kurulumda geliştirici modunu açıp paketlenmemiş eklenti klasörünü seç.
 
 **Aa Görünüm** ile yazı tipini, puntoyu, kalınlığı, gölgeyi veya konturu, renkleri, yazı ve arka plan opaklığını ve videodaki konumu ayarla. Masaüstünde **Aa · Altyazı görünümü** veya yüzen pencerede **Aa** düğmesini kullan. Kısa ağ kesintilerinde daha fazla tampon için **10 sn** seçeneğini dene.
+
+## Türkçe videoda yalnız İngilizce altyazı
+
+Hedef dillerin yanındaki **EN** düğmesini seç. Üstteki EN / TR düğmeleri panel dilini değiştirir. Konuşma dili için **Türkçe**, çeviri için **Whisper → İngilizce** ve oynatma için **10 sn** ile başla. Çok dilli Whisper doğrudan İngilizce üretir. İki dili birlikte görmek istediğinde **Özgün metni de göster** seçeneğini aç. Önceki sürümden geçişte bu seçenek bir kez kapatılır.
+
+**AI · Senk.** panelindeki **Rahat** seçeneği uzun cümlelere daha fazla okuma süresi tanır. Ses önce geliyorsa kaydırıcıyı **Daha erken** yönüne al. Gecikmeli oynatmada ±3 saniye ayar yapılabilir. Canlı tanımada sonuç gelmeden altyazı gösterilemez. Oynatıcının hazır altyazıları kendi zamanlarını izler.
+
+## AI Market ve GPU
+
+Masaüstü Hex Helper içinde **AI Market** ekranından kurulu konuşma ve çeviri modellerini kontrol et. Media Center isteğe bağlıdır. Hex Helper, uyumlu modelleri mevcut yerinden kullanır. Farklı bir klasör için motoru başlatırken `HEX_HELPER_MODELS` değişkenine mutlak yolu ver. **Model ekle** ile Whisper veya Argos dil çiftlerini seçebilirsin. Bağımsız Argos, Python ortamını ilk etkinleştirmede hazırlar ve CPU’da çalışır.
+
+**GPU ve motor** ekranında önce donanımı ve motorları kontrol et, ardından **GPU’yu dene** ile seçili konuşma modelini test et. Linux x86_64 üzerinde **Derle** seçeneği kurulu CUDA araçlarını ve ardından Vulkan’ı dener. Sürücü kurulumu yapmaz. **Sadece GPU** modunda doğrulanamayan hızlandırma hata olarak görünür. **Otomatik** modda işlemciye geçilebilir.
 
 ## Altyazıyı durdurma
 

@@ -21,7 +21,7 @@ SHIM = """() => {
  chrome.tabs={query:async()=>[{id:1}],sendMessage:async(id,data)=>new Promise(resolve=>
   listener(data,{id:"test",url:chrome.runtime.getURL("popup.html")},resolve))};
  chrome.scripting={executeScript:async()=>{}};
- window.HexTransport={probe:async()=>({info:{version:"0.8.1"},mode:"flatpak"})};
+ window.HexTransport={probe:async()=>({info:{version:"0.9.0"},mode:"flatpak"})};
  const track=clip.addTextTrack("subtitles","Türkçe","tr");
  track.mode="showing";track.addCue(new VTTCue(0,30,"Gece bizim."));
  window.track=track;
@@ -36,7 +36,7 @@ SHIM = """() => {
 
 def shot(page, name, popup=False):
     if folder := os.environ.get("HEX_QA_IMAGES"):
-        clip = {"x": 0, "y": 0, "width": 368, "height": 600} if popup else None
+        clip = {"x": 0, "y": 0, "width": 384, "height": 600} if popup else None
         page.screenshot(path=str(Path(folder) / (name + ".png")), clip=clip)
 
 
@@ -78,12 +78,26 @@ def popup(browser, url, errors):
             assert page.locator(".hh-sample").inner_text() == "The night is ours."
             break
         page.click("#tr")
+        page.click("#englishOnly")
+        assert not page.is_checked("#keep")
+        page.check("#keep")
+        page.click("#englishOnly")
+        assert not page.is_checked("#keep")
         shot(page, "main", True)
+        page.click("#original")
         page.select_option("#input", "tracks")
         page.evaluate("clip.play()")
         page.click("#toggle")
         page.wait_for_function("statusNow().active && root.textContent.includes('Gece bizim.')")
         before = page.evaluate("[statusNow().sessionKey,clip.currentTime]")
+        page.click("#tools")
+        page.select_option("#pace", "relaxed")
+        page.evaluate("()=>{const f=document.querySelector('#offset');f.value='400';f.dispatchEvent(new Event('input'))}")
+        page.wait_for_function("statusNow().options.syncMs===400 && statusNow().options.reading==='relaxed'")
+        assert page.evaluate("statusNow().sessionKey")==before[0]
+        shot(page,"timing",True)
+        page.click("#timingReset")
+        page.click("#tools")
         page.click("#look")
         assert page.locator(".hh-sample").inner_text() == "Gece bizim."
         assert page.locator("[data-hh=size]").is_enabled()
@@ -148,6 +162,21 @@ def desktop(browser, directory, errors):
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(url, wait_until="domcontentloaded")
         wait_desktop(page)
+        page.locator("#market").evaluate("b=>b.click()")
+        page.wait_for_selector(".aiMarket .marketGrid")
+        assert page.locator(".marketGrid select").count()==4
+        shot(page,"market")
+        page.locator(".marketTabs button").nth(1).click()
+        assert page.locator(".modelRow").count()==7
+        shot(page,"catalog")
+        page.locator(".marketTabs button").nth(2).click()
+        shot(page,"gpu")
+        page.locator(".marketTabs button").first.click()
+        page.locator(".marketGrid select").nth(2).select_option("whisper")
+        page.locator(".aiMarket .primary").click()
+        page.wait_for_selector(".marketNotice:not([hidden])")
+        assert page.evaluate("cfg.captionTranslator==='whisper'")
+        page.evaluate("closeDialog()")
         page.locator("#captionStyle").evaluate("b=>b.click()")
         set_value(page, "size", 22)
         set_value(page, "color", "#abcdee")

@@ -343,11 +343,42 @@ class Suite(unittest.TestCase):
         self.api("stop")
         self.await_state("done")
 
+    def test_bundled_model_is_not_a_prior_install(self):
+        import hashlib
+        package=self.root/"package"
+        package.mkdir()
+        for item in ["install.sh","README.md","PORTABLE.md"]:
+            shutil.copyfile(ROOT/item,package/item)
+        for folder in ["ui","extension"]:
+            shutil.copytree(ROOT/folder,package/folder)
+        pre=package/"prebuilt"
+        (pre/"models").mkdir(parents=True)
+        (pre/"runtimes").mkdir()
+        binary=pre/"hex-helper"
+        shutil.copy2(self.cli[0],binary)
+        tiny=pre/"models/ggml-tiny-q5_1.bin"
+        tiny.write_bytes(b"lmgg"+bytes(1048576))
+        (pre/"checksums").write_text("".join(
+            hashlib.sha256(f.read_bytes()).hexdigest()+"  "+str(f.relative_to(package))+"\n"
+            for f in [binary,tiny]))
+        env=dict(self.env)
+        env.pop("HEX_HELPER_BINARY")
+        def install():
+            sp.run(["bash",str(package/"install.sh")],check=True,env=env,stdout=sp.DEVNULL)
+        install()
+        copy=self.root/"data/jarvis/hex-helper/current/models"/tiny.name
+        self.assertEqual(copy.read_bytes(),tiny.read_bytes())
+        inode=copy.stat().st_ino
+        self.api("preferences",settings={"mediaModel":str(copy.resolve())})
+        install()
+        self.assertEqual(copy.stat().st_ino,inode)
+        self.assertEqual(self.api("setup")["settings"]["mediaModel"],str(copy))
+
     def test_installer(self):
         for _ in range(2):
             sp.run(["bash",str(ROOT/"install.sh")],check=True,env=self.env,stdout=sp.DEVNULL)
         app=self.root/".local/bin/hex-helper"
-        self.assertEqual(sp.check_output([str(app),"--version"],env=self.env,text=True).strip(),"0.8.1")
+        self.assertEqual(sp.check_output([str(app),"--version"],env=self.env,text=True).strip(),"0.9.0")
         desktop=self.root/"data/applications/io.github.Tihulu.HexHelper.desktop"
         self.assertIn(str(app),desktop.read_text())
         self.assertTrue((self.root/"data/jarvis/hex-helper/current/hex-helper").is_file())
@@ -618,7 +649,7 @@ class Suite(unittest.TestCase):
         pcm=base64.b64encode(b"\x20\x10"*3200).decode()
         hello,bad,small,voice,done=self.native(dict(op="hello"),dict(op="list"),dict(op="pcm",data="AQ=="),
             dict(op="pcm",data=pcm),dict(op="close"))
-        self.assertEqual(hello["version"],"0.8.1")
+        self.assertEqual(hello["version"],"0.9.0")
         self.assertNotIn("token",hello)
         self.assertIn("error",bad)
         self.assertIn("error",small)
@@ -824,6 +855,92 @@ for line in sys.stdin:
             info,=self.native(dict(op="hello"))
             self.assertFalse(info["translation"]["whisperEnglish"])
         self.assertFalse((self.root/"calls").exists())
+
+    def test_market_preview_inventory_and_single_pass(self):
+        import base64
+        preview=self.root/".local/opt/tihulu-media-stable/preview-home"
+        config=preview/".config/tihulu-tv-center"
+        config.mkdir(parents=True)
+        (config/"ai-settings.json").write_text(json.dumps({"model_dir":"~/models"}))
+        models=preview/"models"
+        models.mkdir()
+        model=models/"ggml-small.bin"
+        model.write_bytes(b"lmgg"+bytes(1048576))
+        link=models/"ggml-duplicate.bin"
+        link.symlink_to(model)
+        cli=self.root/"whisper-cli-cpu"
+        cli.write_text("""#!/usr/bin/env python3
+from pathlib import Path
+import sys
+a=sys.argv
+assert "--translate" in a and "-ng" in a and a[a.index("-m")+1].endswith(".bin")
+assert "-nt" not in a and "-ojf" in a and a[a.index("-ac")+1]=="320"
+if (Path.home()/"calls").exists():
+ Path(a[a.index("-of")+1]+".json").write_text('{"transcription":[{"tokens":[{"text":"[_BEG_]","offsets":{"from":0,"to":0}},{"text":" Good","offsets":{"from":490,"to":730}},{"text":" morning","offsets":{"from":730,"to":1450}}]}]}')
+with (Path.home()/"calls").open("a") as out: print("english",file=out)
+Path(a[a.index("-of")+1]+".txt").write_text("Good morning")
+""")
+        cli.chmod(0o700)
+        local=self.api("media")["media"]
+        self.assertEqual(len(local["models"]),1)
+        self.assertEqual(local["models"][0]["name"],"ggml-small.bin")
+        self.assertTrue(self.api("market-install",id="small")["reused"])
+        self.api("market-install",400,id="../not-a-model")
+        self.api("preferences",settings={"captionTranslator":"whisper","englishModel":str(model)})
+        self.api("preferences",400,settings={"captionTranslator":"arbitrary"})
+        pcm=base64.b64encode(bytes(16000)+b"\x20\x10"*16000+bytes(16000)).decode()
+        with self.live_native() as (write,read):
+            write(op="hello",id=0)
+            hello=read()
+            self.assertNotIn(str(self.root),json.dumps(hello))
+            self.assertEqual(hello["captionTranslator"],"whisper")
+            key=hello["models"][0]["key"]
+            write(op="start",id=1,speech="media",sourceLanguage="tr",targets=["en"],
+                  keep=False,translator="desktop",modelKey=key,compute="cpu")
+            self.assertIn("CPU",read()["backend"])
+            write(op="pcm",id=2,data=pcm)
+            r=read()
+            self.assertEqual((r["language"],r["spokenLanguage"],r["text"]),("en","tr","Good morning"))
+            self.assertTrue(r["directEnglish"] and not r["translating"])
+            self.assertEqual(r["timing"],dict(source="energy",**{"from":420,"to":1580}))
+            self.assertEqual((self.root/"calls").read_text().splitlines(),["english"])
+            write(op="pcm",id=3,data=pcm)
+            self.assertEqual(read()["timing"],dict(source="tokens",**{"from":490,"to":1450}))
+            write(op="start",id=4,modelKey=str(model),speech="media")
+            self.assertIn("error",read())
+
+    def test_preview_cuda_model_clock_and_worker_home(self):
+        import base64
+        profile=self.root/".local/opt/tihulu-media-stable/preview-home"
+        rt=profile/".local/share/tihulu-tv-center/cuda-faster-whisper"
+        app=self.root/".local/opt/tihulu-media-stable/current/py"
+        config=profile/".config/tihulu-tv-center"
+        model=profile/"custom/faster-whisper-models/large-v3-turbo"
+        for d in (model,config,rt/"bin",rt/"lib",app/"tv_center",app/"textcenter"):
+            d.mkdir(parents=True)
+        (config/"ai-settings.json").write_text(json.dumps({"model_dir":"~/custom"}))
+        for filename in (".tihulu-verified-faster-whisper-turbo","model.bin","config.json","tokenizer.json"):
+            (model/filename).touch()
+        (rt/".tihulu-owned-faster-whisper-cuda").touch()
+        (app/"tv_center/cuda_faster_whisper.py").touch()
+        (app/"textcenter/compute.py").touch()
+        exe=rt/"bin/python3"
+        exe.write_text("""#!/usr/bin/env python3
+import sys,json,os,base64,struct
+assert os.environ["HOME"].endswith("preview-home")
+for line in sys.stdin:
+ assert json.loads(line)["model"].endswith("preview-home/custom/faster-whisper-models/large-v3-turbo")
+ audio = base64.b64decode(json.loads(line)["audio"], validate=True)
+ assert len(audio) == 2*32000*2
+ assert all(a==b==i-16000 for i,(a,b) in enumerate(struct.iter_unpack("<hh",audio)))
+ print(json.dumps({"text":"A sentence","language":"en","words":[{"start":.4,"end":.68},{"start":.73,"end":1.5}]}),flush=True)
+""")
+        exe.chmod(0o700)
+        self.assertTrue(self.api("media")["media"]["cudaWorker"])
+        r=self.native(dict(op="start",speech="media",compute="gpu",targets=[]),
+             dict(op="pcm",data=base64.b64encode(b"".join(i.to_bytes(2,"little",signed=True) for i in range(-16000,16000))).decode()))[1]
+        self.assertIn("GPU · CUDA",r["backend"])
+        self.assertEqual(r["timing"],dict(source="words",**{"from":400,"to":1500}))
 
     def test_accelerator_auto_fallback_and_strict_gpu(self):
         import base64

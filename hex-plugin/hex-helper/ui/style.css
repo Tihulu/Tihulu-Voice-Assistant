@@ -245,3 +245,30 @@ kbd{background:#12171c;padding:3px 8px;border:1px solid #344148;border-radius:5p
  #captions,#lang,#compact{padding:7px}
 }
 @media(max-width:400px){.captionHead{padding:4px}.captionHead button.mini{min-width:25px;padding:6px 4px}.captionHead .badge{font-size:10px}}
+
+/* Local speech catalog */
+#modal:has(.aiMarket){width:min(720px,95vw)}
+#modal:has(.aiMarket) #content{overflow:auto;max-height:78vh;padding:14px 22px 22px}
+.aiMarket .marketHeader,.aiMarket .modelRow,.aiMarket .marketTabs{display:flex;align-items:center;gap:12px}
+.aiMarket .marketHeader,.aiMarket .modelRow{justify-content:space-between}
+.aiMarket .marketHeader b{font-size:17px;font-weight:650;letter-spacing:-.3px}
+.aiMarket small,.aiMarket p{color:var(--muted)}
+.aiMarket small{display:block;font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+.aiMarket .marketTabs{background:var(--bg);border-radius:11px;padding:4px;margin:16px 0;gap:2px}
+.aiMarket .marketTabs button{flex:1;font-size:13px;border-radius:8px;white-space:normal;line-height:1.25;color:var(--muted);height:auto;padding:9px 3px}
+.aiMarket .marketTabs button[aria-pressed=true]{background:var(--dim);color:var(--teal)}
+.aiMarket .marketGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}
+.aiMarket label{margin:0;min-width:0;color:#d4dfe8;font-size:12px;font-weight:550}
+.aiMarket select{width:100%;margin-top:5px;height:36px;font-size:13px;background:var(--bg);text-overflow:ellipsis}
+.aiMarket .modelRow{padding:10px 0;border-bottom:1px solid var(--line)}
+.aiMarket .modelRow>div{min-width:0}
+.aiMarket .modelRow strong{font-size:13px;overflow-wrap:anywhere;color:var(--text);font-weight:550}
+.aiMarket .modelRow .ok,.aiMarket .modelRow .off{font-size:12px;white-space:nowrap;color:var(--teal)}
+.aiMarket .modelRow .off{color:#ffd39e}
+.aiMarket .marketSection{font-weight:620;font-size:14px;color:var(--text);margin-top:21px}
+.aiMarket .marketNotice{border-radius:9px;padding:10px 12px;color:var(--teal);background:var(--dim);font-size:13px;margin:8px 0;overflow-wrap:anywhere}
+.aiMarket .marketNotice.error{background:#452a2f;color:#ffbbb4}
+#content .aiMarket p{margin:10px 0 0}
+#content .aiMarket .primary{margin-top:12px}
+#market{color:var(--teal)}
+@media(max-width:560px){.aiMarket .marketGrid{grid-template-columns:1fr}.aiMarket .marketTabs button{font-size:11px}.aiMarket .modelRow{flex-wrap:wrap}}

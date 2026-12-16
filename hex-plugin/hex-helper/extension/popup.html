@@ -60,13 +60,37 @@ html{scrollbar-width:thin}button:disabled,select:disabled{opacity:.68}
 header .seg{margin-left:0}header .seg button{padding:5px 7px}
 #lookBody{margin-top:10px}
 #lookBody[hidden],#main[hidden]{display:none}
+body{width:384px}header{gap:6px}header img{width:26px;height:26px}
+#tools,#look{font-size:12px;padding:7px 8px;color:#90ebd3;background:#1a3033;border-color:#304f50}
+#tools{margin-left:auto}#look{margin:0}#tools[aria-expanded=true]{background:#244a46}
+#modelPanel[hidden]{display:none}#modelPanel{padding:1px 0 8px}#modelPanel h2{font-size:14px;margin:9px 0 6px}
+#modelPanel p{font-size:12px;line-height:1.45;color:#bcc7d6;margin:6px 0}
+#modelPanel label{display:block;margin:10px 0}#modelPanel .rack{background:#191f2a;border:1px solid #293445;border-radius:12px;padding:3px 12px 6px;margin-top:8px}
+#modelPanel select{background:#111821}#modelPanel input{width:100%;margin:4px 0;accent-color:#7ee4c8}
+#offsetRead{font-size:13px;font-weight:650;color:#9cefd6;font-variant-numeric:tabular-nums}
+#timingReset{padding:3px 8px;font-size:12px}#modelPanel .bar{justify-content:space-between}
+#englishOnly{color:#8fe5c8}footer{position:sticky;bottom:0;background:#10141c;border-top:1px solid #2b3646}
 </style><link rel="stylesheet" href="appearance.css"></head>
 <body>
 <header><img alt="" src="icon.svg"><div><h1>Hex Helper</h1><span id="sub"></span></div>
-<button id="look" aria-controls="lookBody" aria-expanded="false"></button>
+<button id="tools" aria-controls="modelPanel" aria-expanded="false">AI</button><button id="look" aria-controls="lookBody" aria-expanded="false"></button>
 <div class="seg" role="group" aria-label="Interface language"><button id="en" lang="en" title="English">EN</button><button id="tr" lang="tr" title="Türkçe">TR</button></div></header>
 <div class="line" role="status"><span id="state">OFF</span><div id="status"></div></div>
 <div id="lookBody" hidden></div>
+<div id="modelPanel" hidden>
+<div class="rack">
+<h2 id="modelLabel"></h2>
+<label><span id="asrLabel"></span><select id="asrModel"></select></label>
+<label><span id="englishLabel"></span><select id="englishModel"></select></label>
+<p id="installedPairs"></p><p id="marketHelp"></p>
+</div>
+<div class="rack">
+<h2 id="readLabel"></h2>
+<label><span id="paceLabel"></span><select id="pace"></select></label>
+<div class="bar"><label id="offsetLabel" for="offset"></label><output id="offsetRead" for="offset"></output></div>
+<input id="offset" type="range" min="-3000" max="3000" step="100" value="0">
+<div class="bar"><small id="earlier"></small><button id="timingReset"></button><small id="later"></small></div>
+<p id="timingHelp"></p></div></div>
 <div id="main">
 <div id="connection"><span id="route"></span><button id="retry" disabled></button></div>
 <code id="repair" hidden>~/.local/bin/hex-helper browser-repair</code>
@@ -79,7 +103,7 @@ header .seg{margin-left:0}header .seg button{padding:5px 7px}
 <section id="computeRow"><label class="label" id="computeTitle" for="compute"></label><select id="compute"></select><span id="hardware" aria-live="polite"></span></section>
 <section id="timing"><span class="label" id="delayTitle"></span><div id="delay" class="seg" role="group" aria-labelledby="delayTitle"></div></section>
 <section>
-<div class="bar"><strong id="targetTitle"></strong><button id="original"></button><button id="dual">EN + TR</button></div>
+<div class="bar"><strong id="targetTitle"></strong><button id="original"></button><button id="englishOnly">EN</button><button id="dual">EN + TR</button></div>
 <div id="chips"></div><select id="add" aria-labelledby="targetTitle"></select>
 <label id="originalRow"><input type="checkbox" id="keep"><span id="keepText"></span></label>
 </section>

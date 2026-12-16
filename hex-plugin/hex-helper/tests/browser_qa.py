@@ -48,7 +48,7 @@ PORT = """()=>{
    return value
  };
  window.send=(op,lead=0)=>new Promise(resolve=>window.listener(
-   {channel:'hex-captions',op,lead,speech:lead===10?"smart":"hex",sourceLanguage:"auto",targets:lead===10?["en"]:["en","tr"],keep:true},
+   {channel:'hex-captions',op,lead,speech:lead>=10?"smart":"hex",sourceLanguage:lead===16?"tr":"auto",targets:lead>=10?["en"]:["en","tr"],keep:lead!==16},
    {id:"test"},resolve));
 }"""
 
@@ -129,7 +129,7 @@ def check(url, host):
         page.set_default_timeout(16000)
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.expose_function("rpc", rpc)
-        for lead in (6, 0, 10):
+        for lead in (6, 0, 10, 16):
             page.goto(url)
             page.wait_for_function("document.querySelector('video').readyState>=2")
             page.evaluate(PORT)
@@ -137,13 +137,26 @@ def check(url, host):
             page.add_script_tag(path=str(ROOT / "extension/video.js"))
             page.mouse.click(100, 510)
             page.evaluate("clip.play()")
+            if lead==16:
+                page.evaluate("""()=>{
+                  window.tr=clip.addTextTrack("subtitles","Turkish","tr");
+                  tr.addCue(new VTTCue(0,20,"Günaydın"));tr.mode="showing"
+                }""")
             assert page.evaluate('n=>send("on",n)', lead)["active"]
+            if lead==16:
+                assert page.evaluate("tr.mode==='hidden'")
+                page.evaluate("tr.mode='showing'")
+                page.wait_for_function("tr.mode==='hidden'")
             if lead:
                 page.wait_for_function("clip.muted && clip.currentTime>1")
                 assert page.evaluate("replay().paused && replay().hidden")
-                page.wait_for_function("!replay().paused && !replay().hidden && replay().currentTime>0.15")
+                page.wait_for_function("!replay().paused && !replay().hidden && replay().currentTime>0.15",timeout=24000)
                 assert lead - .7 < page.evaluate("clip.currentTime-replay().currentTime") < lead + 3
-            if lead==10:
+            if lead==16:
+                page.wait_for_function("root.textContent.includes('Good morning')")
+                assert page.evaluate("!root.textContent.includes('Günaydın') && tr.mode==='hidden'")
+                assert page.evaluate("statusNow().language==='tr'")
+            elif lead==10:
                 page.wait_for_function("root.textContent.includes('Günaydın') && root.textContent.includes('Good morning')")
                 status=page.evaluate('send("status")')
                 assert status["language"]=="tr" and "Whisper → EN" in status["message"],status
@@ -164,6 +177,8 @@ def check(url, host):
                 assert not page.evaluate("statusNow().error")
             else:
                 assert not page.evaluate('send("off")')["active"]
+            if lead==16:
+                assert page.evaluate("tr.mode==='showing'")
             assert page.evaluate("!clip.muted")
             assert page.evaluate('send("status")')["count"] > 0
             assert page.evaluate('send("save")')["count"] == 0
@@ -191,7 +206,13 @@ def alternatives(browser, url, errors):
             return {onMessage:{addListener(f){callback=f;if(name==="monitor")window.fire=f}},
               onDisconnect:{addListener(){}},disconnect(){portCloses++},postMessage(m){
                 calls.push(m);
-                if(m.op==="cue"){
+                if(m.op==="save"){window.saved=m.cues;callback({id:m.id,saved:m.cues.length})}
+                else if(m.op==="cue"&&m.language==="tr"){
+                  callback({id:m.id,text:m.text,language:"tr",translating:true});
+                  setTimeout(()=>{if(!window.noTarget)callback({event:"translation",id:m.id,text:"Good morning",target:"en",engine:"argos"});
+                       callback({event:"translation",id:m.id,done:true,missing:window.noTarget?["en"]:[]})},650)
+                }
+                else if(m.op==="cue"){
                   callback({id:m.id,text:m.text,language:"en",translating:true});
                   setTimeout(()=>{callback({event:"translation",id:m.id,text:"Merhaba",target:"tr",engine:"argos"});
                        callback({event:"translation",id:m.id,done:true,missing:[]})},50)
@@ -199,7 +220,7 @@ def alternatives(browser, url, errors):
               }}
           };
           window.request=(data,url=chrome.runtime.getURL("popup.html"))=>new Promise(resolve=>listener(
-            {channel:"hex-captions",op:"on",lead:6,speech:"hex",sourceLanguage:"en",targets:["tr"],...data},
+            {channel:"hex-captions",op:"on",lead:6,speech:"hex",sourceLanguage:"en",targets:["tr"],keep:true,...data},
             {id:"test",url},resolve));
           if(drm){
             const access=await navigator.requestMediaKeySystemAccess("org.w3.clearkey",
@@ -217,6 +238,27 @@ def alternatives(browser, url, errors):
         page.mouse.click(100, 510)
         page.evaluate("clip.play()")
 
+    for unavailable in [True, False]:
+        ready()
+        page.evaluate("""missing=>{
+          window.noTarget=missing;
+          window.tr=add("tr","Günaydın","showing");
+          window.seenLines=[];
+          request({sourceLanguage:"tr",targets:["en"],keep:false});
+          window.observe=setInterval(()=>seenLines.push(root.querySelector("div span").textContent),20)
+        }""",unavailable)
+        page.wait_for_function("calls.some(x=>x.op==='cue')")
+        page.wait_for_timeout(950)
+        page.evaluate("clearInterval(observe)")
+        assert page.evaluate("seenLines.length>12&&!seenLines.some(t=>t.includes('Günaydın'))&&tr.mode==='hidden'")
+        assert page.evaluate("seenLines.includes('Good morning')") != unavailable
+        result=page.evaluate("send('off')")
+        assert result["count"]==int(not unavailable), result
+        assert page.evaluate("tr.mode==='showing'")
+        if not unavailable:
+            page.evaluate("send('save')")
+            assert page.evaluate("saved.length===1 && saved[0].text==='Good morning'")
+    print("PASS English only during delayed or unavailable translation, including Save")
     ready()
     page.evaluate("""()=>{window.en=add('en-US','<b>Hello</b>','showing');window.tr=add('tr','Merhaba')}""")
     state=page.evaluate("request({})")
@@ -288,7 +330,7 @@ def main():
         try:
             check(f"http://127.0.0.1:{server.server_port}/", host)
             items = json.loads(sp.check_output([BIN, "list"], env=env))
-            assert len(items) == 3 and not any(i["shared"] for i in items)
+            assert len(items) == 4 and not any(i["shared"] for i in items)
         finally:
             host.stdin.close()
             host.wait(timeout=10)

@@ -78,11 +78,57 @@ pub(crate) fn root() -> PathBuf {
         .filter(|p| p.is_absolute())
         .unwrap_or_else(home)
 }
-pub(crate) fn runtime() -> PathBuf {
-    root().join(".local/share/tihulu-tv-center")
+// Keep each Media Center configuration, managed runtime and model directory
+// together. A preview process can have its own HOME and a custom model_dir.
+pub(crate) fn profiles() -> Vec<(PathBuf, V)> {
+    let mut profiles = vec![];
+    for h in [
+        root(),
+        home(),
+        home().join(".local/opt/tihulu-media-stable/preview-home"),
+    ] {
+        if profiles.iter().any(|(old, _)| *old == h)
+            || !h.is_absolute()
+            || (h != home() && (!h.is_dir() || h.is_symlink()))
+        {
+            continue;
+        }
+        let mut cfg =
+            read_json(&h.join(".config/tihulu-tv-center/ai-settings.json")).unwrap_or_default();
+        if !cfg.is_object() {
+            cfg = json!({});
+        }
+        for key in ["model_dir", "model_path"] {
+            if let Some(rel) = cfg.s(key).strip_prefix("~/") {
+                cfg[key] = json!(h.join(rel))
+            }
+        }
+        let dir = PathBuf::from(cfg.s("model_dir"));
+        if !dir.is_absolute() || dir.parent().is_none() || dir == h || dir == home() {
+            cfg["model_dir"] = json!(h.join(".local/share/tihulu-tv-center"));
+        }
+        profiles.push((h, cfg))
+    }
+    profiles
 }
-fn cuda_root() -> PathBuf {
-    runtime().join("cuda-faster-whisper")
+fn cuda_root(h: &Path) -> PathBuf {
+    h.join(".local/share/tihulu-tv-center/cuda-faster-whisper")
+}
+fn cuda_ready(h: &Path) -> bool {
+    let rt = cuda_root(h);
+    rt.join(".tihulu-owned-faster-whisper-cuda").is_file()
+        && executable(&rt.join("bin/python3"))
+        && package().is_some()
+}
+fn turbo(cfg: &V) -> PathBuf {
+    PathBuf::from(cfg.s("model_dir")).join("faster-whisper-models/large-v3-turbo")
+}
+pub fn model_key(id: &str) -> String {
+    if id.is_empty() {
+        return String::new();
+    }
+    let digest = ring::digest::digest(&ring::digest::SHA256, id.as_bytes());
+    B64.encode(digest.as_ref())
 }
 fn packages() -> impl Iterator<Item = PathBuf> {
     let mut paths: Vec<PathBuf> = env::var_os("TIHULU_MEDIA_PACKAGE")
@@ -128,11 +174,15 @@ pub(crate) fn package() -> Option<PathBuf> {
             && p.join("textcenter/compute.py").is_file()
     })
 }
-fn cuda_command() -> Result<Command> {
+fn cuda_command(model: &Path) -> Result<Command> {
+    let (h, _) = profiles()
+        .into_iter()
+        .find(|(h, cfg)| turbo(cfg) == model && cuda_ready(h))
+        .context("No installed CUDA runtime for this model profile")?;
     let p = package().context(
         "Set TIHULU_MEDIA_PACKAGE to the trusted folder containing tv_center and textcenter.",
     )?;
-    let rt = cuda_root();
+    let rt = cuda_root(&h);
     let mut libs = vec![];
     for dir in fs::read_dir(rt.join("lib"))?.flatten() {
         for lib in ["cudnn", "cublas"] {
@@ -152,7 +202,10 @@ fn cuda_command() -> Result<Command> {
     let mut c = Command::new(rt.join("bin/python3"));
     c.current_dir(&p)
         .args(["-u", "-m", "tv_center.cuda_faster_whisper"])
-        .env("HOME", root())
+        .env("HOME", &h)
+        .env("TIHULU_ASSET_HOME", &h)
+        .env("XDG_CONFIG_HOME", h.join(".config"))
+        .env("XDG_DATA_HOME", h.join(".local/share"))
         .env("PYTHONPATH", p)
         .env("LD_LIBRARY_PATH", env::join_paths(libs)?)
         .env("HF_HUB_OFFLINE", "1")
@@ -188,6 +241,9 @@ fn scan(p: &Path, depth: u8, files: &mut Vec<PathBuf>, budget: &mut usize) {
             *budget -= 1;
             let file = e.path();
             if file.is_symlink() {
+                if file.is_file() && ggml(&file) && !files.contains(&file) {
+                    files.push(file)
+                }
                 continue;
             }
             if file.is_dir() {
@@ -199,66 +255,85 @@ fn scan(p: &Path, depth: u8, files: &mut Vec<PathBuf>, budget: &mut usize) {
     }
 }
 pub fn inventory() -> V {
-    let cfg =
-        read_json(&root().join(".config/tihulu-tv-center/ai-settings.json")).unwrap_or_default();
-    let dir = cfg
-        .req("model_dir")
-        .map(expand)
-        .ok()
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(runtime);
+    let profiles = profiles();
+    let dir = PathBuf::from(profiles[0].1.s("model_dir"));
     let mut files = vec![];
-    let selected = expand(cfg.s("model_path"));
-    if selected.is_absolute() && ggml(&selected) {
-        files.push(selected)
-    }
-    let mut budget = 4096;
-    let mut dirs = vec![
-        dir.clone(),
-        root().join(".local/share/TIHULU/tihulu-media-center/models"),
-        runtime().join("models"),
-    ];
+    let mut fast = vec![];
+    let mut cuda = false;
+    let mut dirs = vec![];
     if let Some(d) = env::var_os("HEX_HELPER_MODELS") {
-        dirs.insert(0, d.into())
+        dirs.extend(env::split_paths(&d));
     }
-    for d in dirs {
-        if d.is_absolute() && d.parent().is_some() && d != home() {
-            scan(&d, 4, &mut files, &mut budget)
+    for (h, cfg) in &profiles {
+        let selected = PathBuf::from(cfg.s("model_path"));
+        if selected.is_absolute() && ggml(&selected) {
+            files.push(selected)
+        }
+        dirs.push(PathBuf::from(cfg.s("model_dir")));
+        dirs.push(h.join(".local/share/TIHULU/tihulu-media-center/models"));
+        dirs.push(h.join(".local/share/tihulu-tv-center/models"));
+        let faster = turbo(cfg);
+        let ready = [
+            ".tihulu-verified-faster-whisper-turbo",
+            "model.bin",
+            "config.json",
+            "tokenizer.json",
+        ]
+        .iter()
+        .all(|n| faster.join(n).is_file());
+        let installed = cuda_ready(h);
+        cuda |= installed;
+        if ready && !fast.iter().any(|(p, _)| *p == faster) {
+            fast.push((faster, installed))
         }
     }
-    for d in accelerator::model_dirs() {
-        scan(&d, 3, &mut files, &mut 1024);
+    dirs.extend([
+        home().join(".cache/whisper.cpp"),
+        home().join(".local/share/whisper.cpp/models"),
+        home().join(".cache/whisper"),
+        share().join("whisper/models"),
+        home().join(".cache/huggingface/hub/models--ggerganov--whisper.cpp/snapshots"),
+    ]);
+    dirs.extend(accelerator::model_dirs());
+    let mut visited = std::collections::HashSet::new();
+    for d in dirs {
+        if d.is_absolute()
+            && d.parent().is_some()
+            && d != home()
+            && d != root()
+            && visited.insert(d.clone())
+        {
+            scan(&d, 4, &mut files, &mut 4096)
+        }
     }
-    let faster = dir.join("faster-whisper-models/large-v3-turbo");
-    let ready = [
-        ".tihulu-verified-faster-whisper-turbo",
-        "model.bin",
-        "config.json",
-        "tokenizer.json",
-    ]
-    .iter()
-    .all(|n| faster.join(n).is_file());
-    let cuda = cuda_root()
-        .join(".tihulu-owned-faster-whisper-cuda")
-        .is_file()
-        && executable(&cuda_root().join("bin/python3"))
-        && package().is_some();
+    // Prefer a real model filename over a second alias of that same file.
+    // HF snapshot paths are retained if their linked blobs have no .bin name.
+    files.sort_by_key(|file| file.is_symlink());
+    let mut seen = std::collections::HashSet::new();
+    files.retain(|f| seen.insert(f.canonicalize().unwrap_or_else(|_| f.clone())));
     let engines = accelerator::candidates();
     let options = accelerator::description(&engines);
     let cpu = engines.iter().any(|e| e.force_cpu);
     let gpu = !options.is_empty();
     let mut models = vec![];
-    if ready {
-        models.push(json!({"id":faster,"name":"Faster-Whisper Large v3 Turbo · CUDA","cpu":false,"gpu":cuda,"kind":"ct2"}))
+    for (faster, available) in fast {
+        models.push(json!({"id":faster,"name":"Faster-Whisper Large v3 Turbo · CUDA","cpu":false,"gpu":available,"kind":"ct2"}))
     }
     for path in files {
         let name = path.file_name().unwrap().to_string_lossy().to_lowercase();
         let english = !(name.contains(".en.") || name.contains(".en-") || name.contains("turbo"));
         models.push(json!({"id":path,"english":english,"name":path.file_name().unwrap().to_string_lossy(),"cpu":cpu,"gpu":gpu,"kind":"ggml"}))
     }
+    for m in &mut models {
+        m["key"] = json!(model_key(m.s("id")));
+        m["size"] = json!(fs::metadata(Path::new(m.s("id")))
+            .map(|p| p.len())
+            .unwrap_or_default());
+    }
     let mut translation = crate::subtitles::installed(&dir);
     translation["whisperEnglish"] = json!((cpu || gpu) && models.iter().any(|m| m.yes("english")));
-    json!({"models":models,"root":dir,"whisperCPU":cpu,"whisperCUDA":options.contains(&"CUDA"),"accelerators":options,"platform":env::consts::OS,"arch":env::consts::ARCH,"cudaWorker":cuda,"package":package(),"translation":translation})
+    let market = crate::market::catalog(&models, &translation);
+    json!({"market":market,"models":models,"root":dir,"whisperCPU":cpu,"whisperCUDA":options.contains(&"CUDA"),"accelerators":options,"platform":env::consts::OS,"arch":env::consts::ARCH,"cudaWorker":cuda,"package":package(),"translation":translation})
 }
 struct Worker {
     process: Option<LineWorker>,
@@ -269,10 +344,26 @@ impl Worker {
         // Start on first audio, on the decoder thread. A desktop HTTP request
         // thread only creates the session and exits immediately after start.
         if self.process.is_none() {
-            self.process = Some(LineWorker::spawn(cuda_command()?.arg("--serve"))?);
+            self.process = Some(LineWorker::spawn(
+                cuda_command(&self.model)?.arg("--serve"),
+            )?);
         }
-        let input = json!({"model":self.model,"audio":STANDARD.encode(pcm),"language":language,"music_mode":false,"speech_priority":true});
-        let v = self.process.as_mut().unwrap().request(input, cancel, 90)
+        // The Media Center --serve protocol accepts 32 kHz mono s16le and
+        // averages each pair into one 16 kHz sample before transcription.
+        // Match that conversion exactly, preserving duration and amplitudes.
+        ensure!(pcm.len() <= 2_000_000, "CUDA speech window is too long");
+        let mut wire = Vec::with_capacity(pcm.len() * 2);
+        for sample in pcm.chunks_exact(2) {
+            wire.extend_from_slice(sample);
+            wire.extend_from_slice(sample);
+        }
+        let input = json!({"model":self.model,"audio":STANDARD.encode(&wire),
+            "language":language,"music_mode":false,"speech_priority":true});
+        let v = self
+            .process
+            .as_mut()
+            .unwrap()
+            .request(input, cancel, 90)
             .context("Media Center CUDA worker stopped or timed out")?;
         ensure!(v["error"].is_null(), "CUDA: {}", plain(v.s("error"), 260));
         v["text"].as_str().context("Invalid CUDA reply")?;
@@ -289,6 +380,8 @@ pub struct Decoder {
     cfg: V,
     pub name: String,
     pub detected: Option<String>,
+    pub timing: V,
+    pub direct_english: bool,
 }
 struct Temp(PathBuf);
 impl Drop for Temp {
@@ -338,18 +431,18 @@ impl WhisperCli {
         lang: &str,
         translate: bool,
         cancel: Option<&AtomicBool>,
-    ) -> Result<(String, String)> {
+    ) -> Result<(String, String, V)> {
         let cached = self.selected.lock().unwrap().clone();
         let start = cached.as_ref().map(|x| x.0).unwrap_or_default();
         let mut last = String::new();
-        let mut unconfirmed: Option<(usize, String, String)> = None;
+        let mut unconfirmed: Option<(usize, String, String, V)> = None;
         let mut attempts = 0;
         for (i, candidate) in self.engines.iter().enumerate().skip(start) {
             if cancel.is_some_and(|c| c.load(SeqCst)) {
                 bail!("Stopped")
             }
             if candidate.force_cpu && !self.strict {
-                if let Some((id, text, log)) = unconfirmed.take() {
+                if let Some((id, text, log, timing)) = unconfirmed.take() {
                     // A combined CLI can produce valid text on CPU. Keep the
                     // completed cue and explicitly select its CPU path next time.
                     let id: usize = id;
@@ -364,38 +457,54 @@ impl WhisperCli {
                         "CPU · GPU unverified"
                     };
                     *self.selected.lock().unwrap() = Some((cpu, tag.to_owned()));
-                    return Ok((text, log));
+                    return Ok((text, log, timing));
                 }
             }
-            if !candidate.force_cpu && attempts >= 5 {
+            if !candidate.force_cpu && attempts >= 12 {
                 continue;
             }
             attempts += 1;
             match self.invoke(candidate, pcm, lang, translate, cancel) {
-                Ok((text, log)) => {
+                Ok((text, log, timing)) => {
                     if candidate.force_cpu {
                         let tag = if let Some((_, tag)) =
                             cached.as_ref().filter(|(index, _)| *index == i)
                         {
                             tag.clone()
                         } else if self.engines[..i].iter().any(|e| !e.force_cpu) {
-                            "CPU · GPU unavailable".into()
+                            format!("CPU · GPU unavailable · {}", plain(&last, 110))
                         } else {
                             "CPU".into()
                         };
                         *self.selected.lock().unwrap() = Some((i, tag));
-                        return Ok((text, log));
+                        return Ok((text, log, timing));
                     }
                     if let Some(kind) = accelerator::device(&log) {
                         *self.selected.lock().unwrap() = Some((i, format!("GPU · {kind}")));
-                        return Ok((text, log));
+                        return Ok((text, log, timing));
                     }
                     last = format!("{} did not confirm an active GPU", candidate.kind);
                     if !self.strict && unconfirmed.is_none() {
-                        unconfirmed = Some((i, text, log));
+                        unconfirmed = Some((i, text, log, timing));
                     }
                 }
-                Err(e) => last = format!("{} · {}", candidate.kind, plain(&e.to_string(), 180)),
+                Err(e) => {
+                    let msg = e.to_string().to_lowercase();
+                    let hint = if msg.contains("out of memory") {
+                        "insufficient device memory"
+                    } else if msg.contains("libcuda") || msg.contains("cublas") {
+                        "CUDA library missing"
+                    } else if msg.contains("vulkan") {
+                        "check Vulkan driver and loader"
+                    } else if msg.contains("no kernel") || msg.contains("architecture") {
+                        "incompatible GPU architecture"
+                    } else if msg.contains("no cuda") {
+                        "CUDA device missing"
+                    } else {
+                        "runtime failed"
+                    };
+                    last = format!("{} · {hint}", candidate.kind)
+                }
             }
         }
         if self.strict {
@@ -418,7 +527,17 @@ impl WhisperCli {
                 }
             });
         let file = self.model.file_name().unwrap_or_default().to_string_lossy();
-        format!("Media Center · {file} · {status}")
+        let owner = if self.model.components().any(|c| {
+            matches!(
+                c.as_os_str().to_str(),
+                Some("tihulu-tv-center" | "tihulu-media-center")
+            )
+        }) {
+            "Media Center"
+        } else {
+            "Whisper"
+        };
+        format!("{owner} · {file} · {status}")
     }
     fn invoke(
         &self,
@@ -427,15 +546,26 @@ impl WhisperCli {
         lang: &str,
         translate: bool,
         cancel: Option<&AtomicBool>,
-    ) -> Result<(String, String)> {
+    ) -> Result<(String, String, V)> {
         let dir = Temp::audio(pcm)?;
         let mut c = Command::new(&candidate.path);
         c.arg("-m")
             .arg(&self.model)
             .arg("-f")
             .arg(dir.0.join("mic.wav"))
-            .args(["-l", lang, "-nt", "-otxt", "-of"])
+            .args(["-l", lang, "-otxt", "-of"])
             .arg(dir.0.join("out"));
+        // Browser captions arrive in short independent windows. Keep the
+        // encoder context comfortably above four seconds, with a bounded
+        // search and timestamps. Leave long desktop/file jobs unchanged.
+        let short = cancel.is_some() && pcm.len() <= 4 * 32000;
+        if short {
+            c.args([
+                "-ac", "320", "-bs", "3", "-bo", "3", "-nf", "-t", "3", "-ojf",
+            ]);
+        } else {
+            c.arg("-nt");
+        }
         if candidate.force_cpu {
             c.arg("-ng");
         }
@@ -447,14 +577,43 @@ impl WhisperCli {
             c.arg("--translate");
         }
         let (code, _, err) = command(&mut c, if candidate.force_cpu { 120 } else { 60 }, cancel)?;
-        ensure!(code == 0, "whisper.cpp failed. {}", plain(&err, 250));
+        if code != 0 {
+            let cause = err
+                .lines()
+                .rev()
+                .find(|l| {
+                    let s = l.to_ascii_lowercase();
+                    [
+                        "error",
+                        "failed",
+                        "cannot",
+                        "incompatible",
+                        "device",
+                        "missing",
+                    ]
+                    .iter()
+                    .any(|k| s.contains(k))
+                })
+                .unwrap_or("Runtime failed");
+            bail!("whisper.cpp failed. {}", plain(cause, 180))
+        }
+        let mut timing = V::Null;
+        if short {
+            let path = dir.0.join("out.json");
+            if path.metadata().is_ok_and(|m| m.len() <= 1024 * 1024) {
+                if let Ok(result) = read_json(&path) {
+                    timing = token_timing(&result, pcm.len() / 32);
+                }
+            }
+        }
         Ok((
             fs::read_to_string(dir.0.join("out.txt"))?.trim().to_owned(),
             err,
+            timing,
         ))
     }
     pub(crate) fn to_english(&self, pcm: &[u8], lang: &str, cancel: &AtomicBool) -> Result<String> {
-        let (text, err) = self.run(pcm, lang, true, Some(cancel))?;
+        let (text, err, _) = self.run(pcm, lang, true, Some(cancel))?;
         ensure!(
             !text.is_empty() && !err.contains("not multilingual"),
             "English translation unavailable"
@@ -516,6 +675,8 @@ impl Decoder {
                 runner: Runner::Hex,
                 cfg: cfg.clone(),
                 detected: None,
+                timing: V::Null,
+                direct_english: false,
                 name: format!(
                     "Hex CLI · {} · {}",
                     cfg.req("stt").unwrap_or("default"),
@@ -526,12 +687,15 @@ impl Decoder {
         let inv = inventory();
         let pref = cfg.s("compute");
         let m = selected_model(cfg, &inv).context(
-            "No compatible Media Center runtime and model. Check GPU/CPU choice and model folders.",
+            "No compatible speech runtime and model. Check AI Market, GPU/CPU choice and model folders.",
         )?;
 
         let path = PathBuf::from(m.req("id")?);
         let runner = if m["kind"] == "ct2" {
-            Runner::Cuda(Worker { process: None, model: path })
+            Runner::Cuda(Worker {
+                process: None,
+                model: path,
+            })
         } else {
             Runner::Whisper(WhisperCli {
                 engines: accelerator::candidates()
@@ -556,19 +720,27 @@ impl Decoder {
             runner,
             cfg: cfg.clone(),
             detected: None,
+            timing: V::Null,
+            direct_english: false,
             name,
         })
     }
     pub fn decode(&mut self, pcm: &[u8]) -> Result<String> {
         self.decode_with_cancel(pcm, None)
     }
-    pub fn decode_with_cancel(&mut self, pcm: &[u8], cancel: Option<&AtomicBool>) -> Result<String> {
+    pub fn decode_with_cancel(
+        &mut self,
+        pcm: &[u8],
+        cancel: Option<&AtomicBool>,
+    ) -> Result<String> {
         ensure!(!cancel.is_some_and(|x| x.load(SeqCst)), "Session stopped");
         ensure!(
             pcm.len() <= 4_000_000 && pcm.len() % 2 == 0,
             "Invalid PCM size"
         );
         self.detected = None;
+        self.timing = V::Null;
+        self.direct_english = false;
         if !pcm.iter().any(|b| *b != 0) {
             return Ok(String::new());
         }
@@ -587,6 +759,7 @@ impl Decoder {
             if answer["language_probability"].as_f64().unwrap_or(1.) >= 0.45 {
                 self.detected = answer.req("language").ok().map(str::to_string)
             }
+            self.timing = word_timing(answer["words"].rows(), pcm.len() / 32);
             return Ok(answer.s("text").to_owned());
         }
         match &self.runner {
@@ -595,7 +768,20 @@ impl Decoder {
                 transcribe_with_timeout(&dir.0.join("mic.wav"), &self.cfg, cancel, 120)
             }
             Runner::Whisper(cli) => {
-                let (text, err) = cli.run(pcm, lang, false, cancel)?;
+                let direct = self.cfg.yes("directEnglish") && cli.english && lang != "en";
+                let (text, err, timing) = cli.run(pcm, lang, direct, cancel)?;
+                if direct {
+                    ensure!(
+                        !err.contains("not multilingual"),
+                        "This Whisper model cannot translate"
+                    );
+                    self.direct_english = true;
+                }
+                self.timing = if timing.is_null() {
+                    speech_edges(pcm)
+                } else {
+                    timing
+                };
                 self.name = cli.label();
                 if lang == "auto" {
                     self.detected = regex::Regex::new(
@@ -615,12 +801,16 @@ pub fn test_gpu(cfg: &V) -> Result<V> {
     cfg["compute"] = json!("gpu");
     cfg["speech"] = json!("media");
     let mut dec = Decoder::new(&cfg)?;
-    if matches!(dec.runner, Runner::Cuda(_)) {
-        drop(dec);
-        return Ok(serde_json::from_str(&output(
-            cuda_command()?.arg("--selftest"),
+    if let Runner::Cuda(worker) = &dec.runner {
+        let result: V = serde_json::from_str(&output(
+            cuda_command(&worker.model)?.arg("--selftest"),
             180,
-        )?)?);
+        )?)?;
+        ensure!(
+            result.yes("cuda_tested"),
+            "The CUDA runtime did not confirm a test decode"
+        );
+        return Ok(result);
     }
     let audio: Vec<u8> = (0..16000)
         .flat_map(|i| (((i as f32 * 0.152).sin() * 2600.) as i16).to_le_bytes())
@@ -630,4 +820,90 @@ pub fn test_gpu(cfg: &V) -> Result<V> {
     Ok(
         json!({"backend":dec.name,"decoded":true,"gpu_verified":true,"accelerator":backend,"cuda_tested":backend=="CUDA"}),
     )
+}
+
+// The Media Center CUDA worker supplies seconds relative to the submitted PCM.
+// Reject out-of-range or reversed timestamps before they can affect the player.
+fn word_timing(words: &[V], duration: usize) -> V {
+    let mut first = None;
+    let mut last = 0;
+    for word in words.iter().take(240) {
+        let (Some(a), Some(b)) = (word["start"].as_f64(), word["end"].as_f64()) else {
+            return V::Null;
+        };
+        if a < 0. || b <= a || b * 1000. > duration as f64 + 150. {
+            return V::Null;
+        }
+        let (a, b) = ((a * 1000.).round() as usize, (b * 1000.).round() as usize);
+        if b < last {
+            return V::Null;
+        }
+        first.get_or_insert(a);
+        last = b.min(duration)
+    }
+    if let Some(start) = first.filter(|a| *a < last) {
+        return json!({"from":start,"to":last,"source":"words"});
+    }
+    V::Null
+}
+// whisper.cpp reports relative milliseconds. Ignore special tokens and
+// reject unusable bounds, particularly on very short translated segments.
+fn token_timing(result: &V, duration: usize) -> V {
+    let mut first = None;
+    let mut last = 0;
+    for segment in result["transcription"].rows().iter().take(32) {
+        for token in segment["tokens"].rows().iter().take(384) {
+            let text = token.s("text").trim();
+            if text.starts_with("[_") || !text.chars().any(char::is_alphanumeric) {
+                continue;
+            }
+            let offsets = &token["offsets"];
+            let (Some(a), Some(b)) = (offsets["from"].as_u64(), offsets["to"].as_u64()) else {
+                return V::Null;
+            };
+            if b < a || b < last || b > duration as u64 + 150 {
+                return V::Null;
+            }
+            first.get_or_insert(a);
+            last = b;
+        }
+    }
+    let end = last.min(duration as u64);
+    if let Some(start) = first.filter(|t| t + 200 <= end) {
+        return json!({"from":start,"to":end,"source":"tokens"});
+    }
+    V::Null
+}
+// Untimed CLI output: trim only confidently quiet 20 ms frames, preserving
+// 80 ms at the boundaries. Do not equate this estimate with word timestamps.
+fn speech_edges(pcm: &[u8]) -> V {
+    if pcm.len() < 6400 {
+        return V::Null;
+    }
+    let energy: Vec<f32> = pcm
+        .chunks(640)
+        .map(|frame| {
+            let power = frame
+                .chunks_exact(2)
+                .map(|p| {
+                    let v = i16::from_le_bytes([p[0], p[1]]) as f32;
+                    v * v
+                })
+                .sum::<f32>();
+            (power / (frame.len() / 2) as f32).sqrt()
+        })
+        .collect();
+    let threshold = (energy.iter().copied().fold(0., f32::max) * 0.05).clamp(55., 420.);
+    let voiced = |v: &[f32]| v.iter().all(|x| *x >= threshold);
+    if let (Some(a), Some(b)) = (
+        energy.windows(3).position(voiced),
+        energy.windows(3).rposition(voiced),
+    ) {
+        let from = a.saturating_sub(4) * 20;
+        let to = ((b + 7) * 20).min(pcm.len() / 32);
+        if from > 0 || to < pcm.len() / 32 {
+            return json!({"from":from,"to":to,"source":"energy"});
+        }
+    }
+    V::Null
 }

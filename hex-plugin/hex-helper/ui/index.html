@@ -10,6 +10,7 @@
 <script src="/appearance.js" defer></script>
 <script src="/create.js" defer></script>
 <script src="/studio.js" defer></script>
+<script src="/market.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -26,6 +27,7 @@
     <div id="history"></div>
   </section>
   <div class="nav foot">
+    <button id="market"><i data-icon="spark"></i><span>AI Market</span></button>
     <button id="shortcuts"><i data-icon="keys"></i><span data-tr="Kısayollar">Shortcuts</span></button>
     <button id="openAI"><i data-icon="spark"></i><span data-tr="OpenAI bağlantısı">Connect OpenAI</span></button>
     <button id="integration"><i data-icon="plug"></i>OpenCode &amp; MCP</button>
@@ -104,7 +106,7 @@
           <label id="monitorLine" hidden><span data-tr="Dinlenecek ses çıkışı">Audio output to capture</span><select id="monitor"></select></label>
           <p id="systemNotice" class="fineprint" hidden data-tr="Seçili çıkıştaki tüm uygulamaların sesi kayda girer.">Records all applications on the selected system output.</p>
           <label id="micLine"><span data-tr="Mikrofon">Microphone</span><select id="device"></select></label>
-          <label><span data-tr="Altyazı motoru">Caption engine</span><select id="speechEngine"><option value="hex">Hex</option><option value="media">TIHULU Media Center</option></select></label>
+          <label><span data-tr="Altyazı motoru">Caption engine</span><select id="speechEngine"><option value="hex">Hex</option><option value="media" data-tr="Yerel Whisper">Local Whisper</option></select></label>
           <section id="mcFields" hidden>
             <label><span data-tr="İndirilen model">Downloaded model</span><select id="mediaModel"></select></label>
             <label><span data-tr="İşlemci">Compute</span><select id="compute"><option value="auto" data-tr="Otomatik">Auto</option><option value="gpu" data-tr="Sadece GPU">GPU only</option><option value="cpu" data-tr="Sadece CPU">CPU only</option></select></label>
@@ -113,6 +115,7 @@
           <label id="hexMode"><span data-tr="Konuşma tanıma">Transcription</span><select id="mode">
             <option value="auto" data-tr="Otomatik · Hex">Automatic · Hex</option><option value="stream" data-tr="Canlı akış">Live stream</option>
             <option value="clips" data-tr="Kısa parçalar · CLI">Short clips · CLI</option></select></label>
+          <button id="marketPanel" class="outline full">AI Market</button>
           <button id="captionStyle" class="outline full" data-tr="Aa · Altyazı görünümü">Aa · Caption style</button>
           <details id="subControls"><summary data-tr="Altyazı gecikmesi ve tampon">Caption timing and buffer</summary>
             <label><span data-tr="Ses parçası (1–12 sn)">Audio chunk (1–12 s)</span><input type="number" id="chunk" min="1" max="12" value="4"></label>

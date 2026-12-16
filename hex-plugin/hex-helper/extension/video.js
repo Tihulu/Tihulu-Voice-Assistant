@@ -61,7 +61,7 @@
   if(session||!cues.length)return status();
   const c=link();
   try{
-   const sorted=cues.map(({start,end,text})=>({start,end,text})).sort((a,b)=>a.start-b.start);
+   const sorted=cues.filter(c=>c.text).map(({start,end,text})=>({start,end,text})).sort((a,b)=>a.start-b.start);
    if(sorted.length>12000||new TextEncoder().encode(JSON.stringify(sorted)).byteLength>900000)throw Error(t("Too many captions for one save.","Tek kayıt için çok fazla satır."));
    const r=await c.ask({op:"save",cues:sorted,title:label});
    tell(t("Saved to History","Geçmişe kaydedildi")+" · "+r.saved);cues=[]
@@ -86,6 +86,7 @@
  function styleCaption(s){
   const a=s.opt.appearance;
   HexAppearance.apply(s.caption,s.box,s.text,a);
+  s.text.style.textWrap="balance";
   s.caption.style.bottom=a.bottom+"%";
   s.caption.style.maxHeight=(100-a.bottom)+"%";
   s.layout=null;
@@ -178,11 +179,60 @@
   const msg=e?.message||String(e);off(msg,true,true);notify(s.v,msg)
  }
  function changed(s){return !s.v.isConnected||s.v.currentSrc!==s.src||s.v.srcObject!==s.srcObject||pageKey()!==s.page}
+ // The output language contract applies to the very first paint, pending
+ // translations, failures, native tracks and the transcript saved to History.
  function format(s,c){
+  const {keep,targets}=s.opt;
   const lines=[];
-  if(c.partial||s.opt.keep||!s.opt.targets.length||s.opt.targets.includes(c.lang)||!c.values.size)lines.push(c.original);
-  for(const l of s.opt.targets)if(c.values.has(l))lines.push((s.opt.targets.length>1?l.toUpperCase()+" · ":"")+c.values.get(l));
-  c.text=lines.join("\n")
+  if(keep||!targets.length)lines.push(c.original);
+  for(const l of targets){
+   const text=l===c.lang?c.original:c.values.get(l);
+   if(!text||lines.includes(text))continue;
+   lines.push((targets.length>1?l.toUpperCase()+" · ":"")+text)
+  }
+  c.text=lines.join("\n");
+  if(c.text&&!c.readyAt)c.readyAt=performance.now();
+  if(c.text&&c.presented&&!c.saved){
+   c.saved=true;cues.push(c);
+   if(cues.length>=12000)fail(s,t("Stop and save this session.","Bu oturumu kaydet."))
+  }
+ }
+ const syncValue=x=>Math.min(3000,Math.max(-3000,Math.round(Number(x)||0)));
+ const reading=x=>["fast","relaxed"].includes(x)?x:"comfort";
+ function hold(c,mode){
+  const length=Array.from(c.text).length;
+  if(mode==="fast")return Math.min(3800,Math.max(1200,400+length*45));
+  if(mode==="relaxed")return Math.min(7000,Math.max(2500,650+length*83));
+  return Math.min(5200,Math.max(1800,650+length*63))
+ }
+ function visibleLine(s,now,mediaTime){
+  // Replay cues use the player's clock, including pauses. The live routes
+  // have no lookahead. Wait for a complete line and keep its place in order.
+  const delayed=Number.isFinite(mediaTime);
+  const clock=delayed?mediaTime-s.opt.syncMs:now-Math.max(0,s.opt.syncMs);
+  const speed=delayed?s.rate:1;
+  let latest=null;
+  for(const c of s.display){
+   if(!c.text||!c.readyAt)continue;
+   const due=delayed?c.start:c.readyAt;
+   if(due>clock||c.start<(s.shown?.start??-1))continue;
+   if(!latest||latest.start<c.start)latest=c
+  }
+  if(latest&&latest!==s.shown){
+   // A late result must not displace a newer cue or flash for a single tick.
+   const last=s.shown;
+   const until=delayed?latest.end:latest.readyAt+hold(latest,s.opt.reading);
+   const minimum=s.opt.reading==="fast"?650:s.opt.reading==="relaxed"?1450:1050;
+   if(clock<=until+700*speed&&(!last||clock-s.shownAt>=minimum*speed||clock<last.start)){
+    s.shown=latest;s.shownAt=clock
+   }
+  }
+  const c=s.shown;
+  if(!c||!c.text||clock<(delayed?c.start:c.readyAt))return "";
+  const period=hold(c,s.opt.reading)*speed;
+  const expires=delayed?Math.max(c.end,Math.min(c.start+period,s.shownAt+period),s.shownAt+1000*speed):
+                         Math.min(c.readyAt+7000,s.shownAt+period);
+  return clock<expires?c.text:""
  }
  function translationWarning(r){
   if(r.warning)return t("Translation queue full · try a longer delay","Çeviri sırası dolu · gecikmeyi artır");
@@ -221,15 +271,25 @@
  }
  function accept(s,r,start,end){
    if(!active(s))return;
-   s.processed++;s.backend=r.backend||s.backend;if(r.language)lastLanguage=r.language;
+   s.processed++;s.backend=r.backend||s.backend;
+   if(r.directEnglish)lastLanguage=r.spokenLanguage||'';else if(r.language)lastLanguage=r.language;
    if(!r.text)return;
-   const c={start,end,original:r.text,text:r.text,lang:r.language,values:new Map(),engines:new Set(),arrival:performance.now()};
-   s.display.push(c);cues.push(c);
+   const span=end-start;
+   const rate=s.v.playbackRate||1;
+   const timing=r.timing;
+   if(timing&&Number.isFinite(timing.from)&&Number.isFinite(timing.to)&&
+      timing.from>=0&&timing.to>timing.from&&timing.to*rate<=span+350){
+    const base=start;
+    start+=Math.min(span-100,Math.round(timing.from*rate));
+    end=Math.min(end,Math.max(start+100,base+Math.round(timing.to*rate)))
+   }
+   const c={start,end,original:r.text,text:"",lang:r.language,values:new Map(),engines:new Set(),presented:true};
+   format(s,c);
+   s.display.push(c);
    if(s.display.length>48)s.display.shift();
    if(r.translating)s.waiting.set(r.id,c);
-   else if(!r.unknown){s.translator="";s.warning=""}
-   if(r.unknown)s.warning=t("Select the spoken language for translation","Çeviri için konuşma dilini seç");
-   if(cues.length>=12000)fail(s,t("Stop and save this session.","Bu oturumu kaydet."))
+   else if(!r.unknown){s.translator=r.directEnglish?"Whisper → EN":"";s.warning=""}
+   if(r.unknown)s.warning=t("Select the spoken language for translation","Çeviri için konuşma dilini seç")
   }
  function submit(s){
   const used=s.used;
@@ -348,9 +408,9 @@
  }
  async function start(s){
   try{
-   const {speech,sourceLanguage,targets,translator,compute}=s.opt;
+   const {speech,sourceLanguage,targets,translator,compute,keep,modelKey,englishKey}=s.opt;
    s.host=link(r=>translated(s,r),e=>fail(s,e));
-   const reply=await s.host.ask({op:"start",speech,sourceLanguage,targets,translator,compute});
+   const reply=await s.host.ask({op:"start",speech,sourceLanguage,targets,translator,compute,keep,modelKey,englishKey});
    if(!active(s))return;
    s.backend=reply.backend;
    s.ctx=new AudioContext();
@@ -503,10 +563,9 @@
    if(!lead&&s.drain&&!s.pending&&!s.waiting.size&&now-s.draining>2800)return finish(s);
    state=(s.drain?r.paused:v.paused)?t("Paused","Duraklatıldı"):lead?t("Delayed","Gecikmeli")+" · "+lead+t(" s"," sn"):t("Live","Canlı");
    const time=lead?1000*(s.initial+r.currentTime*s.rate):v.currentTime*1000;
-   const c=lead?s.display.findLast(c=>c.start<=time+80&&c.end+180>time):s.display.at(-1);
-   const visible=c&&(lead||now-c.arrival<4900);
-   const text=visible?c.text:"";
+   const text=visibleLine(s,now,lead?time:NaN);
    drawCaption(s,text);
+   if(!text&&s.waiting.size&&!s.opt.keep)state=t("Translating…","Çevriliyor…");
    if(s.pending&&!s.display.length)state=t("Transcribing…","Metne çevriliyor…");
    s.noSignal=v.currentTime-s.initial>6&&!s.heard;
    if(s.noSignal)state=t("No signal · try computer audio in the extension","Sinyal yok · eklentiden bilgisayar sesini dene");
@@ -522,6 +581,17 @@
  const encryptedVideos=new WeakMap();
  const protectedPlayer=v=>!!v.mediaKeys||(encryptedVideos.has(v)&&encryptedVideos.get(v)===(v.currentSrc||v.srcObject));
  const language=x=>(x.language||"").toLowerCase().split(/[-_]/)[0];
+ // Native subtitles can also be showing during an audio capture. Suppress
+ // only visible caption tracks in target-only mode, then restore them on Stop.
+ function hideSourceTracks(s){
+  if(!active(s)||s.opt.keep||!s.opt.targets.length)return;
+  try{
+   for(const track of Array.from(s.v.textTracks||[])){
+    if(track.mode!=="showing"||!["subtitles","captions"].includes(track.kind))continue;
+    s.modes.set(track,"showing");track.mode="hidden"
+   }
+  }catch{}
+ }
  function restore(s){
   for(const [track,mode] of s.modes){
    try{if(track.mode==="hidden")track.mode=mode}catch{}
@@ -620,7 +690,7 @@
   const key=item.start+"|"+item.end+"|"+item.text;
   let c=s.trackCache.get(key);
   if(!c){
-   c={start:item.start,end:item.end,original:item.text,text:item.text,lang:s.lang,values:new Map(),engines:new Set()};
+   c={start:item.start,end:item.end,original:item.text,text:"",lang:s.lang,values:new Map(),engines:new Set()};
    if(s.trackCache.size>=96)s.trackCache.delete(s.trackCache.keys().next().value);
    s.trackCache.set(key,c)
   }
@@ -630,6 +700,7 @@
    host.ask({op:"cue",language:s.lang,text:c.original}).then(r=>{
     if(!active(s)||s.host!==host)return;
     if(r.language)c.lang=r.language;
+    format(s,c);
     if(r.translating)s.waiting.set(r.id,c);
     if(r.unknown)s.warning=t("Select the caption language","Altyazı dilini seç")
    }).catch(()=>{if(s.host===host)s.warning=t("Text translation unavailable","Metin çevirisi kullanılamıyor")})
@@ -654,7 +725,7 @@
      t("Enable player CC or allow computer audio","Oynatıcıda altyazıyı aç ya da bilgisayar sesine izin ver");
    return show(s,"",note,[s.reason,note].filter(Boolean).join(" · "))
   }
-  const time=s.v.currentTime,items=near(s.primary,time,s.opt.lead);
+  const time=s.v.currentTime-s.opt.syncMs/1000,items=near(s.primary,time,s.opt.lead);
   s.phase="timed";s.kind="tracks";lastLanguage=s.lang;
   const lines=[],live=[];
   for(const [lang,track] of s.native){
@@ -666,12 +737,8 @@
    if(item.start>time*1000+1)continue;
    for(const l of s.native.keys())c.values.delete(l);
    for(const [l,value] of live)c.values.set(l,value);
-   format(s,c);
-   if(!c.saved){
-    c.saved=true;cues.push(c);
-    if(cues.length>=12000)return fail(s,t("Stop and save this session.","Bu oturumu kaydet."))
-   }
-   lines.push(...c.text.split("\n"))
+   c.presented=true;format(s,c);
+   if(c.text)lines.push(...c.text.split("\n"))
   }
   if(!lines.length)for(const [l,value] of live)lines.push((s.opt.targets.length>1?l.toUpperCase()+" · ":"")+value);
   const codes=[s.lang,...s.native.keys()].filter(Boolean).join(" + ").toUpperCase();
@@ -696,7 +763,7 @@
   const playing=systemPlaying(s),now=performance.now();
   if(playing===s.playing&&now-s.lastPulse<950)return;
   if(playing!==s.playing){
-   s.epoch++;s.playing=playing;s.processed=0;s.lastSignal=now;s.display=[];s.waiting.clear();s.silent=0;s.lag=0;s.speechAt=0;s.delayed=false;
+   s.epoch++;s.playing=playing;s.processed=0;s.lastSignal=now;s.shown=null;s.display=[];s.waiting.clear();s.silent=0;s.lag=0;s.speechAt=0;s.delayed=false;
    s.warning="";s.translator="";s.caption.hidden=true;s.playAt=s.v.currentTime*1000
   }
   s.lastPulse=now;
@@ -710,7 +777,7 @@
    if(!s?.alt||s.v.ended||changed(s))return status()
   }
   s.kind="monitor";s.phase="starting";s.epoch=0;
-  s.host?.close();s.host=null;restore(s);s.waiting.clear();s.trackCache.clear();s.display=[];
+  s.host?.close();s.host=null;restore(s);hideSourceTracks(s);s.waiting.clear();s.trackCache.clear();s.shown=null;s.display=[];
   s.translator="";s.warning="";lastLanguage="";
   try{
    s.host=link(r=>{
@@ -729,8 +796,8 @@
     const end=Math.round(Math.max(s.playAt+100,s.v.currentTime*1000-s.lag*s.v.playbackRate));
     accept(s,r,Math.max(Math.round(s.playAt),end-Math.round(3000*s.v.playbackRate)),end)
    },e=>fail(s,e),"monitor");
-   const {speech,sourceLanguage,targets,translator,compute}=s.opt;
-   const reply=await s.host.ask({op:"start",input:"monitor",permit:req.permit,speech,sourceLanguage,targets,translator,compute});
+   const {speech,sourceLanguage,targets,translator,compute,keep,modelKey,englishKey}=s.opt;
+   const reply=await s.host.ask({op:"start",input:"monitor",permit:req.permit,speech,sourceLanguage,targets,translator,compute,keep,modelKey,englishKey});
    if(!active(s))return status();
    s.backend=reply.backend;s.monitorReady=true;s.phase="live";
    for(const event of ["play","pause","playing","waiting","seeking","seeked","volumechange","ended"]){
@@ -749,7 +816,7 @@
   s.drm=s.drm||protectedPlayer(s.v);
   if(s.kind!=="monitor")return tracksTick(s,now);
   pulse(s);if(!active(s))return;
-  const c=s.display.at(-1),text=c&&now-c.arrival<4900?c.text:"";
+  const text=visibleLine(s,now,NaN);
   const state=!s.monitorReady?t("Connecting…","Bağlanıyor…"):!s.playing?
     (s.v.muted||!s.v.volume?t("Unmute video","Video sesini aç"):t("Paused","Duraklatıldı")):
     s.delayed||s.speechAt&&now-s.speechAt>7500?t("Audio received · model behind","Ses alındı · model yetişemiyor"):
@@ -771,7 +838,7 @@
    if(!confirm(t("Discard unsaved captions from the previous video?","Önceki videonun kaydedilmemiş altyazıları silinsin mi?")))return status();
    cues=[]
   }
-  const opt={appearance:HexAppearance.normalize(opts.appearance),route:["tracks","video","monitor"].includes(opts.route)?opts.route:"auto",lead:[6,10,16].includes(opts.lead)?opts.lead:0,speech:opts.speech||"smart",compute:opts.compute||"auto",sourceLanguage:opts.sourceLanguage||"auto",translator:opts.translator||"offline",keep:opts.keep!==false,targets:opts.targets||[]};
+  const opt={appearance:HexAppearance.normalize(opts.appearance),route:["tracks","video","monitor"].includes(opts.route)?opts.route:"auto",lead:[6,10,16].includes(opts.lead)?opts.lead:0,speech:opts.speech||"smart",compute:opts.compute||"auto",sourceLanguage:opts.sourceLanguage||"auto",translator:opts.translator||"offline",keep:opts.keep===true,targets:opts.targets||[],reading:reading(opts.reading),syncMs:syncValue(opts.syncMs),modelKey:opts.modelKey||"",englishKey:opts.englishKey||""};
   source=v.currentSrc;sourcePage=pageKey();label=document.title.slice(0,90)||"Video";lastLanguage="";
   const drm=protectedPlayer(v);
   const alt=force||drm||opt.route==="tracks"||opt.route==="monitor"||!(v.captureStream||v.mozCaptureStream);
@@ -779,6 +846,10 @@
     sessionKey:Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-"),srcObject:v.srcObject,src:source,page:pageKey(),rate:v.playbackRate,muted:v.muted,wasPlaying:!v.paused,abort:new AbortController(),
     samples:new Int16Array(48000),pending:0,processed:0,used:0,display:[],waiting:new Map(),created:performance.now(),phase:"starting"};
   v.addEventListener("encrypted",()=>{encryptedVideos.set(v,v.currentSrc||v.srcObject);s.drm=true;if(!s.alt)alternate(s,true)},{signal:s.abort.signal});
+  if(opt.targets.length&&!opt.keep){
+   v.textTracks?.addEventListener?.("change",()=>hideSourceTracks(s),{signal:s.abort.signal});
+   hideSourceTracks(s)
+  }
   if(!alt&&opt.lead)v.pause();
   layer(s);
   if(alt)s.shade.hidden=s.note.hidden=s.meter.hidden=true;
@@ -789,6 +860,15 @@
  api.runtime.onMessage.addListener((req,sender,respond)=>{
   if(sender.id!==api.runtime.id||req.channel!=="hex-captions")return;
   if(req.ui)ui=req.ui==="tr"?"tr":"en";
+  if(req.op==="timing"){
+   if(sender.url!==api.runtime.getURL("popup.html"))return;
+   if(session&&session.sessionKey===req.sessionKey){
+    session.opt.reading=reading(req.reading);
+    session.opt.syncMs=syncValue(req.syncMs);
+    session.shown=null;tick(session)
+   }
+   respond(status());return
+  }
   if(req.op==="appearance"){
    if(sender.url!==api.runtime.getURL("popup.html"))return;
    if(session&&session.sessionKey===req.sessionKey){

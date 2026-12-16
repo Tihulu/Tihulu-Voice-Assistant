@@ -237,7 +237,7 @@ function render(){
  set("state",stateLabel(state));$("state").classList.toggle("hot",state==="recording");
  set("timer",session?.source==="file"?"– – : – –":clock(live?job.elapsed:session?.duration));
  set("modeInfo",live?((job.lag>1?job.lag+" s · ":"")+(job.backend||"Hex")):
-   selected?session?.backend||"Hex CLI":val("speechEngine")==="media"?"Media Center · "+val("compute").toUpperCase():(val("mode")==="clips"||val("language")||val("stt")?"Hex CLI":"Hex · "+tr("Local","Yerel")));
+   selected?session?.backend||"Hex CLI":val("speechEngine")==="media"?"Whisper · "+val("compute").toUpperCase():(val("mode")==="clips"||val("language")||val("stt")?"Hex CLI":"Hex · "+tr("Local","Yerel")));
  $("record").disabled=busy||!connected||(live&&["finishing","pausing"].includes(state));
  $("record").classList.toggle("stop",live);
  const recLabel=live?(state==="importing"?tr("Cancel","İptal"):tr("Stop & save","Bitir ve kaydet")):
@@ -545,6 +545,7 @@ async function init(){
  $("speech").open=!!(cfg.language||cfg.stt);
  job=await api("status");connected=true;
  bind();translate();
+ action("market",openMarket);action("marketPanel",openMarket);
  action("testGPU",async()=>{
    $("testGPU").disabled=true;
    set("gpuInfo",tr("Checking GPU backends with synthetic audio…","GPU motorları yapay sesle deneniyor…"));

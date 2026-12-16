@@ -42,29 +42,54 @@ if [[ -z "$exe" ]]; then
    exe="$target/release/hex-helper"
  fi
 fi
-[[ "$("$exe" --version)" == "0.8.1" ]] || { echo 'Expected Hex Helper Rust 0.8.1'; exit 1; }
+[[ "$("$exe" --version)" == "0.9.0" ]] || { echo 'Expected Hex Helper Rust 0.9.0'; exit 1; }
 version="$stage/release"
 mkdir "$version"
 install -m 755 "$exe" "$version/hex-helper"
-if [[ "$exe" == ./prebuilt/hex-helper && -d ./prebuilt/runtimes ]]; then
- mkdir "$version/runtimes" "$version/models"
- for item in ./prebuilt/runtimes/whisper-cli-{cpu,vulkan,cuda,hip}; do
-  [[ ! -f "$item" ]] || install -m 755 "$item" "$version/runtimes/"
- done
- if [[ -f ./prebuilt/runtimes/.avx2-vulkan ]]; then touch "$version/runtimes/.avx2-vulkan"; fi
- if [[ -f ./prebuilt/models/ggml-tiny-q5_1.bin ]]; then
-  install -m 644 ./prebuilt/models/ggml-tiny-q5_1.bin "$version/models/"
- fi
- if [[ -d ../THIRD_PARTY/speech ]]; then cp -R ../THIRD_PARTY/speech "$version/"; fi
-elif [[ "${HEX_HELPER_BUILD_SPEECH:-0}" == 1 ]]; then
- bash build-speech.sh "$version"
-elif [[ -f "$base/current/.hex-helper" ]]; then
- # A source upgrade should not drop a working bundled decoder or local model.
+# Inspect file metadata with the new binary. No engine, audio device, model load
+# or network access is needed for discovery.
+# The archive executable lives beside its own fallback model. Probe from
+# the empty staging area so that file is never mistaken for a prior install.
+inventory=$("$version/hex-helper" speech-inventory)
+reuse=0
+if [[ $inventory == *'"kind":"ggml"'* ]]; then
+ reuse=1
+ echo "Reusing installed Whisper models."
+fi
+mkdir -p "$version/runtimes" "$version/models"
+if [[ -f "$base/current/.hex-helper" ]]; then
+ # Preserve locally bundled models and backends across a switch of versions.
+ # Keep one disk copy where possible. Do not write through an old hard link.
  for item in runtimes models speech; do
   if [[ -d "$base/current/$item" && ! -L "$base/current/$item" ]]; then
-   cp -a -- "$base/current/$item" "$version/"
+   mkdir -p "$version/$item"
+   if [[ $item == models ]]; then
+    cp -al -- "$base/current/$item/." "$version/$item/" 2>/dev/null || cp -an -- "$base/current/$item/." "$version/$item/"
+   else
+    cp -a -- "$base/current/$item/." "$version/$item/"
+   fi
   fi
  done
+fi
+if [[ "$exe" == ./prebuilt/hex-helper && -d ./prebuilt/runtimes ]]; then
+ for item in ./prebuilt/runtimes/whisper-cli-{cpu,vulkan,cuda,hip}; do
+  if [[ -f "$item" ]]; then
+   rm -f -- "$version/runtimes/${item##*/}"
+   install -m 755 "$item" "$version/runtimes/"
+  fi
+ done
+ if [[ -f ./prebuilt/runtimes/.avx2-vulkan && ! -e "$version/runtimes/.avx2-vulkan" ]]; then touch "$version/runtimes/.avx2-vulkan"; fi
+ if [[ $reuse == 0 && -f ./prebuilt/models/ggml-tiny-q5_1.bin ]]; then
+  install -m 644 ./prebuilt/models/ggml-tiny-q5_1.bin "$version/models/"
+ fi
+ if [[ -d ../THIRD_PARTY/speech ]]; then cp -R --remove-destination ../THIRD_PARTY/speech "$version/"; fi
+elif [[ "${HEX_HELPER_BUILD_SPEECH:-0}" == 1 ]]; then
+ if [[ $inventory == *'"whisperCPU":true'* || -x "$version/runtimes/whisper-cli-cpu" ]]; then
+  echo "Using the installed speech runtime."
+  if [[ $reuse == 0 ]]; then HEX_HELPER_ONLY_MODEL=1 bash build-speech.sh "$version"; fi
+ else
+  HEX_HELPER_SKIP_MODEL=$reuse bash build-speech.sh "$version"
+ fi
 fi
 cp README.md PORTABLE.md ui/icon.svg "$version/"
 if [[ -f ../LICENSE ]]; then cp ../LICENSE "$version/"; fi
@@ -127,10 +152,10 @@ if [[ -z "${HEX_HELPER_NO_HOSTS:-}" ]]; then
  "$bin" browser-repair --no-start
 fi
 command -v update-desktop-database >/dev/null && update-desktop-database "$data/applications" >/dev/null 2>&1 || :
-echo "Installed Hex Helper Rust 0.8.1 • $bin"
+echo "Installed Hex Helper Rust 0.9.0 • $bin"
 echo "Optional browser add-ons are ready in $browser"
 if ! command -v parec >/dev/null && ! command -v pw-record >/dev/null; then echo 'Audio capture needs pulseaudio-utils or pipewire-bin.'; fi
-if active=$("$bin" status 2>/dev/null) && [[ $active != *'"version":"0.8.1"'* ]]; then
+if active=$("$bin" status 2>/dev/null) && [[ $active != *'"version":"0.9.0"'* ]]; then
  echo "An older Hex Helper is still running. Save, quit the engine, then reopen Hex Helper."
  exit 0
 fi

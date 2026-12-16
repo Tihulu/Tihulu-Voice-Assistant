@@ -19,6 +19,7 @@ fetch_verified() {
    echo "$hash  $file" | shasum -a 256 -c -
  fi
 }
+if [[ "${HEX_HELPER_ONLY_MODEL:-0}" != 1 ]]; then
 fetch_verified https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.9.5 source.tar.gz ff1a9053feb509ff9d7729703355541ae9690073a6b1c40eb692c962e0dc1720
 tar xzf source.tar.gz
 src=$tmp/whisper.cpp-1.9.5
@@ -43,6 +44,8 @@ else
     build_runtime cuda -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=native || echo "CUDA build unavailable. Other backends remain enabled."
  fi
 fi
+fi
+if [[ ${HEX_HELPER_SKIP_MODEL:-0} == 1 ]]; then echo 'Keeping existing Whisper weights.'; exit 0; fi
 fetch_verified 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin' tiny.bin 818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7
 install -m 600 tiny.bin "$dst/models/ggml-tiny-q5_1.bin"
 echo "Local Whisper runtimes and starter model verified."

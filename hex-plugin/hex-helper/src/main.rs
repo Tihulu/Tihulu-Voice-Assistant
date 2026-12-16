@@ -7,6 +7,7 @@ mod browser_link;
 mod common;
 mod documents;
 mod layout;
+mod market;
 mod mcp;
 mod media;
 mod memory;
@@ -87,6 +88,8 @@ enum Action {
     PrepareUpgrade,
     /// Inspect installed Media Center engines and GPU
     Media,
+    /// Inspect local speech resources without launching the desktop or loading a model
+    SpeechInventory,
     /// Run the selected local GPU backend with synthetic audio
     TestGpu,
     Watch {
@@ -534,6 +537,10 @@ fn main() -> Result<()> {
             launch(false)?;
             ("connections", empty)
         }
+        Action::SpeechInventory => {
+            println!("{}", media::inventory());
+            return Ok(());
+        }
         Action::Media => {
             launch(false)?;
             ("media", empty)
@@ -548,8 +555,7 @@ fn main() -> Result<()> {
             };
             // 0.7.x reports the recording state but not background caption jobs.
             ensure!(
-                matches!(status.s("state"), "idle" | "done" | "error")
-                    && status["busy"] != true,
+                matches!(status.s("state"), "idle" | "done" | "error") && status["busy"] != true,
                 "Hex Helper is busy. Finish the current session, then run the installer again."
             );
             if status.s("version") == VERSION {

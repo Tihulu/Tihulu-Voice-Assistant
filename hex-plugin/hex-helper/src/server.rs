@@ -24,8 +24,12 @@ struct Service {
 fn static_file(route: &str) -> Option<(&'static str, &'static str)> {
     Some(match route {
         "/" => (include_str!("../ui/index.html"), "text/html"),
-        "/appearance.js" => (include_str!("../extension/appearance.js"), "text/javascript"),
+        "/appearance.js" => (
+            include_str!("../extension/appearance.js"),
+            "text/javascript",
+        ),
         "/appearance.css" => (include_str!("../extension/appearance.css"), "text/css"),
+        "/market.js" => (include_str!("../ui/market.js"), "text/javascript"),
         "/app.js" => (include_str!("../ui/app.js"), "text/javascript"),
         "/studio.js" => (include_str!("../ui/studio.js"), "text/javascript"),
         "/create.js" => (include_str!("../ui/create.js"), "text/javascript"),
@@ -122,7 +126,9 @@ impl Service {
                 s["desktop"] = json!(self.desktop);
                 let sessions = self.link.session_count();
                 s["captionSessions"] = json!(sessions);
-                s["busy"] = json!(e.active() || sessions > 0 || self.queue.active());
+                s["busy"] = json!(
+                    e.active() || sessions > 0 || self.queue.active() || crate::market::busy()
+                );
                 s["version"] = json!(VERSION);
                 s["engine"] = json!("rust");
                 Ok(s)
@@ -131,6 +137,7 @@ impl Service {
                 json!({"settings":store::prefs(&V::Null,false)?,"audio":audio::devices(),"home":home(),"opencode1":mcp::config(true),"opencode2":mcp::config(false),"media":media::inventory(),"gpu":media::gpu()}),
             ),
             "media" => Ok(json!({"media":media::inventory(),"gpu":media::gpu()})),
+            "market-install" => crate::market::install(&a),
             "test-gpu" => media::test_gpu(&store::prefs(&a["settings"], false)?),
             "devices" => Ok(audio::devices()),
             "preferences" => store::prefs(&a["settings"], true),
@@ -196,7 +203,10 @@ impl Service {
             "shutdown" => {
                 if a["ifIdle"] == true {
                     ensure!(
-                        !e.active() && !self.link.active() && !self.queue.active(),
+                        !e.active()
+                            && !self.link.active()
+                            && !self.queue.active()
+                            && !crate::market::busy(),
                         "Finish the current session before upgrading."
                     );
                 }
@@ -422,6 +432,7 @@ pub fn serve(desktop: bool) -> Result<()> {
                     && since.elapsed().as_secs() >= 45
                     && !server.engine.active()
                     && !server.queue.active()
+                    && !crate::market::busy()
                     && server.hub.accounts.lock().unwrap().info()["pending"]
                         .rows()
                         .is_empty()
