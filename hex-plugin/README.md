@@ -1,20 +1,32 @@
-# Hex Helper 0.9.1
+# Hex Helper 0.9.2
 
-A standalone build of the caption extension and its local Rust companion. This directory has its own installer, source, tests and license. Use this folder for the 0.9.1 version.
+A standalone build of the caption extension and its local Rust companion. This directory has its own installer, source, tests and license. Use this folder for the 0.9.2 version.
 
 ## Linux x86_64 · Tek komutla kurulum
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Tihulu/Tihulu-Voice-Assistant/hex-helper-0.9.1/hex-plugin/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Tihulu/Tihulu-Voice-Assistant/hex-helper-0.9.2/hex-plugin/install.sh | bash
 ```
 
 Önce açık kaydı bitir, altyazıları kaydet ve durdur. Betik kodu doğrular ve kullanıcı hesabında derler. Sistem paketlerini değiştirmez. Bash, curl, tar, xz, sha256sum ve C derleyicisi gerekir. Mevcut ses modeli korunur. CMake ve C++ varsa ilk kurulumda Whisper ve küçük bir model de hazırlanır. Kurulumdan sonra `brave://extensions` üzerinden Hex Helper’ı yeniden yükle ve video sekmesini yenile. İlk kurulumda geliştirici modunu açıp paketlenmemiş eklenti klasörünü seç.
 
 **Aa Görünüm** ile yazı tipini, puntoyu, kalınlığı, gölgeyi veya konturu, renkleri, yazı ve arka plan opaklığını ve videodaki konumu ayarla. Masaüstünde **Aa · Altyazı görünümü** veya yüzen pencerede **Aa** düğmesini kullan. Kısa ağ kesintilerinde daha fazla tampon için **10 sn** seçeneğini dene.
 
+## İngilizce altyazıda GPU kurulumu
+
+Eski sürümde **CPU · GPU unavailable · Auto · runtime failed** gördüysen önce altyazıları durdur, kayıtlarını kaydet ve şu komutu çalıştır.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Tihulu/Tihulu-Voice-Assistant/hex-helper-0.9.2/hex-plugin/install.sh | HEX_HELPER_BUILD_GPU=1 bash
+```
+
+Betik kurulu modelleri korur ve yerel motoru Türkçe → İngilizce ayarlarıyla dener. Çalışan GPU motoru varsa derlemeyi atlar. Gerekirse uyumlu CUDA araçlarını, ardından Vulkan'ı dener. Derleme için Make ve C++ gerekir. CMake yoksa doğrulanmış geçici bir kopyasını kullanır. Ekran kartı sürücüsünü değiştirmez. Bu işlem birkaç dakika sürebilir.
+
+Son kontrolde **PASS** ile birlikte **GPU · CUDA** veya **GPU · Vulkan** görmen gerekir. Brave'de eklentiyi yeniden yükle, video sayfasını yenile ve sürümün **0.9.2** olduğunu kontrol et. Sonra **AI Market → GPU ve motor → EN dene** ile aynı testi tekrarlayabilirsin. Terminalden `~/.local/bin/hex-helper gpu-check --english` komutu da çalışır. Test üç saniyelik yapay bir sinyal kullanır. Mikrofonu açmaz ve çeviri doğruluğunu ölçmez.
+
 ## Gecikmeli oynatmada ses
 
-0.9.1, Chromium tabanlı tarayıcılarda 6, 10 ve 16 saniyelik oynatma sırasında duyulabilen düzenli tıklamaları giderir. Oynatıcı, kendi kaydettiği Opus paketlerini ses örneği sayısına göre art arda yerleştirir ve görüntü karelerini aynı zaman çizelgesine uyarlar. Güncellemeden sonra eklentide **0.9.1** yazdığını kontrol et. Gecikme ayarını değiştirmen gerekmez.
+0.9.2, Chromium tabanlı tarayıcılarda 6, 10 ve 16 saniyelik oynatma sırasında duyulabilen düzenli tıklamaları giderir. Oynatıcı, kendi kaydettiği Opus paketlerini ses örneği sayısına göre art arda yerleştirir ve görüntü karelerini aynı zaman çizelgesine uyarlar. Güncellemeden sonra eklentide **0.9.2** yazdığını kontrol et. Gecikme ayarını değiştirmen gerekmez.
 
 ## Türkçe videoda yalnız İngilizce altyazı
 

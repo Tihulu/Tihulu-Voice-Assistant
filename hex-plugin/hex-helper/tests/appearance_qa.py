@@ -21,7 +21,7 @@ SHIM = """() => {
  chrome.tabs={query:async()=>[{id:1}],sendMessage:async(id,data)=>new Promise(resolve=>
   listener(data,{id:"test",url:chrome.runtime.getURL("popup.html")},resolve))};
  chrome.scripting={executeScript:async()=>{}};
- window.HexTransport={probe:async()=>({info:{version:"0.9.1"},mode:"flatpak"})};
+ window.HexTransport={probe:async()=>({info:{version:"0.9.2"},mode:"flatpak"})};
  const track=clip.addTextTrack("subtitles","Türkçe","tr");
  track.mode="showing";track.addCue(new VTTCue(0,30,"Gece bizim."));
  window.track=track;
@@ -65,8 +65,22 @@ def popup(browser, url, errors):
         }""", (ROOT / "extension/popup.html").read_text())
         page.add_style_tag(path=str(ROOT / "extension/appearance.css"))
         for f in ["appearance", "video", "popup"]:
+            if attempt and f == "popup":
+                page.evaluate("""() => {
+                    const send=chrome.tabs.sendMessage;
+                    window.sampleStatus={active:true,phase:"live",backend:"Whisper · ggml-small.bin · CPU · CUDA · libcublas missing / Vulkan · no GPU backend"};
+                    chrome.tabs.sendMessage=(id,m)=>m.op==="status" && window.sampleStatus ?
+                        Promise.resolve(window.sampleStatus) : send(id,m);
+                }""")
             text = (ROOT / "extension" / (f+".js")).read_text()
             page.add_script_tag(content="(()=>{\n"+text+"\n})()")
+        if attempt:
+            page.locator("#gpuNote").filter(has_text="CUDA · libcublas missing").wait_for()
+            assert "Vulkan · no GPU backend" in page.locator("#gpuNote").inner_text()
+            page.evaluate("window.sampleStatus.backend='Whisper · ggml-small.bin · GPU · CUDA'")
+            page.locator("#gpuNote").wait_for(state="hidden")
+            assert page.locator("#hardware").text_content() == "GPU · CUDA"
+            page.evaluate("window.sampleStatus=null")
         page.wait_for_selector("#retry:enabled")
         if attempt:
             page.click("#look")
@@ -144,10 +158,25 @@ def wait_desktop(page):
 def desktop(browser, directory, errors):
     home = directory / "home"
     home.mkdir()
+    # A fixture for the English caption test. Only report an active backend
+    # when the actual desktop request sets all short translation flags.
+    model = home / "data/jarvis/hex-helper/models/ggml-small.bin"
+    model.parent.mkdir(parents=True)
+    model.write_bytes(b"lmgg" + bytes(1048576))
+    backend = home / "whisper-cli-cuda"
+    backend.write_text("""#!/usr/bin/env python3
+import sys, pathlib
+a = sys.argv
+assert '-ng' not in a and '--translate' in a and '-ojf' in a and a[a.index('-l')+1]=='tr'
+print('whisper_backend_init_gpu: using CUDA0 backend',file=sys.stderr)
+pathlib.Path(a[a.index('-of')+1]+'.txt').write_text('Test')
+""")
+    backend.chmod(0o700)
     runtime = home / "run"
     runtime.mkdir(mode=0o700)
     env = dict(os.environ, HOME=str(home), XDG_DATA_HOME=str(home / "data"),
-               XDG_CONFIG_HOME=str(home / "config"), XDG_RUNTIME_DIR=str(runtime))
+               XDG_CONFIG_HOME=str(home / "config"), XDG_RUNTIME_DIR=str(runtime),
+               PATH=str(home)+os.pathsep+os.environ["PATH"])
     process = sp.Popen([str(BIN), "engine"], env=env, stdout=sp.DEVNULL)
     try:
         info = runtime / "hex-helper-run/engine.json"
@@ -170,6 +199,8 @@ def desktop(browser, directory, errors):
         assert page.locator(".modelRow").count()==7
         shot(page,"catalog")
         page.locator(".marketTabs button").nth(2).click()
+        page.locator(".marketPane button").nth(1).click()
+        page.locator(".marketNotice").filter(has_text="GPU · CUDA").wait_for()
         shot(page,"gpu")
         page.locator(".marketTabs button").first.click()
         page.locator(".marketGrid select").nth(2).select_option("whisper")

@@ -7,7 +7,7 @@ async function openMarket(){
  const notice=el("div",null,"marketNotice"),pane=el("div",null,"marketPane");
  notice.setAttribute("role","status");
  wrap.append(banner,tabs,notice,pane);
- let page="installed",inProgress=false,verified="",refreshing=false;
+ let page="installed",inProgress=false,refreshing=false;
  const installed=tr("Installed","Kurulu"),local=tr("Local models","Yerel modeller");
  const choices=[["installed",local],["download",tr("Get models","Model ekle")],["hardware",tr("GPU & runtime","GPU ve motor")]];
  function message(text,warning=false){
@@ -30,7 +30,7 @@ async function openMarket(){
   if(inProgress)return;
   const item=setup.media.market.items.find(m=>m.id===id),gpu=id==="gpu-runtime";
   const runtime=!gpu&&!item?.speech&&!setup.media.market.localTranslation;
-  const parts=[gpu?tr("Build a private GPU backend from verified whisper.cpp sources? This may take several minutes. Requires CMake and C++.","Doğrulanmış whisper.cpp kaynaklarından GPU motoru derlensin mi? Birkaç dakika sürebilir. CMake ve C++ gerekir."):
+  const parts=[gpu?tr("Build a GPU backend from verified whisper.cpp sources? This takes several minutes and needs Make and C++. A temporary CMake will be downloaded if missing.","Doğrulanan whisper.cpp kaynaklarından GPU motoru derlensin mi? İşlem birkaç dakika sürebilir. Make ve C++ gerekir. CMake yoksa geçici olarak indirilir."):
    item&&!item.installed?tr("Download","İndir")+" · "+item.title+"  ("+item.mb+" MB)":""];
   if(runtime)parts.push(tr("Set up CTranslate2 and SentencePiece with Python in a private environment from PyPI. Existing language files will be reused.","CTranslate2 ve SentencePiece, PyPI üzerinden özel Python ortamına kurulacak. Mevcut dil dosyaları kullanılacak."));
   if(!confirm(parts.filter(Boolean).join("\n\n")))return;
@@ -131,22 +131,31 @@ async function openMarket(){
    pane.append(el("p",tr("First-time Argos setup also installs a private Python runtime for translation. German and Turkish can translate via English when both pairs are available.","İlk Argos kurulumunda çeviri için özel Python ortamı da hazırlanır. Gerekli iki çift kuruluysa Türkçe ve Almanca arasında İngilizce üzerinden çeviri yapılır.")))
   }else{
    section(tr("Detected hardware","Algılanan donanım"));
-   const kinds=[...new Set([...(m.cudaWorker?["CUDA · Faster Whisper"]:[]),...(m.accelerators||[])])];
+   const kinds=[...new Set([...(m.cudaWorker?["CUDA · Faster Whisper"]:[]),...(m.accelerators||[]).map(k=>k==="Auto"?"Whisper CLI":k)])];
    row(pane,setup.gpu?.description||tr("No GPU identified","GPU algılanmadı"),tr("Device scan","Donanım taraması"));
    row(pane,kinds.join(" / ")||tr("No GPU runtime found","GPU motoru bulunamadı"),tr("Installed speech backends","Kurulu konuşma motorları"));
    section(tr("Verify speech acceleration","Konuşma hızlandırmasını doğrula"));
    const pick=val("mediaModel");
-   const backend=ready.find(m=>m.id===pick)?.name||auto;
-   const r=row(pane,backend,tr("Test with synthetic audio. No microphone.","Yapay sesle test edilir. Mikrofon kullanılmaz."));
-   const test=button(r,tr("Test GPU","GPU’yu dene"),async()=>{
-    test.disabled=true;message(tr("Running a test decode…","Deneme yapılıyor…"));
-    try{
-     const result=await api("test-gpu",{settings:preferences()});
-     verified=(result.accelerator||"CUDA")+tr(" confirmed on test audio."," test sesiyle doğrulandı.");
-     message(verified)
-    }catch(e){message(e.message,true)}finally{test.disabled=false}
-   });
-   test.disabled=lock||!ready.some(m=>m.gpu&&(!pick||m.id===pick));
+   const verify=(english)=>{
+    const selected=english?(cfg.englishModel||pick):pick;
+    const model=ready.find(m=>m.id===selected);
+    const title=english?tr("English captions","İngilizce altyazı"):tr("Speech recognition","Konuşma tanıma");
+    const detail=english?tr("Turkish → English · 3-second caption settings","Türkçe → İngilizce · 3 saniyelik altyazı ayarları"):tr("Synthetic audio · No microphone","Yapay ses · Mikrofon kullanılmaz");
+    const r=row(pane,title+" · "+(model?.name||auto),detail);
+    const test=button(r,english?tr("Test EN","EN dene"):tr("Test GPU","GPU’yu dene"),async()=>{
+     if(inProgress)return;
+     inProgress=true;message(tr("Testing ","Deneniyor · ")+title+"…");renderMarket();
+     try{
+      const result=await api("test-gpu",{settings:preferences(),english});
+      if(!result.gpu_verified&&!result.cuda_tested)throw Error(tr("No verified GPU","GPU doğrulanamadı"));
+      message(title+" · "+(result.backend||result.accelerator||"CUDA")+tr(" confirmed on test audio."," test sesiyle doğrulandı."))
+     }catch(e){message(e.message,true)}
+     finally{inProgress=false;renderMarket()}
+    });
+    test.disabled=lock||!ready.some(m=>m.gpu&&(!english||m.english)&&(!selected||m.id===selected));
+    if(test.disabled&&!lock)r.querySelector("small").textContent=english?tr("Select multilingual Whisper and install a GPU backend.","Çok dilli Whisper seç ve GPU motoru kur."):tr("Install a GPU backend or select a compatible model.","GPU motoru kur veya uyumlu model seç.")
+   };
+   verify(false);verify(true);
    if(summary.gpuBuild){
     const build=row(pane,tr("Linux GPU backend","Linux GPU motoru"),tr("Tries installed CUDA tools, then Vulkan. Keeps existing models and drivers.","Önce kurulu CUDA araçlarını, sonra Vulkan’ı dener. Model ve sürücüleri korur."));
     button(build,tr("Build","Derle"),()=>install("gpu-runtime")).disabled=lock

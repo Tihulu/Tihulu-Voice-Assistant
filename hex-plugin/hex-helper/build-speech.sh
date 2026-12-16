@@ -36,12 +36,14 @@ if [[ $(uname -s) == Darwin ]]; then
  build_runtime metal -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON
 else
  build_runtime cpu -DGGML_BMI2=OFF -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_F16C=OFF -DGGML_FMA=OFF -DGGML_SSE42=OFF
- if command -v glslc >/dev/null; then
-    build_runtime vulkan -DGGML_VULKAN=ON || echo "Vulkan build failed. Check Vulkan headers and SPIRV-Headers."
- fi
- if ! command -v nvcc >/dev/null && [[ -x /usr/local/cuda/bin/nvcc ]]; then export PATH="/usr/local/cuda/bin:$PATH"; fi
- if command -v nvcc >/dev/null && command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null; then
-    build_runtime cuda -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=native || echo "CUDA build unavailable. Other backends remain enabled."
+ if [[ ${HEX_HELPER_BUILD_GPU:-0} != 1 ]]; then
+  if command -v glslc >/dev/null; then
+   build_runtime vulkan -DGGML_VULKAN=ON || echo "Vulkan build failed. Check Vulkan headers and SPIRV-Headers."
+  fi
+  if ! command -v nvcc >/dev/null && [[ -x /usr/local/cuda/bin/nvcc ]]; then export PATH="/usr/local/cuda/bin:$PATH"; fi
+  if command -v nvcc >/dev/null && command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null; then
+   build_runtime cuda -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=native || echo "CUDA build unavailable. Other backends remain enabled."
+  fi
  fi
 fi
 fi

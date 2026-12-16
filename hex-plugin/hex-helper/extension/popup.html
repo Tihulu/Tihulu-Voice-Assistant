@@ -34,6 +34,7 @@ input{accent-color:#74e4c4;margin:0 6px 0 0;vertical-align:-2px}#originalRow{dis
 #computeRow .label{margin:0;white-space:nowrap}#compute{width:128px;height:29px;flex-shrink:0}
 #hardware{font-size:11px;color:#90dcca;line-height:1.25;overflow-wrap:anywhere;flex:1;text-align:right}
 #computeRow[hidden]{display:none}
+#gpuNote{padding:5px 8px;color:#ffd9ac;background:#31271f;border-radius:6px;line-height:1.35;font-size:11px;overflow-wrap:anywhere}
 #toggle,#save{padding:9px 7px}footer{margin-top:8px}#delay button{padding-block:4px}
 #inputRow{display:flex;align-items:center;gap:12px;padding-top:7px;border-top:1px solid #273241}
 #inputTitle{margin:0;white-space:nowrap}#input{height:30px}
@@ -101,6 +102,7 @@ body{width:384px}header{gap:6px}header img{width:26px;height:26px}
 <label><span id="sourceTitle"></span><select id="source"></select></label></section>
 <div id="models"></div>
 <section id="computeRow"><label class="label" id="computeTitle" for="compute"></label><select id="compute"></select><span id="hardware" aria-live="polite"></span></section>
+<div id="gpuNote" hidden></div>
 <section id="timing"><span class="label" id="delayTitle"></span><div id="delay" class="seg" role="group" aria-labelledby="delayTitle"></div></section>
 <section>
 <div class="bar"><strong id="targetTitle"></strong><button id="original"></button><button id="englishOnly">EN</button><button id="dual">EN + TR</button></div>

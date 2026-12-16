@@ -42,7 +42,7 @@ if [[ -z "$exe" ]]; then
    exe="$target/release/hex-helper"
  fi
 fi
-[[ "$("$exe" --version)" == "0.9.1" ]] || { echo 'Expected Hex Helper Rust 0.9.1'; exit 1; }
+[[ "$("$exe" --version)" == "0.9.2" ]] || { echo 'Expected Hex Helper Rust 0.9.2'; exit 1; }
 version="$stage/release"
 mkdir "$version"
 install -m 755 "$exe" "$version/hex-helper"
@@ -88,7 +88,32 @@ elif [[ "${HEX_HELPER_BUILD_SPEECH:-0}" == 1 ]]; then
   echo "Using the installed speech runtime."
   if [[ $reuse == 0 ]]; then HEX_HELPER_ONLY_MODEL=1 bash build-speech.sh "$version"; fi
  else
+  if [[ ${HEX_HELPER_BUILD_GPU:-0} == 1 ]] && ! command -v cmake >/dev/null; then
+   mkdir -p "$stage/tools"
+   bash gpu-build.sh "$stage/tools" "$version" cmake-only
+   export PATH="$stage/tools/cmake/bin:$PATH"
+  fi
   HEX_HELPER_SKIP_MODEL=$reuse bash build-speech.sh "$version"
+ fi
+fi
+# This option is explicit. Never download GPU build dependencies from a
+# caption request. Reuse an existing working engine, even on a CPU upgrade.
+if [[ ${HEX_HELPER_BUILD_GPU:-0} == 1 ]]; then
+ echo "Testing the local Whisper TR → EN caption path with a synthetic signal."
+ if ! "$version/hex-helper" gpu-check --english; then
+  mkdir -p "$stage/gpu"
+  if bash gpu-build.sh "$stage/gpu" "$version"; then
+   if ! "$version/hex-helper" gpu-check --english; then
+    # Successful compilation does not guarantee that the driver and model work.
+    if [[ -f "$stage/gpu/cuda/bin/whisper-cli" && ! -e "$stage/gpu/vulkan" ]]; then
+     echo "CUDA did not pass the caption test. Trying a separate Vulkan build."
+     mkdir -p "$stage/gpu-vulkan"
+     bash gpu-build.sh "$stage/gpu-vulkan" "$version" vulkan || echo "Vulkan build failed." >&2
+    fi
+   fi
+  else
+   echo "GPU build unavailable. Keeping existing runtimes and models." >&2
+  fi
  fi
 fi
 cp README.md PORTABLE.md ui/icon.svg "$version/"
@@ -152,12 +177,16 @@ if [[ -z "${HEX_HELPER_NO_HOSTS:-}" ]]; then
  "$bin" browser-repair --no-start
 fi
 command -v update-desktop-database >/dev/null && update-desktop-database "$data/applications" >/dev/null 2>&1 || :
-echo "Installed Hex Helper Rust 0.9.1 • $bin"
+echo "Installed Hex Helper Rust 0.9.2 • $bin"
 echo "Optional browser add-ons are ready in $browser"
 if ! command -v parec >/dev/null && ! command -v pw-record >/dev/null; then echo 'Audio capture needs pulseaudio-utils or pipewire-bin.'; fi
-if active=$("$bin" status 2>/dev/null) && [[ $active != *'"version":"0.9.1"'* ]]; then
+if active=$("$bin" status 2>/dev/null) && [[ $active != *'"version":"0.9.2"'* ]]; then
  echo "An older Hex Helper is still running. Save, quit the engine, then reopen Hex Helper."
  exit 0
+fi
+if [[ ${HEX_HELPER_BUILD_GPU:-0} == 1 ]]; then
+ echo "Final GPU check using the installed caption engine"
+ "$bin" gpu-check --english || echo "GPU not confirmed. Automatic mode can use CPU. Check AI Market > GPU & runtime." >&2
 fi
 echo "Brave: reload Hex Helper at brave://extensions and refresh the video tab."
 if [[ -z "${HEX_HELPER_NO_LAUNCH:-}" ]]; then

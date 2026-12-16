@@ -78,7 +78,7 @@ pub fn candidates() -> Vec<Candidate> {
         .collect();
     let mut bundles = vec![data().join("runtimes")];
     if let Some(bin) = installed_root() {
-        bundles.insert(0, bin.join("runtimes"));
+        bundles.push(bin.join("runtimes"));
     }
     let mut generic = vec![];
     // A native host or desktop launcher may not inherit the user's shell PATH.
@@ -183,6 +183,223 @@ pub fn candidates() -> Vec<Candidate> {
     });
     out
 }
+// A desktop launcher and a native browser host often have a shorter PATH
+// than a terminal. Only amend library search paths for this child process.
+#[cfg(target_os = "linux")]
+pub fn configure(c: &mut Command, candidate: &Candidate) {
+    if !matches!(candidate.kind, "CUDA" | "Auto") {
+        return;
+    }
+    let mut libs: Vec<PathBuf> = vec![];
+    let mut add = |p: PathBuf| {
+        if p.is_absolute() && p.is_dir() && !libs.contains(&p) {
+            libs.push(p);
+        }
+    };
+    if let Some(paths) = env::var_os("LD_LIBRARY_PATH") {
+        for p in env::split_paths(&paths) {
+            add(p)
+        }
+    }
+    // A Media Center CMake tree can contain shared libwhisper and GGML
+    // libraries, even when running from outside the build directory.
+    let binary = candidate
+        .path
+        .canonicalize()
+        .unwrap_or_else(|_| candidate.path.clone());
+    if let Some(bin) = binary.parent() {
+        let bin = if bin.ends_with("Release") {
+            bin.parent().unwrap_or(bin)
+        } else {
+            bin
+        };
+        if let Some(build) = bin
+            .parent()
+            .filter(|p| bin.ends_with("bin") && (p.ends_with("build-cuda") || p.ends_with("build")))
+        {
+            if build.join("CMakeCache.txt").is_file()
+                || build
+                    .parent()
+                    .is_some_and(|p| p.join(".tihulu-managed-whisper").is_file())
+            {
+                for sub in [
+                    "src",
+                    "ggml/src",
+                    "ggml/src/ggml-cuda",
+                    "ggml/src/ggml-cpu",
+                    "lib",
+                ] {
+                    add(build.join(sub));
+                }
+            }
+        }
+    }
+    for key in ["CUDA_HOME", "CUDA_PATH", "CUDAToolkit_ROOT"] {
+        if let Some(root) = explicit(key) {
+            add(root.join("lib64"));
+            add(root.join("targets/x86_64-linux/lib"))
+        }
+    }
+    add(PathBuf::from("/usr/local/cuda/lib64"));
+    add(PathBuf::from("/opt/cuda/lib64"));
+    // Reuse the CUDA libraries shipped in an installed Media Center worker.
+    // Model directories are data, never native library search paths.
+    for (h, _) in crate::media::profiles() {
+        let rt = h.join(".local/share/tihulu-tv-center/cuda-faster-whisper");
+        if !rt.join(".tihulu-owned-faster-whisper-cuda").is_file() {
+            continue;
+        }
+        for entry in fs::read_dir(rt.join("lib")).into_iter().flatten().flatten() {
+            if !entry.file_name().to_string_lossy().starts_with("python") {
+                continue;
+            }
+            let site = entry.path().join("site-packages/nvidia");
+            for package in ["cuda_runtime", "cublas", "cudnn", "nvjitlink", "cuda_nvrtc"] {
+                add(site.join(package).join("lib"))
+            }
+        }
+    }
+    if !libs.is_empty() {
+        if let Ok(paths) = env::join_paths(libs) {
+            c.env("LD_LIBRARY_PATH", paths);
+        }
+    }
+}
+#[cfg(not(target_os = "linux"))]
+pub fn configure(_: &mut Command, _: &Candidate) {}
+
+// Use fixed messages only. Raw subprocess output can contain local paths or
+// text from the recording and must never reach an extension page.
+pub fn failure(log: &str, code: i32) -> String {
+    let lower = log.to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| lower.contains(w));
+    if has(&[
+        "unknown argument",
+        "unrecognized argument",
+        "unknown option",
+        "unrecognised option",
+        "invalid option",
+        "unknown flag",
+        "flag provided but not defined",
+    ]) {
+        return "unsupported CLI option".into();
+    }
+    if has(&[
+        "cannot open shared object",
+        "error while loading shared",
+        "library not loaded",
+        "not found",
+        "could not load library",
+        "dll load failed",
+    ]) {
+        for lib in [
+            "libcublaslt",
+            "libcublas",
+            "libcudart",
+            "libcuda",
+            "libnvjitlink",
+            "libcudnn",
+            "libggml-cuda",
+            "libggml",
+            "libwhisper",
+            "libvulkan",
+            "libstdc++",
+            "libgomp",
+        ] {
+            if lower.contains(lib) {
+                return format!("{lib} missing");
+            }
+        }
+    }
+    let reason = if has(&[
+        "out of memory",
+        "out_of_device_memory",
+        "failed to allocate",
+        "insufficient memory",
+    ]) {
+        "insufficient device memory"
+    } else if has(&[
+        "no kernel image",
+        "invalid device function",
+        "unsupported gpu architecture",
+        "unsupported toolchain",
+        "unsupported ptx",
+        "cuda_error_no_binary_for_gpu",
+    ]) {
+        "incompatible GPU architecture"
+    } else if has(&[
+        "insufficient driver",
+        "driver version is insufficient",
+        "driver mismatch",
+        "cuda_error_system_driver_mismatch",
+    ]) {
+        "incompatible NVIDIA driver"
+    } else if has(&[
+        "no cuda-capable device",
+        "no cuda device",
+        "cuda_error_no_device",
+    ]) {
+        "no CUDA device"
+    } else if has(&[
+        "no gpu found",
+        "no devices found",
+        "no suitable device",
+        "no vulkan device",
+    ]) {
+        "no GPU device"
+    } else if has(&[
+        "vk_error_incompatible_driver",
+        "vulkan instance",
+        "vulkan loader",
+        "vulkan driver",
+    ]) {
+        "Vulkan driver or loader"
+    } else if has(&[
+        "flash_attn",
+        "flash attention",
+        "flash-attn",
+        "flashattention",
+    ]) {
+        "flash attention failed"
+    } else if has(&[
+        "invalid model",
+        "failed to load model",
+        "bad magic",
+        "invalid model data",
+    ]) {
+        "model load failed"
+    } else if has(&[
+        "cublas_status",
+        "cuda error",
+        "ggml_assert",
+        "device lost",
+        "vk_error_device_lost",
+        "failed to compute",
+        "failed to encode",
+        "compute failed",
+    ]) {
+        "GPU compute failed"
+    } else if has(&[
+        "failed to initialize",
+        "failed to initialise",
+        "failed to create backend",
+        "falling back to cpu",
+    ]) {
+        "backend initialization failed"
+    } else if has(&["permission denied"]) {
+        "permission denied"
+    } else if has(&["timed out"]) {
+        "timeout"
+    } else if code == 0 {
+        "no transcript file"
+    } else if code < 0 {
+        "process terminated"
+    } else {
+        return format!("exit {code}");
+    };
+    reason.into()
+}
+
 pub fn device(log: &str) -> Option<&'static str> {
     let lower = log.to_ascii_lowercase();
     if [
@@ -192,6 +409,9 @@ pub fn device(log: &str) -> Option<&'static str> {
         "failed to initialise",
         "failed to create backend",
         "device lost",
+        "vk_error_device_lost",
+        "cuda error:",
+        "failed to allocate gpu",
         "falling back to cpu",
     ]
     .iter()
@@ -214,6 +434,7 @@ pub fn device(log: &str) -> Option<&'static str> {
         // A software ICD can be present alongside an actual GPU. Reject a
         // software selection, not an unrelated entry in the adapter list.
         let software = lower.lines().any(|entry| {
+            let entry = entry.trim();
             if !["llvmpipe", "lavapipe", "swiftshader", "software rasterizer"]
                 .iter()
                 .any(|s| entry.contains(s))
@@ -221,7 +442,8 @@ pub fn device(log: &str) -> Option<&'static str> {
                 return false;
             }
             if let Some((id, _)) = entry
-                .strip_prefix("ggml_vulkan: ")
+                .split_once("ggml_vulkan: ")
+                .map(|(_, x)| x.trim())
                 .and_then(|v| v.split_once(" = "))
             {
                 if id.parse::<usize>().is_ok() {
@@ -251,6 +473,13 @@ pub fn device(log: &str) -> Option<&'static str> {
         }
     }
     None
+}
+pub fn label(c: &Candidate) -> &'static str {
+    if c.kind == "Auto" {
+        "Whisper CLI"
+    } else {
+        c.kind
+    }
 }
 pub fn description(list: &[Candidate]) -> Vec<&'static str> {
     let mut kinds = vec![];

@@ -92,6 +92,12 @@ enum Action {
     SpeechInventory,
     /// Run the selected local GPU backend with synthetic audio
     TestGpu,
+    /// Verify a local GPU with synthetic caption audio, without opening a browser
+    GpuCheck {
+        /// Reproduce the Turkish to English Whisper caption path
+        #[arg(long)]
+        english: bool,
+    },
     Watch {
         #[arg(long)]
         text: bool,
@@ -548,6 +554,57 @@ fn main() -> Result<()> {
         Action::TestGpu => {
             launch(false)?;
             ("test-gpu", empty)
+        }
+        Action::GpuCheck { english } => {
+            let hw = media::gpu();
+            let names = hw.s("description");
+            let inv = media::inventory();
+            let kinds = inv["accelerators"]
+                .rows()
+                .iter()
+                .filter_map(|v| v.as_str())
+                .map(|s| if s == "Auto" { "Whisper CLI" } else { s })
+                .collect::<Vec<_>>();
+            println!(
+                "Hex Helper {VERSION} · {}",
+                if names.is_empty() {
+                    "No GPU name reported"
+                } else {
+                    names
+                }
+            );
+            println!(
+                "Whisper backends · {}",
+                if kinds.is_empty() {
+                    String::from("none")
+                } else {
+                    kinds.join(" / ")
+                }
+            );
+            // An installer can run this probe before the first engine start.
+            // Initializing the journal here would interrupt active sessions.
+            let cfg = if store::db_path().try_exists()?
+                && store::db(true)?.table_exists(None, "preferences")?
+            {
+                store::prefs(&json!({}), false)?
+            } else {
+                json!({})
+            };
+            let check = media::test_gpu(&cfg, english)?;
+            let name = if check.s("backend").is_empty() {
+                "GPU · CUDA"
+            } else {
+                check.s("backend")
+            };
+            println!(
+                "PASS · {name} · {}",
+                if english {
+                    "Whisper TR → EN"
+                } else {
+                    "Speech recognition"
+                }
+            );
+            return Ok(());
         }
         Action::PrepareUpgrade => {
             let Ok(status) = call("status", json!({})) else {

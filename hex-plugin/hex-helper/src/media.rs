@@ -56,8 +56,15 @@ fn transcribe_with_timeout(
     Ok(s)
 }
 pub fn gpu() -> V {
+    let smi = exe("nvidia-smi").unwrap_or_else(|| {
+        if cfg!(target_os = "linux") {
+            PathBuf::from("/usr/bin/nvidia-smi")
+        } else {
+            PathBuf::from("nvidia-smi")
+        }
+    });
     let info = output(
-        Command::new("nvidia-smi").args([
+        Command::new(smi).args([
             "--query-gpu=name,memory.free,memory.total",
             "--format=csv,noheader",
         ]),
@@ -416,10 +423,23 @@ pub(crate) fn selected_model<'a>(cfg: &V, inv: &'a V) -> Option<&'a V> {
         .find(|m| m.yes("gpu") && pref != "cpu")
         .or_else(|| ms.iter().find(allowed))
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Options {
+    Standard,
+    Legacy,
+    NoFlash,
+}
+#[derive(Clone)]
+struct Selection {
+    index: usize,
+    label: String,
+    mode: Options,
+}
+
 #[derive(Clone)]
 pub(crate) struct WhisperCli {
     engines: Vec<accelerator::Candidate>,
-    selected: Arc<Mutex<Option<(usize, String)>>>,
+    selected: Arc<Mutex<Option<Selection>>>,
     strict: bool,
     model: PathBuf,
     english: bool,
@@ -433,84 +453,133 @@ impl WhisperCli {
         cancel: Option<&AtomicBool>,
     ) -> Result<(String, String, V)> {
         let cached = self.selected.lock().unwrap().clone();
-        let start = cached.as_ref().map(|x| x.0).unwrap_or_default();
-        let mut last = String::new();
-        let mut unconfirmed: Option<(usize, String, String, V)> = None;
+        let start = cached.as_ref().map(|x| x.index).unwrap_or_default();
+        let mut failures = vec![];
+        let mut unconfirmed = None;
         let mut attempts = 0;
         for (i, candidate) in self.engines.iter().enumerate().skip(start) {
-            if cancel.is_some_and(|c| c.load(SeqCst)) {
-                bail!("Stopped")
-            }
+            ensure!(!cancel.is_some_and(|c| c.load(SeqCst)), "Stopped");
             if candidate.force_cpu && !self.strict {
-                if let Some((id, text, log, timing)) = unconfirmed.take() {
-                    // A combined CLI can produce valid text on CPU. Keep the
-                    // completed cue and explicitly select its CPU path next time.
+                if let Some((id, mode, answer)) = unconfirmed.take() {
+                    // A combined CLI can return text on CPU. Keep that cue,
+                    // but do not claim a GPU or repeat the failed probe.
                     let id: usize = id;
                     let cpu = self
                         .engines
                         .iter()
                         .position(|c| c.force_cpu && c.path == self.engines[id].path)
                         .unwrap_or(i);
-                    let tag = if log.to_ascii_lowercase().contains("no gpu found") {
-                        "CPU · no GPU backend"
-                    } else {
-                        "CPU · GPU unverified"
-                    };
-                    *self.selected.lock().unwrap() = Some((cpu, tag.to_owned()));
-                    return Ok((text, log, timing));
+                    let label = format!("CPU · {}", plain(&failures.join(" / "), 165));
+                    *self.selected.lock().unwrap() = Some(Selection {
+                        index: cpu,
+                        label,
+                        mode,
+                    });
+                    return Ok(answer);
                 }
             }
             if !candidate.force_cpu && attempts >= 12 {
                 continue;
             }
             attempts += 1;
-            match self.invoke(candidate, pcm, lang, translate, cancel) {
-                Ok((text, log, timing)) => {
-                    if candidate.force_cpu {
-                        let tag = if let Some((_, tag)) =
-                            cached.as_ref().filter(|(index, _)| *index == i)
-                        {
-                            tag.clone()
-                        } else if self.engines[..i].iter().any(|e| !e.force_cpu) {
-                            format!("CPU · GPU unavailable · {}", plain(&last, 110))
-                        } else {
-                            "CPU".into()
-                        };
-                        *self.selected.lock().unwrap() = Some((i, tag));
-                        return Ok((text, log, timing));
+            let previous = cached.as_ref().filter(|s| s.index == i);
+            let mut mode = previous.map(|s| s.mode).unwrap_or(Options::Standard);
+            let mut result = self.invoke(candidate, pcm, lang, translate, cancel, mode);
+            if let Err(ref err) = result {
+                ensure!(!cancel.is_some_and(|c| c.load(SeqCst)), "Stopped");
+                let msg = err.to_string();
+                // Older CLIs may print usage and exit 0 for an unknown flag.
+                // Keep model, requested device, language and --translate.
+                let retry = if mode == Options::Standard
+                    && cancel.is_some()
+                    && pcm.len() <= 4 * 32000
+                    && matches!(
+                        msg.as_str(),
+                        "unsupported CLI option" | "no transcript file"
+                    ) {
+                    Some(Options::Legacy)
+                } else if mode == Options::Standard
+                    && !candidate.force_cpu
+                    && matches!(
+                        msg.as_str(),
+                        "flash attention failed" | "GPU compute failed" | "process terminated"
+                    )
+                {
+                    Some(Options::NoFlash)
+                } else {
+                    None
+                };
+                if let Some(next) = retry {
+                    mode = next;
+                    result = self.invoke(candidate, pcm, lang, translate, cancel, mode);
+                    if result
+                        .as_ref()
+                        .is_err_and(|e| e.to_string() == "unsupported CLI option")
+                        && next == Options::NoFlash
+                    {
+                        result = Err(anyhow!(msg))
                     }
-                    if let Some(kind) = accelerator::device(&log) {
-                        *self.selected.lock().unwrap() = Some((i, format!("GPU · {kind}")));
-                        return Ok((text, log, timing));
-                    }
-                    last = format!("{} did not confirm an active GPU", candidate.kind);
-                    if !self.strict && unconfirmed.is_none() {
-                        unconfirmed = Some((i, text, log, timing));
-                    }
-                }
-                Err(e) => {
-                    let msg = e.to_string().to_lowercase();
-                    let hint = if msg.contains("out of memory") {
-                        "insufficient device memory"
-                    } else if msg.contains("libcuda") || msg.contains("cublas") {
-                        "CUDA library missing"
-                    } else if msg.contains("vulkan") {
-                        "check Vulkan driver and loader"
-                    } else if msg.contains("no kernel") || msg.contains("architecture") {
-                        "incompatible GPU architecture"
-                    } else if msg.contains("no cuda") {
-                        "CUDA device missing"
-                    } else {
-                        "runtime failed"
-                    };
-                    last = format!("{} · {hint}", candidate.kind)
                 }
             }
+            ensure!(!cancel.is_some_and(|c| c.load(SeqCst)), "Stopped");
+            let reason = match result {
+                Ok(answer) => {
+                    if candidate.force_cpu {
+                        let label = previous.map(|s| s.label.clone()).unwrap_or_else(|| {
+                            if failures.is_empty() {
+                                "CPU".into()
+                            } else {
+                                format!("CPU · {}", plain(&failures.join(" / "), 165))
+                            }
+                        });
+                        *self.selected.lock().unwrap() = Some(Selection {
+                            index: i,
+                            label,
+                            mode,
+                        });
+                        return Ok(answer);
+                    }
+                    if let Some(kind) = accelerator::device(&answer.1) {
+                        *self.selected.lock().unwrap() = Some(Selection {
+                            index: i,
+                            label: format!("GPU · {kind}"),
+                            mode,
+                        });
+                        return Ok(answer);
+                    }
+                    let lower = answer.1.to_ascii_lowercase();
+                    let reason = if lower.contains("no gpu found") {
+                        "no GPU backend"
+                    } else if lower.contains("failed to initialize")
+                        || lower.contains("failed to initialise")
+                    {
+                        "initialization failed"
+                    } else if ["llvmpipe", "lavapipe", "swiftshader", "software rasterizer"]
+                        .iter()
+                        .any(|k| lower.contains(k))
+                    {
+                        "software renderer"
+                    } else {
+                        "GPU unverified"
+                    };
+                    if !self.strict && unconfirmed.is_none() {
+                        unconfirmed = Some((i, mode, answer))
+                    }
+                    reason.to_string()
+                }
+                Err(e) => e.to_string(),
+            };
+            // Failure messages are fixed, redacted categories from invoke().
+            let report = format!("{} · {reason}", accelerator::label(candidate));
+            if failures.len() < 8 && !failures.contains(&report) {
+                failures.push(report)
+            }
         }
+        let details = plain(&failures.join(" / "), 360);
         if self.strict {
-            bail!("GPU required. No verified GPU backend. {last}")
+            bail!("GPU required. No verified GPU backend. {details}")
         }
-        bail!("Whisper could not decode audio. {last}")
+        bail!("Whisper could not decode audio. {details}")
     }
     fn label(&self) -> String {
         let status = self
@@ -518,7 +587,7 @@ impl WhisperCli {
             .lock()
             .unwrap()
             .as_ref()
-            .map(|p| p.1.clone())
+            .map(|p| p.label.clone())
             .unwrap_or_else(|| {
                 if self.engines.first().is_some_and(|e| e.force_cpu) {
                     "CPU".to_string()
@@ -546,9 +615,11 @@ impl WhisperCli {
         lang: &str,
         translate: bool,
         cancel: Option<&AtomicBool>,
+        mode: Options,
     ) -> Result<(String, String, V)> {
-        let dir = Temp::audio(pcm)?;
+        let dir = Temp::audio(pcm).map_err(|_| anyhow!("temporary audio unavailable"))?;
         let mut c = Command::new(&candidate.path);
+        accelerator::configure(&mut c, candidate);
         c.arg("-m")
             .arg(&self.model)
             .arg("-f")
@@ -559,12 +630,15 @@ impl WhisperCli {
         // encoder context comfortably above four seconds, with a bounded
         // search and timestamps. Leave long desktop/file jobs unchanged.
         let short = cancel.is_some() && pcm.len() <= 4 * 32000;
-        if short {
+        if short && mode != Options::Legacy {
             c.args([
                 "-ac", "320", "-bs", "3", "-bo", "3", "-nf", "-t", "3", "-ojf",
             ]);
         } else {
             c.arg("-nt");
+        }
+        if mode == Options::NoFlash {
+            c.arg("-nfa");
         }
         if candidate.force_cpu {
             c.arg("-ng");
@@ -576,29 +650,27 @@ impl WhisperCli {
             );
             c.arg("--translate");
         }
-        let (code, _, err) = command(&mut c, if candidate.force_cpu { 120 } else { 60 }, cancel)?;
-        if code != 0 {
-            let cause = err
-                .lines()
-                .rev()
-                .find(|l| {
-                    let s = l.to_ascii_lowercase();
-                    [
-                        "error",
-                        "failed",
-                        "cannot",
-                        "incompatible",
-                        "device",
-                        "missing",
-                    ]
-                    .iter()
-                    .any(|k| s.contains(k))
-                })
-                .unwrap_or("Runtime failed");
-            bail!("whisper.cpp failed. {}", plain(cause, 180))
+        let (code, _, err) = command(&mut c, if candidate.force_cpu { 120 } else { 60 }, cancel)
+            .map_err(|e| {
+                let reason = if e.to_string().contains("timed out") {
+                    "timeout"
+                } else if let Some(io) = e.downcast_ref::<io::Error>() {
+                    match io.kind() {
+                        io::ErrorKind::PermissionDenied => "permission denied",
+                        io::ErrorKind::NotFound => "executable or loader missing",
+                        _ => "could not launch CLI",
+                    }
+                } else {
+                    "CLI interrupted"
+                };
+                anyhow!(reason)
+            })?;
+        let transcript = dir.0.join("out.txt");
+        if code != 0 || !transcript.is_file() {
+            bail!("{}", accelerator::failure(&err, code));
         }
         let mut timing = V::Null;
-        if short {
+        if short && mode != Options::Legacy {
             let path = dir.0.join("out.json");
             if path.metadata().is_ok_and(|m| m.len() <= 1024 * 1024) {
                 if let Ok(result) = read_json(&path) {
@@ -607,7 +679,10 @@ impl WhisperCli {
             }
         }
         Ok((
-            fs::read_to_string(dir.0.join("out.txt"))?.trim().to_owned(),
+            fs::read_to_string(transcript)
+                .map_err(|_| anyhow!("unreadable transcript"))?
+                .trim()
+                .to_owned(),
             err,
             timing,
         ))
@@ -796,10 +871,26 @@ impl Decoder {
         }
     }
 }
-pub fn test_gpu(cfg: &V) -> Result<V> {
+pub fn test_gpu(cfg: &V, english: bool) -> Result<V> {
     let mut cfg = cfg.clone();
     cfg["compute"] = json!("gpu");
     cfg["speech"] = json!("media");
+    if english {
+        cfg["preferEnglish"] = json!(true);
+        cfg["directEnglish"] = json!(true);
+        cfg["language"] = json!("tr");
+        if !cfg.s("englishModel").is_empty() {
+            cfg["mediaModel"] = cfg["englishModel"].clone()
+        }
+        let inv = inventory();
+        let m = selected_model(&cfg, &inv).context(
+            "No GPU candidate for English captions. Install CUDA or Vulkan in AI Market.",
+        )?;
+        ensure!(
+            m.yes("english"),
+            "Choose multilingual Whisper (for example Small) for English captions."
+        );
+    }
     let mut dec = Decoder::new(&cfg)?;
     if let Runner::Cuda(worker) = &dec.runner {
         let result: V = serde_json::from_str(&output(
@@ -812,10 +903,21 @@ pub fn test_gpu(cfg: &V) -> Result<V> {
         );
         return Ok(result);
     }
-    let audio: Vec<u8> = (0..16000)
+    let samples = if english { 3 * 16000 } else { 16000 };
+    let audio: Vec<u8> = (0..samples)
         .flat_map(|i| (((i as f32 * 0.152).sin() * 2600.) as i16).to_le_bytes())
         .collect();
-    dec.decode(&audio)?;
+    // Match the short browser command line, including --translate for
+    // Turkish-to-English captions. Never open a microphone or a recording.
+    dec.decode_with_cancel(&audio, Some(&AtomicBool::new(false)))?;
+    ensure!(
+        !english || dec.direct_english,
+        "English caption decode was not verified"
+    );
+    ensure!(
+        dec.name.contains(" · GPU · "),
+        "GPU decode was not verified"
+    );
     let backend = dec.name.rsplit(" · ").next().unwrap_or("");
     Ok(
         json!({"backend":dec.name,"decoded":true,"gpu_verified":true,"accelerator":backend,"cuda_tested":backend=="CUDA"}),

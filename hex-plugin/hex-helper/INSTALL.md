@@ -1,4 +1,4 @@
-# Hex Helper 0.9.1 for Pop!_OS
+# Hex Helper 0.9.2 for Pop!_OS
 
 Before upgrading, save your work and stop browser captions. The installer closes an idle older engine. It refuses to switch versions during an active or paused recording. The Rust edition reads existing notes and preferences from your user data directory. No change to your Hex shortcut, Jarvis assistant or OpenCode configuration is needed.
 
@@ -13,7 +13,7 @@ Select **Stop captions** and then **Save** for each active tab that has text you
 After saving your work and stopping captions, run this from your download folder.
 
 ```bash
-bash Hex-Helper-0.9.1-Linux-x86_64.run
+bash Hex-Helper-0.9.2-Linux-x86_64.run
 ```
 
 The installer verifies the payload and installs in your user account. Use `--extract new-folder` to inspect the binaries, corresponding sources and notices first. The installer refreshes managed browser files. In Brave, reload Hex Helper at `brave://extensions` and refresh the video page. For the first install, load the unpacked add-on once as described below.
@@ -21,10 +21,22 @@ The installer verifies the payload and installs in your user account. Use `--ext
 ## One-line Linux install from GitHub
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Tihulu/Tihulu-Voice-Assistant/hex-helper-0.9.1/hex-plugin/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Tihulu/Tihulu-Voice-Assistant/hex-helper-0.9.2/hex-plugin/install.sh | bash
 ```
 
 This command uses the separate `hex-plugin` directory. No sudo is needed. It verifies the source manifest before building. On Linux x86_64 you need Bash, curl, a C compiler, tar, xz, sha256sum and internet access. This can take several minutes. The command keeps a bundled CPU runtime and starter model when upgrading. On a first install with CMake and C++ it also builds Whisper and fetches the verified starter model. When those tools are missing, use an existing local speech engine or the prebuilt package. Set `HEX_HELPER_BUILD_SPEECH=0` on the Bash side of the pipe to skip the optional build.
+
+## GPU setup on Linux
+
+To check or repair an existing installation with a multilingual Whisper model, stop captions and finish any recording before running this command.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Tihulu/Tihulu-Voice-Assistant/hex-helper-0.9.2/hex-plugin/install.sh | HEX_HELPER_BUILD_GPU=1 bash
+```
+
+The installer runs a local decode using the English caption settings. A working GPU backend is reused. If necessary it builds whisper.cpp for a supported CUDA target or tries Vulkan. The optional build needs Make, a C++ compiler, internet access and a compatible driver. It can fetch a checksum-verified temporary CMake and Vulkan build files. It does not install a system driver. The offline Linux package already includes a Vulkan executable.
+
+Look for **PASS** and the active backend at the end of the installation. For a standalone check, use `~/.local/bin/hex-helper gpu-check --english`. If it fails, look for a specific cause next to each engine. Check that the selected model still exists and supports translation. Reload Hex Helper in Brave and refresh the video page before starting a new session.
 
 ## Build the Rust program from the supplied source
 
@@ -54,7 +66,7 @@ When `brave://version` shows `/app/brave/brave`, use the [Flatpak instructions](
 
 ## Update an existing Brave add-on
 
-1. At `brave://extensions` reload Hex Helper and refresh the video tab. Check the panel shows 0.9.1.
+1. At `brave://extensions` reload Hex Helper and refresh the video tab. Check the panel shows 0.9.2.
 2. Play the intended video, open the toolbar panel and choose **Spoken language → Auto-detect** or the known spoken language.
 3. For Turkish speech with `ggml-small.bin`, select **Spoken language → Turkish**, choose **Compute → Automatic**, set **English** as the target and choose **Whisper → English**. For English only, press **EN** beside the target list and leave **Also show the original** off. Try **10 sec → Start captions**. Use **Live** for immediate playback. If the browser requests a gesture, click **Start playback** on the video.
 4. For German as a second target choose **Automatic · Offline** with a compatible text model such as an Argos EN → DE package. See [translation setup](README.md#turkish-speech-with-english-captions).

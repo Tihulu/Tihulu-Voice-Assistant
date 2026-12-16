@@ -1,4 +1,4 @@
-# Hex Helper 0.9.1 · Local speech on Linux, Windows and macOS
+# Hex Helper 0.9.2 · Local speech on Linux, Windows and macOS
 
 Start with **Speech engine → Automatic** and **Compute → Automatic** in the browser. Play a video with speech, select the spoken language or Auto-detect, then press **Start captions**. On the desktop choose **TIHULU Media Center → Auto** for local Whisper. This works independently of a Hex account. Choose **TR** in the extension or the globe in the desktop app for Turkish.
 
@@ -39,11 +39,12 @@ The Flatpak package and the portable packages use a local desktop connection wit
 4. **Automatic** remembers the result within the current session. When acceleration is unavailable it can use CPU. **GPU only** reports an error if acceleration cannot be verified. **CPU only** explicitly disables Whisper GPU execution. **Desktop** inherits the desktop preference. Hex CLI and external model servers manage their own hardware.
 5. The same Whisper selection is used for **Whisper → English**. This mode runs an additional pass over the audio. Other target languages require text translation models. Their device selection is independent.
 
-For an offline check use **Test GPU model**. It sends a generated test signal to the local decoder. No microphone or browser capture is needed. A CLI check is also available.
+For an offline speech check use **Test GPU**. For direct translation, choose **AI Market → GPU & runtime → Test EN**. It sends a three-second generated signal through Whisper with Turkish input and English output. No microphone or browser capture is needed. The standalone `gpu-check` command can run before the first desktop launch. An unsuccessful test exits with a nonzero status. See [Linux GPU setup](INSTALL.md#gpu-setup-on-linux).
 
 ```sh
 hex-helper media
 hex-helper test-gpu
+hex-helper gpu-check --english
 hex-helper browser-check
 ```
 

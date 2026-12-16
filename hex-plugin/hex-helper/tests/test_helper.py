@@ -378,7 +378,7 @@ class Suite(unittest.TestCase):
         for _ in range(2):
             sp.run(["bash",str(ROOT/"install.sh")],check=True,env=self.env,stdout=sp.DEVNULL)
         app=self.root/".local/bin/hex-helper"
-        self.assertEqual(sp.check_output([str(app),"--version"],env=self.env,text=True).strip(),"0.9.1")
+        self.assertEqual(sp.check_output([str(app),"--version"],env=self.env,text=True).strip(),"0.9.2")
         desktop=self.root/"data/applications/io.github.Tihulu.HexHelper.desktop"
         self.assertIn(str(app),desktop.read_text())
         self.assertTrue((self.root/"data/jarvis/hex-helper/current/hex-helper").is_file())
@@ -503,7 +503,13 @@ class Suite(unittest.TestCase):
             StudioModel.requests.clear()
             self.api("start")
             self.await_state("recording")
-            time.sleep(.25)
+            # Wait for the fake recorder to supply audio, also on busy builders.
+            for _ in range(150):
+                if self.api("status").get("elapsed",0)>=1000:
+                    break
+                time.sleep(.03)
+            else:
+                self.fail("No audio from the test recorder")
             self.api("mark",label="Private marker")
             self.api("pause")
             self.await_state("paused")
@@ -656,7 +662,7 @@ class Suite(unittest.TestCase):
         pcm=base64.b64encode(b"\x20\x10"*3200).decode()
         hello,bad,small,voice,done=self.native(dict(op="hello"),dict(op="list"),dict(op="pcm",data="AQ=="),
             dict(op="pcm",data=pcm),dict(op="close"))
-        self.assertEqual(hello["version"],"0.9.1")
+        self.assertEqual(hello["version"],"0.9.2")
         self.assertNotIn("token",hello)
         self.assertIn("error",bad)
         self.assertIn("error",small)
@@ -948,6 +954,135 @@ for line in sys.stdin:
              dict(op="pcm",data=base64.b64encode(b"".join(i.to_bytes(2,"little",signed=True) for i in range(-16000,16000))).decode()))[1]
         self.assertIn("GPU · CUDA",r["backend"])
         self.assertEqual(r["timing"],dict(source="words",**{"from":400,"to":1500}))
+
+    def test_gpu_check_fresh_profile(self):
+        data=self.root/"no engine"
+        base=data/"jarvis/hex-helper"
+        (base/"models").mkdir(parents=True)
+        (base/"models/ggml-small.bin").write_bytes(b"lmgg"+bytes(1048576))
+        cli=self.root/"whisper-cli-cuda"
+        cli.write_text(r"""#!/usr/bin/env python3
+import sys, pathlib, wave
+a=sys.argv
+assert '--translate' in a and a[a.index('-l')+1]=='tr' and '-ng' not in a
+with wave.open(a[a.index('-f')+1]) as wav:
+    assert wav.getnframes()==3*16000
+print("whisper_backend_init_gpu: using CUDA0 backend",file=sys.stderr)
+pathlib.Path(a[a.index('-of')+1]+".txt").write_text("OK")
+""")
+        cli.chmod(0o700)
+        for empty in (False,True):
+            db=base/"journal.sqlite3"
+            if empty:
+                db.touch()
+            result=sp.check_output([*self.cli,"gpu-check","--english"],text=True,
+                env=dict(self.env,XDG_DATA_HOME=str(data)),timeout=15)
+            self.assertIn("GPU · CUDA · Whisper TR → EN",result)
+            self.assertEqual(db.exists(),empty)
+            if empty:
+                self.assertEqual(db.stat().st_size,0)
+
+    def test_caption_gpu_legacy_cli_and_cache(self):
+        pcm=self.whisper_fixture()
+        cli=self.root/"whisper-cli"
+        cli.write_text(r"""#!/usr/bin/env python3
+from pathlib import Path
+import sys
+a=sys.argv
+assert '-ng' not in a and '--translate' in a and a[a.index('-l')+1]=='tr'
+with (Path.home()/"opts").open("a") as out: print("short" if "-ojf" in a else "basic",file=out)
+if '-ojf' in a:
+    print('error: unknown argument: -ojf',file=sys.stderr)
+    sys.exit(0)
+print("whisper_backend_init_gpu: using CUDA0 backend",file=sys.stderr)
+Path(a[a.index('-of')+1]+".txt").write_text("Good morning")
+""")
+        cli.chmod(0o700)
+        with self.live_native() as (write,read):
+            write(op="start",id=1,speech="smart",compute="auto",sourceLanguage="tr",targets=["en"],keep=False)
+            self.assertIn("Checking GPU",read()["backend"])
+            for i in [2,3]:
+                write(op="pcm",id=i,data=pcm)
+                result=read()
+                self.assertIn("GPU · CUDA",result["backend"])
+                self.assertEqual(result["text"],"Good morning")
+                self.assertTrue(result["directEnglish"])
+        self.assertEqual((self.root/"opts").read_text().splitlines(),["short","basic","basic"])
+        self.assertEqual(self.api("test-gpu",english=True)["accelerator"],"CUDA")
+        self.assertIn("GPU · CUDA",self.cli_run("gpu-check","--english"))
+
+    def test_caption_gpu_diagnostics_are_redacted(self):
+        pcm=self.whisper_fixture()
+        for name,error,code in [
+            ("whisper-cli-cuda","error while loading shared libraries: libcublas.so.12: cannot open shared object file",127),
+            ("whisper-cli-vulkan","VK_ERROR_INCOMPATIBLE_DRIVER",3),
+            ("whisper-cli","unexpected runtime",4)]:
+            p=self.root/name
+            p.write_text(f"#!/bin/sh\necho 'PRIVATE EXCEPTION /home/test {error}' >&2\nexit {code}\n")
+            p.chmod(0o700)
+        for setting in ["gpu","auto","cpu"]:
+            _,reply=self.native(dict(op="start",speech="smart",compute=setting,sourceLanguage="tr",targets=["en"],keep=False),
+                dict(op="pcm",data=pcm))
+            tag=reply.get("error",reply.get("backend",""))
+            self.assertNotIn("PRIVATE",str(reply))
+            self.assertNotIn("/home/",str(reply))
+            if setting!="cpu":
+                self.assertIn("CUDA · libcublas missing",tag)
+                self.assertIn("Vulkan · Vulkan driver or loader",tag)
+                self.assertIn("Whisper CLI · exit 4",tag)
+            if setting=="gpu":
+                self.assertIn("No verified GPU",tag)
+            else:
+                self.assertIn("CPU",tag)
+                self.assertEqual(reply["text"],"Good morning")
+
+    def test_gpu_flash_attention_retry(self):
+        pcm=self.whisper_fixture()
+        p=self.root/"whisper-cli-vulkan"
+        p.write_text(r"""#!/usr/bin/env python3
+from pathlib import Path
+import sys
+a=sys.argv
+assert '-ng' not in a and '--translate' in a
+with (Path.home()/'opts').open('a') as f:print('-nfa' in a,file=f)
+if '-nfa' not in a:sys.exit('ggml: flash attention kernel failed')
+print("whisper_backend_init_gpu: using Vulkan0 backend",file=sys.stderr)
+Path(a[a.index('-of')+1]+".txt").write_text("Good morning")
+""")
+        p.chmod(0o700)
+        with self.live_native() as (write,read):
+            write(op='start',id=1,speech='smart',compute='gpu',sourceLanguage='tr',targets=['en'],keep=False)
+            self.assertIn("Checking GPU",read()["backend"])
+            for i in [2,3]:
+                write(op="pcm",id=i,data=pcm)
+                self.assertIn("GPU · Vulkan",read()["backend"])
+        self.assertEqual((self.root/'opts').read_text().splitlines(),["False","True","True"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux library search")
+    def test_gpu_child_library_paths(self):
+        self.whisper_fixture()
+        rt=self.root/".local/share/tihulu-tv-center"
+        gpu=rt/"whisper-runtime/build-cuda"
+        (gpu/"bin").mkdir(parents=True)
+        (gpu/"ggml/src/ggml-cuda").mkdir(parents=True)
+        worker=rt/"cuda-faster-whisper"
+        (worker/"lib/python3.12/site-packages/nvidia/cublas/lib").mkdir(parents=True)
+        (worker/".tihulu-owned-faster-whisper-cuda").touch()
+        cli=gpu/"bin/whisper-cli"
+        cli.write_text(r"""#!/usr/bin/env python3
+from pathlib import Path
+import sys,os
+paths=os.getenv("LD_LIBRARY_PATH","").split(":")
+assert any(s.endswith("build-cuda/ggml/src/ggml-cuda") for s in paths)
+assert any(s.endswith("site-packages/nvidia/cublas/lib") for s in paths)
+assert '-ng' not in sys.argv and '--translate' in sys.argv and '-ojf' in sys.argv
+print("whisper_backend_init_gpu: using CUDA0 backend",file=sys.stderr)
+Path(sys.argv[sys.argv.index('-of')+1]+".txt").touch()
+""")
+        cli.chmod(0o700)
+        self.assertTrue(self.api("test-gpu",english=True)["gpu_verified"])
+        (worker/".tihulu-owned-faster-whisper-cuda").unlink()
+        self.api("test-gpu",400,english=True)
 
     def test_accelerator_auto_fallback_and_strict_gpu(self):
         import base64
