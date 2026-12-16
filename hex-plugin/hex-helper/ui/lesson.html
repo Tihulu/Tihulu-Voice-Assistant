@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Hex Helper · Studio</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f4ed;color:#152e32;font:17px/1.6 system-ui,sans-serif;--accent:#116b60;--line:#cfd9d4;--ink:#152e32;--muted:#54676b}
+button,select{font:inherit;font-size:.86rem;color:inherit;background:transparent;cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:.62em 1em}button:hover,summary:hover{color:var(--accent);background:#dceee7}button:disabled{opacity:.42;cursor:default}
+header,footer,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{padding:18px 4vw;border-bottom:1px solid var(--line)}
+.brand{letter-spacing:.16em;font-size:.77rem;font-weight:800;display:flex;align-items:center;gap:10px;color:var(--accent)}.grow{flex:1}
+main{width:min(1290px,93%);margin:0 auto;display:grid;grid-template-columns: minmax(195px,24%) 1fr;gap:clamp(24px,5vw,85px);padding:56px 1vw 36px}
+nav{display:flex;flex-direction:column;gap:5px}nav button{display:flex;text-align:left;color:var(--muted);gap:14px;border:none;padding:.9em}nav b{font-size:.77rem;font-variant-numeric:tabular-nums;padding-top:2px;color:var(--accent)}
+nav .on{background:#dcebe3;color:#123d38;font-weight:650}nav .label{margin:0 10px 16px}
+.label{font-size:.75rem;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);font-weight:750}
+article{min-width:0;max-width:880px;overflow-wrap:anywhere;min-height:51vh}h1{font-family:Georgia,serif;font-weight:normal;font-size:clamp(2rem,4.2vw,4.25rem);line-height:1.07;letter-spacing:-.034em;margin:.36em 0 .58em}
+p{white-space:pre-line}.lead{font-size:clamp(1.05rem,1.52vw,1.36rem);max-width:68ch;color:#29474c}
+.point{display:grid;grid-template-columns:36px 1fr;align-items:start;padding:17px 0;border-top:1px solid var(--line);gap:12px}
+.num{font:600 .85rem/2 system-ui;color:var(--accent);font-variant-numeric:tabular-nums}
+a{color:var(--accent);text-underline-offset:3px}details{margin-top:22px;border:1px solid var(--line);border-radius:12px;padding:14px 20px;font-size:.95rem;background:#fffefa}
+summary{cursor:pointer;font-weight:650}details.quiz{background:#123d38;color:#fcfaf0;border:none;padding:22px}
+details.quiz summary:hover{background:none;color:#b5eddb}.links{display:grid;gap:8px;font-size:.9rem;margin-top:24px}
+footer{padding-top:20px;margin-top:38px;border-top:1px solid var(--line)}.solid{background:#123d38;color:white}progress{width:100%;height:4px;display:block;accent-color:var(--accent);border:0}
+#status{color:var(--muted);font-size:.85rem}#print{display:none}.wave{display:flex;align-items:center;gap:3px;height:34px}.wave i{background:var(--accent);width:3px;border-radius:4px}
+body.show main{grid-template-columns:1fr;max-width:1050px}body.show nav{display:none}body.show article{max-width:none}body.show .lead{font-size:1.4rem}
+#contents{display:none}nav button span{min-width:0;overflow-wrap:anywhere}
+@media(max-width:780px){
+ main{grid-template-columns:minmax(0,1fr);padding:20px 2vw;gap:18px}
+ header{gap:6px;justify-content:space-between}header .grow{display:none}header button{padding:.52em .7em;font-size:.81rem}
+ .brand{min-width:100%}article{min-height:0}footer{margin-top:22px}
+ #contents{display:flex;align-items:center;justify-content:space-between;width:100%;padding:.85em 1em;color:var(--accent);font-weight:650;background:#e4efe8;border:none}
+ #contents::after{content:"⌄";font-size:1.2em;line-height:1}#contents[aria-expanded=true]::after{content:"⌃"}
+ nav,nav .label,body.show #contents{display:none}
+ #contents[aria-expanded=true]+nav{display:flex;border-bottom:1px solid var(--line);padding-bottom:12px}
+ nav button{width:100%;text-align:left;padding:.75em}
+ body.show .lead{font-size:1.14rem}
+}
+@media print{body{background:white;font-size:11pt}main,header,footer,progress{display:none}#print{display:block}#print article{min-height:auto;break-inside:avoid}h1{font-size:20pt}details{border:none;padding:0}details.quiz{background:none;color:inherit}button{display:none}}
+</style></head>
+<body>
+<header><div class="brand"><div class="wave" id="wave" aria-hidden="true"></div>HEX HELPER</div><div class="grow"></div><button id="speak"></button><button id="present"></button><button id="paper"></button></header>
+<progress id="progress" value="0" max="1"></progress>
+<main><button id="contents" aria-controls="nav" aria-expanded="false"></button><nav id="nav"></nav><div><article id="slide" aria-live="polite"></article>
+<footer><button id="prev">←</button><span id="counter"></span><div class="grow" id="status" role="status"></div><button id="next" class="solid">→</button></footer></div></main>
+<div id="print"></div>
+<script id="data" type="application/json">@@DATA@@</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id),doc=JSON.parse($("data").textContent),tr=(a,b)=>doc.lang==="tr"?a:b;
+document.title=doc.title;document.documentElement.lang=doc.lang==="auto"?"en":doc.lang;
+const make=(tag,text,cls)=>{let x=document.createElement(tag);if(text)x.textContent=text;if(cls)x.className=cls;return x};
+const pages=[{title:doc.title,body:doc.summary,points:[],intro:true},...doc.sections];
+if(doc.actions.length)pages.push({title:tr("Sonraki adımlar","Next steps"),points:doc.actions,actions:true});
+if(doc.web.length)pages.push({title:tr("İnternet kaynakları","Web sources"),points:[],webRefs:doc.web.map((_,i)=>i+1)});
+let curr=0,reading=false,serial=0;
+const checked=new Set();
+const pad=i=>String(i).padStart(2,"0");
+for(let n of [10,18,29,14,26,34,21,10]){let i=make("i");i.style.height=n+"px";$("wave").append(i)}
+function page(p,i){
+ const box=make("div");box.append(make("span","HEX     /     "+pad(i+1)+"     ·     "+pad(pages.length),"label"),make("h1",p.title));
+ if(p.body)box.append(make("p",p.body,"lead"));
+ p.points.forEach((v,k)=>{if(p.body?.includes(v)&&!document.body.classList.contains("show"))return;
+ const line=make(p.actions?"label":"div","","point");if(p.actions){const check=make("input");check.type="checkbox";check.checked=checked.has(k);check.onchange=()=>{if(check.checked)checked.add(k);else checked.delete(k)};line.append(check)}else line.append(make("b",pad(k+1),"num"));
+ line.append(make("span",v));box.append(line)});
+ function reveal(title,t,cls){if(!t)return;let el=make("details","",cls);el.append(make("summary",title),make("p",t));box.append(el)}
+ if(p.question&&p.answer)reveal(p.question,p.answer,"quiz");
+ else if(p.intro)reveal(tr("Hangi konuları öğreneceğim?","What will I learn?"),doc.sections.map((s,k)=>pad(k+1)+"   "+s.title).join("\n"));
+ else if(p.points.length&&!p.actions)reveal(tr("Ana fikirleri hatırlıyor musun?","Can you recall the key points?"),p.points.join("\n"),"quiz");
+ reveal(tr("Anlatım notları","Speaker notes"),p.notes);
+ let refs=(p.refs||[]).filter(n=>doc.sources[n-1]).map(n=>"["+n+"] "+doc.sources[n-1]);
+ if(refs.length)reveal(tr("Kayıttaki cümleleri göster","Show transcript excerpts"),refs.join("\n\n"));
+ const links=make("div","","links");
+ for(let n of p.webRefs||[]){const item=doc.web[n-1];if(!item||!item.url.startsWith("https://"))continue;
+ const a=make("a","[W"+n+"] "+item.title+" ↗");a.href=item.url;a.target="_blank";a.rel="noopener noreferrer";links.append(a)}
+ box.append(links);return box
+}
+function stop(){serial++;if("speechSynthesis" in window)speechSynthesis.cancel();reading=false;$("speak").textContent=tr("Sesli anlat","Read aloud")}
+function go(i){
+ stop();curr=Math.max(0,Math.min(pages.length-1,i));$("status").textContent="";
+ $("slide").replaceChildren(page(pages[curr],curr));$("progress").value=(curr+1)/pages.length;
+ $("counter").textContent=pad(curr+1)+" / "+pad(pages.length);
+ $("contents").textContent=tr("İçindekiler","Contents")+"  ·  "+$("counter").textContent;
+ $("contents").setAttribute("aria-expanded","false");
+ $("prev").disabled=!curr;$("next").disabled=curr===pages.length-1;
+ Array.from($("nav").querySelectorAll("button")).forEach((b,k)=>{b.classList.toggle("on",k===curr);b.setAttribute("aria-current",k===curr?"page":"false")});
+ window.scrollTo(0,0)
+}
+$("contents").onclick=()=>{$("contents").setAttribute("aria-expanded",String($("contents").getAttribute("aria-expanded")!=="true"))};
+$("nav").append(make("span",tr("İçindekiler","Contents"),"label"));
+pages.forEach((p,i)=>{const b=make("button");b.append(make("b",pad(i+1)),make("span",p.intro?tr("Genel bakış","Overview"):p.title));b.onclick=()=>go(i);$("nav").append(b)});
+$("speak").onclick=()=>{
+ if(reading)return stop();
+ const voice=window.speechSynthesis?.getVoices().find(v=>v.localService&&v.lang.toLowerCase().startsWith(document.documentElement.lang));
+ if(!voice){$("status").textContent=tr("Uygun yerel ses bulunamadı. Sistem seslerini kontrol et.","No matching local voice. Check system voices.");return}
+ const p=pages[curr];let lines=[p.title,p.body||p.points.join(". "),p.notes].filter(Boolean).join(". ").match(/[\s\S]{1,175}(?:\s|$)|[\s\S]{1,175}/g)||[];
+ reading=true;$("speak").textContent=tr("Durdur","Stop");const token=++serial;
+ function read(){if(token!==serial)return;if(!lines.length)return stop();const utter=new SpeechSynthesisUtterance(lines.shift());utter.voice=voice;utter.lang=voice.lang;utter.onend=read;utter.onerror=()=>{if(serial===token)stop()};speechSynthesis.speak(utter)}read()
+};
+window.speechSynthesis?.getVoices();
+$("prev").onclick=()=>go(curr-1);$("next").onclick=()=>go(curr+1);
+$("prev").setAttribute("aria-label",tr("Geri","Previous"));$("next").setAttribute("aria-label",tr("İleri","Next"));
+$("present").textContent=tr("Sunum modu","Present");$("paper").textContent=tr("Yazdır / PDF","Print / PDF");
+$("present").onclick=()=>{const show=document.body.classList.toggle("show");$("present").textContent=show?tr("Okuma modu","Read"):tr("Sunum modu","Present");go(curr)};
+$("paper").onclick=()=>window.print();
+window.onbeforeprint=()=>{$("print").replaceChildren(...pages.map((p,i)=>{const x=make("article");x.append(page(p,i));x.querySelectorAll("details").forEach(d=>d.open=true);return x}))};
+window.onafterprint=()=>$("print").replaceChildren();
+window.onkeydown=e=>{if(e.altKey||e.ctrlKey||e.metaKey)return;if(e.key==="ArrowLeft")go(curr-1);if(e.key==="ArrowRight")go(curr+1)};
+window.onpagehide=stop;go(0)
+</script></body></html>

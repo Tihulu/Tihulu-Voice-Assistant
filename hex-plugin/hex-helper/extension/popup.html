@@ -1,0 +1,90 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="en"><head><meta charset="UTF-8"><title>Hex Helper</title>
+<style>
+*{box-sizing:border-box}html{background:#10141c;color:#f1f5fa;color-scheme:dark;font:13px/1.35 system-ui,sans-serif}
+body{margin:0;width:368px;padding:11px 16px 10px}header,.row,.bar,footer,.seg,.line{display:flex;align-items:center;gap:8px}
+header{margin-bottom:8px}img{width:30px;height:30px}h1{font-size:16px;letter-spacing:-.4px;margin:0}header span{font-size:11px;color:#a6b1c2}
+header .seg{margin-left:auto}button,select{font:inherit;cursor:pointer;border:1px solid #343e4f;background:#1a2130;color:inherit;padding:8px 10px;border-radius:8px}
+button:hover:enabled,select:hover:enabled{border-color:#6ecbb8}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #82ead0;outline-offset:2px}
+button{font-weight:600}button:disabled,select:disabled{opacity:.52;cursor:default}
+.seg{gap:3px;padding:3px;border-radius:9px;background:#1d2634}.seg button{border:0;background:transparent;color:#a6b1c2;padding:5px 9px;border-radius:6px;font-size:12px}
+.seg button[aria-pressed=true]{color:#8df0d2;background:#25403f;box-shadow:0 1px 3px #0003}
+section{margin-top:8px}.row>label{flex:1;min-width:0}label span,.bar strong,.label{display:block;color:#bbc7d7;font-weight:550;font-size:12px;margin:0 0 5px}
+select{display:block;width:100%;height:35px;font-size:12px;min-width:0;padding:5px 7px;text-overflow:ellipsis}
+.line{padding:10px 11px;background:#191f2a;border-radius:10px;align-items:flex-start}
+#state{color:#9baac0;font-weight:650;font-size:11px;letter-spacing:.5px;padding-top:1px}
+#state.on{color:#76e3c1}#status{font-size:12px;overflow-wrap:anywhere;line-height:1.45}#status.alert,#hint.alert{color:#ffd39e}
+#models,#hint{color:#99abbe;font-size:11.5px;line-height:1.4;margin-top:5px}
+#models{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#delay button{flex:1}#delay{margin-top:4px}#delay button[aria-pressed=true]{color:#9cf4db}
+.bar{justify-content:space-between;margin-bottom:5px}.bar strong{margin:0}.bar button{font-size:12px;color:#85e7cb;background:none;padding:1px;border:none}
+#chips{display:flex;gap:5px;flex-wrap:wrap;margin:6px 0}#chips:empty{display:none}#chips button{font-size:12px;padding:5px 8px;color:#a5f2d9;background:#213937;border-color:#315650}
+input{accent-color:#74e4c4;margin:0 6px 0 0;vertical-align:-2px}#originalRow{display:flex;align-items:center;margin:8px 0;font-size:12px}#originalRow span{margin:0}
+#originalRow[hidden]{display:none}footer{margin-top:12px}#toggle{flex:1;color:#102522;background:#7de6c5;border:0;padding:11px 6px;font-size:14px}
+#toggle.off{background:#ffbcad;color:#3b201b}#save{padding:11px}footer button:hover:enabled{filter:brightness(1.09)}
+#connection{display:flex;align-items:center;justify-content:space-between;margin:5px 0 0;gap:8px}
+#connection span{font-size:11.5px;font-weight:600;color:#88e8ca}
+#connection span.alert{color:#ffd39e}
+#retry{font-size:11px;background:transparent;padding:4px 8px;color:#c5d5e6}
+#repair{padding:7px 8px;border:1px solid #393e4b;background:#151c27;border-radius:6px;color:#cbdbed;margin-top:6px;user-select:all;white-space:normal;font:12px/1.35 monospace}
+#repair:not([hidden]){display:block}
+#hint:empty,#models:empty{display:none}
+#computeRow{display:flex;align-items:center;gap:8px;border-top:1px solid #273241;padding-top:7px}
+#computeRow .label{margin:0;white-space:nowrap}#compute{width:128px;height:29px;flex-shrink:0}
+#hardware{font-size:11px;color:#90dcca;line-height:1.25;overflow-wrap:anywhere;flex:1;text-align:right}
+#computeRow[hidden]{display:none}
+#toggle,#save{padding:9px 7px}footer{margin-top:8px}#delay button{padding-block:4px}
+#inputRow{display:flex;align-items:center;gap:12px;padding-top:7px;border-top:1px solid #273241}
+#inputTitle{margin:0;white-space:nowrap}#input{height:30px}
+#grant{margin-top:7px;border:1px solid #385655;background:#152727;border-radius:10px;padding:9px 10px}
+#grantNote{margin:0 0 7px;font-size:12px;line-height:1.4;color:#c4ddd8}
+#allow{width:100%;padding:7px;background:#23413d;color:#99f2db;border-color:#48776c}
+#state.wait{color:#ffcb8d}#state[hidden],section[hidden]{display:none}
+footer{position:sticky;bottom:0;background:#10141c;padding:6px 0;z-index:2;margin-top:3px}
+#grant:not([hidden])~section:not(#inputRow),#grant:not([hidden])~#models{display:none}
+#grant:not([hidden])~#inputRow{border:0}
+#otherSource{border:0;background:transparent;color:#93dacb;padding:6px 0 2px;font-size:12px}
+#grant:not([hidden])~#inputRow{margin-top:0}
+body{padding:8px 14px 5px}header{margin-bottom:5px}
+section{margin-top:6px}.line{padding:8px 10px}
+#connection{margin-top:4px}#computeRow,#inputRow{padding-top:5px}
+#originalRow{margin:6px 0}#chips{margin:4px 0}
+#models,#hint{font-size:11.5px;line-height:1.32;margin-top:3px}
+#input,select{height:31px}label span,.bar strong,.label{margin-bottom:3px}
+#toggle,#save{padding:8px 6px}footer{margin-top:2px;padding:5px 0}
+#models[hidden],#otherSource[hidden],#repair[hidden],#speechRow[hidden]{display:none}
+html{scrollbar-width:thin}button:disabled,select:disabled{opacity:.68}
+#look{margin-left:auto;font-size:12px;padding:7px 8px;color:#90ebd3;background:#1a3033;border-color:#304f50}
+#look[aria-expanded=true]{background:#244a46}
+header .seg{margin-left:0}header .seg button{padding:5px 7px}
+#lookBody{margin-top:10px}
+#lookBody[hidden],#main[hidden]{display:none}
+</style><link rel="stylesheet" href="appearance.css"></head>
+<body>
+<header><img alt="" src="icon.svg"><div><h1>Hex Helper</h1><span id="sub"></span></div>
+<button id="look" aria-controls="lookBody" aria-expanded="false"></button>
+<div class="seg" role="group" aria-label="Interface language"><button id="en" lang="en" title="English">EN</button><button id="tr" lang="tr" title="Türkçe">TR</button></div></header>
+<div class="line" role="status"><span id="state">OFF</span><div id="status"></div></div>
+<div id="lookBody" hidden></div>
+<div id="main">
+<div id="connection"><span id="route"></span><button id="retry" disabled></button></div>
+<code id="repair" hidden>~/.local/bin/hex-helper browser-repair</code>
+<button id="otherSource" aria-controls="grant" hidden></button>
+<aside id="grant" hidden><p id="grantNote"></p><button id="allow" disabled></button></aside>
+<section id="inputRow"><label id="inputTitle" class="label" for="input"></label><select id="input"></select></section>
+<section class="row" id="speechRow"><label><span id="speechTitle"></span><select id="speech"></select></label>
+<label><span id="sourceTitle"></span><select id="source"></select></label></section>
+<div id="models"></div>
+<section id="computeRow"><label class="label" id="computeTitle" for="compute"></label><select id="compute"></select><span id="hardware" aria-live="polite"></span></section>
+<section id="timing"><span class="label" id="delayTitle"></span><div id="delay" class="seg" role="group" aria-labelledby="delayTitle"></div></section>
+<section>
+<div class="bar"><strong id="targetTitle"></strong><button id="original"></button><button id="dual">EN + TR</button></div>
+<div id="chips"></div><select id="add" aria-labelledby="targetTitle"></select>
+<label id="originalRow"><input type="checkbox" id="keep"><span id="keepText"></span></label>
+</section>
+<section id="translation"><label><span id="translatorTitle"></span><select id="translator"></select></label>
+<div id="hint"></div></section>
+<footer><button id="toggle" disabled></button><button id="save" disabled></button></footer></div>
+<script src="appearance.js"></script>
+<script src="transport.js"></script><script src="popup.js"></script></body></html>

@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hex Helper · Jarvis</title>
+<link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/create.css">
+<link rel="stylesheet" href="/appearance.css">
+<script src="/appearance.js" defer></script>
+<script src="/create.js" defer></script>
+<script src="/studio.js" defer></script>
+<script src="/app.js" defer></script>
+</head>
+<body>
+<aside id="rail">
+  <div class="brand"><img src="/icon.svg" width="36" alt=""><div>Hex Helper<small>JARVIS</small></div></div>
+  <div class="nav">
+    <button id="new" class="new"><i data-icon="plus"></i><span data-tr="Yeni oturum">New session</span></button>
+    <button id="import"><i data-icon="import"></i><span data-tr="Dosyayı yazıya çevir">Transcribe file</span></button>
+  </div>
+  <section class="library">
+    <div class="eyebrow"><span data-tr="Geçmiş">History</span><button id="reload" data-tip="Refresh|Yenile"><i data-icon="refresh"></i></button></div>
+    <label class="search"><i data-icon="search"></i><input id="query" type="search" data-ph="Search notes|Notlarda ara"></label>
+    <button id="memory"><i data-icon="stack"></i><span data-tr="Geçmişe sor">Ask history</span></button>
+    <div id="history"></div>
+  </section>
+  <div class="nav foot">
+    <button id="shortcuts"><i data-icon="keys"></i><span data-tr="Kısayollar">Shortcuts</span></button>
+    <button id="openAI"><i data-icon="spark"></i><span data-tr="OpenAI bağlantısı">Connect OpenAI</span></button>
+    <button id="integration"><i data-icon="plug"></i>OpenCode &amp; MCP</button>
+    <button id="diagnostics"><i data-icon="pulse"></i><span data-tr="Motor durumu">Engine status</span><b class="light" id="lamp"></b></button>
+  </div>
+</aside>
+<main>
+  <header>
+    <button id="railToggle" data-tip="Toggle sidebar|Kenar çubuğunu aç veya kapat"><i data-icon="sidebar"></i></button>
+    <div class="crumb"><span data-tr="Stüdyo">Studio</span><i data-icon="right"></i><strong id="stage"></strong></div>
+    <div class="spacer"></div>
+    <button id="liveLink" hidden><b class="light"></b><span data-tr="Canlıya dön">Return to live</span></button>
+    <button id="make" class="outline" data-tip="Create a brief, report or presentation|Özet, rapor veya sunum oluştur"><i data-icon="spark"></i><span data-tr="Üret">Create</span></button>
+    <button id="lang" data-tip="Switch to Turkish · Türkçe|İngilizceye geç · English"><i data-icon="globe"></i><span>EN</span></button>
+    <button id="captions" data-tip="Floating captions|Yüzen altyazı"><i data-icon="captions"></i><span data-tr="Altyazı">Captions</span></button>
+    <button id="compact" data-tip="Focus mode|Odak modu"><i data-icon="focus"></i><span data-tr="Odak">Focus</span></button>
+    <button id="rightToggle" data-tip="Session panel|Oturum paneli"><i data-icon="settings"></i></button>
+  </header>
+  <div id="workspace">
+    <section id="center">
+      <div id="heading">
+        <label id="namebox"><input id="title" maxlength="90" autocomplete="off" data-ph="Untitled recording|İsimsiz kayıt"><i data-icon="pen"></i></label>
+        <button id="export" class="outline"><i data-icon="download"></i><span data-tr="Dışa aktar">Export</span></button>
+      </div>
+      <div class="recorder">
+        <div class="recTop"><div class="badge" id="state"></div><span class="spacer"></span><span id="modeInfo"></span><i data-icon="wave"></i></div>
+        <canvas id="wave" height="90" aria-hidden="true"></canvas>
+        <div class="controls">
+          <div id="timer">00:00:00</div><div class="spacer"></div>
+          <button id="backward" data-tip="Last moments|Son bölüm" hidden><i data-icon="rewind"></i></button>
+          <button id="bookmark" data-tip="Add bookmark|İşaret ekle"><i data-icon="flag"></i></button>
+          <button id="pause" class="outline" data-tip="Pause|Duraklat"><i data-icon="pause"></i></button>
+          <button id="record" class="primary"><i data-icon="mic"></i><span data-tr="Kaydı başlat">Start recording</span></button>
+        </div>
+      </div>
+      <div class="notice" id="quiet" hidden></div>
+      <div id="issue" hidden role="alert"></div>
+      <section id="paper">
+        <div class="paperHead">
+          <h1 data-tr="Transkript">Transcript</h1><span id="count"></span><div class="spacer"></div>
+          <button id="filter" data-tip="Bookmarks only|Sadece işaretler"><i data-icon="flag"></i></button>
+          <button id="find" data-tip="Find text|Metinde ara"><i data-icon="search"></i></button>
+          <button id="copy" data-tip="Copy transcript|Metni kopyala"><i data-icon="copy"></i></button>
+          <button id="follow" class="on" data-tip="Auto-scroll|Otomatik kaydır"><i data-icon="down"></i></button>
+        </div>
+        <input id="search" type="search" hidden data-ph="Filter transcript…|Metinde ara…">
+        <div id="sheet" tabindex="0">
+          <div id="empty">
+            <div class="emptyIcon"><i data-icon="lines"></i></div>
+            <h2 id="emptyTitle"></h2>
+            <p id="emptyBody"></p>
+          </div>
+          <div id="rows"></div><div id="draft" aria-live="polite"></div>
+        </div>
+        <section id="assistStrip" hidden>
+          <div class="stripHead"><i data-icon="spark"></i><b id="stripLabel"></b><div class="spacer"></div>
+            <button id="stripSave" data-tip="Save model output|Model yanıtını kaydet"><i data-icon="download"></i></button>
+            <button id="stripStop" data-tip="End live assistance|Canlı asistanı durdur"><i data-icon="x"></i></button>
+          </div>
+          <div id="liveText" aria-live="polite"></div>
+        </section>
+        <div class="bottom"><i data-icon="file"></i><span id="path"></span><button id="reveal" data-tip="Open folder|Klasörü aç"><i data-icon="open"></i></button></div>
+      </section>
+    </section>
+    <aside id="panel">
+      <div class="tabs"><button class="on" id="settingsTab"><i data-icon="sliders"></i><span data-tr="Oturum">Session</span></button>
+        <button id="aiTab"><i data-icon="spark"></i><span data-tr="Asistan">Assistant</span></button></div>
+      <div class="sideScroll" id="settings">
+        <section id="setup">
+          <div class="sectionHead"><i data-icon="mic"></i><h2 data-tr="Ses girişi">Audio input</h2><button id="refresh" data-tip="Refresh inputs|Girişleri yenile"><i data-icon="refresh"></i></button></div>
+          <label><span data-tr="Ses kaynağı">Audio source</span><select id="captureSource">
+            <option value="mic" data-tr="Mikrofon">Microphone</option>
+            <option value="system" data-tr="Bilgisayar sesi">Computer audio</option>
+            <option value="mix" data-tr="Bilgisayar + mikrofon">Computer + microphone</option>
+          </select></label>
+          <label id="monitorLine" hidden><span data-tr="Dinlenecek ses çıkışı">Audio output to capture</span><select id="monitor"></select></label>
+          <p id="systemNotice" class="fineprint" hidden data-tr="Seçili çıkıştaki tüm uygulamaların sesi kayda girer.">Records all applications on the selected system output.</p>
+          <label id="micLine"><span data-tr="Mikrofon">Microphone</span><select id="device"></select></label>
+          <label><span data-tr="Altyazı motoru">Caption engine</span><select id="speechEngine"><option value="hex">Hex</option><option value="media">TIHULU Media Center</option></select></label>
+          <section id="mcFields" hidden>
+            <label><span data-tr="İndirilen model">Downloaded model</span><select id="mediaModel"></select></label>
+            <label><span data-tr="İşlemci">Compute</span><select id="compute"><option value="auto" data-tr="Otomatik">Auto</option><option value="gpu" data-tr="Sadece GPU">GPU only</option><option value="cpu" data-tr="Sadece CPU">CPU only</option></select></label>
+            <small id="gpuInfo"></small><button id="testGPU" class="outline full" data-tr="GPU modelini dene">Test GPU model</button>
+          </section>
+          <label id="hexMode"><span data-tr="Konuşma tanıma">Transcription</span><select id="mode">
+            <option value="auto" data-tr="Otomatik · Hex">Automatic · Hex</option><option value="stream" data-tr="Canlı akış">Live stream</option>
+            <option value="clips" data-tr="Kısa parçalar · CLI">Short clips · CLI</option></select></label>
+          <button id="captionStyle" class="outline full" data-tr="Aa · Altyazı görünümü">Aa · Caption style</button>
+          <details id="subControls"><summary data-tr="Altyazı gecikmesi ve tampon">Caption timing and buffer</summary>
+            <label><span data-tr="Ses parçası (1–12 sn)">Audio chunk (1–12 s)</span><input type="number" id="chunk" min="1" max="12" value="4"></label>
+            <label><span data-tr="En az altyazı gecikmesi (0–30 sn)">Minimum caption delay (0–30 s)</span><input type="number" id="captionDelay" min="0" max="30" value="0"></label>
+            <p data-tr="Parça süresi Media Center ve Hex CLI için geçerli. Yüzen altyazı, ses parçası bittikten en erken bu kadar sonra görünür. Bilgisayar sesi kesintisiz çalar.">Chunk size affects Media Center and Hex CLI. Floating captions wait until this time after speech ends. Computer audio keeps playing.</p>
+          </details>
+          <details id="speech"><summary data-tr="Dil ve konuşma modeli">Language &amp; speech model</summary>
+            <p data-tr="Özel seçimler Hex CLI kullanır. Canlı akış için dili ve modeli Hex'te ayarla.">Overrides use Hex CLI. For live streaming, choose the language and model in Hex.</p>
+            <label><span data-tr="Konuşma dili">Speech language</span><select id="language">
+              <option value="" data-tr="Hex ayarı">Use Hex setting</option><option value="en">English</option><option value="tr">Türkçe</option>
+              <option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option><option value="auto">Auto</option>
+            </select></label>
+            <label id="hexStt"><span data-tr="Kurulu Hex model kimliği">Installed Hex model ID</span><input id="stt" data-ph="Use Hex setting|Hex ayarı"></label>
+          </details>
+          <hr>
+          <div class="sectionHead"><i data-icon="folder"></i><h2 data-tr="Kayıt seçenekleri">Save options</h2></div>
+          <label for="folder" data-tr="Hedef klasör">Destination</label>
+          <div class="field"><input id="folder" spellcheck="false"><button id="choose" data-tip="Choose folder|Klasör seç"><i data-icon="folder"></i></button></div>
+          <label data-tr="Dosya biçimi">File format</label>
+          <div class="formats" id="formats"><button data-fmt="txt">TXT</button><button data-fmt="md">MD</button><button data-fmt="srt">SRT</button></div>
+          <label class="toggle"><span data-tr="Zaman damgaları">Timestamps</span><input id="timestamps" type="checkbox"></label>
+          <p id="formatTip"></p>
+          <label><span data-tr="Geçici ses belleği · tek oturum">Audio buffer · one session</span>
+            <select id="buffer"><option value="0" data-tr="Kapalı · yalnız metin">Off · text only</option>
+            <option value="30">30 s</option><option value="60">60 s</option><option value="120">120 s</option><option value="300">300 s</option></select>
+          </label>
+          <div class="privacy"><i data-icon="shield"></i><p data-tr="Metin otomatik kaydedilir. Bellek açıksa sadece seçtiğin son bölümü WAV olarak kaydedebilirsin.">Text saves automatically. With buffering on, you can explicitly save recent audio as WAV.</p></div>
+        </section>
+        <section id="detail" hidden>
+          <div class="sectionHead"><i data-icon="file"></i><h2 data-tr="Kayıt bilgileri">Recording details</h2></div>
+          <div id="meta"></div>
+          <button id="tail" class="outline full" hidden><i data-icon="rewind"></i><span data-tr="Son bölümü al">Last moments</span></button>
+          <button id="again" class="outline full"><i data-icon="plus"></i><span data-tr="Yeni oturum">New session</span></button>
+          <hr>
+          <div class="sectionHead"><i data-icon="plug"></i><h2>OpenCode &amp; MCP</h2></div>
+          <label class="toggle"><span data-tr="MCP ile paylaş">Share with MCP</span><input type="checkbox" id="share"></label>
+          <p data-tr="Açtığında bağlı istemciler bu oturumun tüm kesinleşmiş satırlarını okuyabilir. Kapatmak önceki kopyaları silmez.">Connected clients can read all finalized lines of this session when enabled. Revoking access cannot erase prior copies.</p>
+          <hr><button id="forget"><i data-icon="trash"></i><span data-tr="Geçmişten kaldır">Remove from history</span></button>
+        </section>
+      </div>
+      <div id="assistant" class="sideScroll" hidden>
+        <div class="sectionHead"><i data-icon="spark"></i><h2 data-tr="Eylemler">Actions</h2></div>
+        <div class="quickActions"><button id="actionSlides" data-tr="Sunum hazırla">Make slides</button><button id="actionReport" data-tr="Rapor çıkar">Write report</button>
+        <button id="actionWeb" data-tr="Araştır ve interaktif HTML hazırla">Research and create interactive HTML</button></div>
+        <button id="actionOpenAI" class="outline full"><i data-icon="plug"></i>OpenAI · ChatGPT / API</button>
+        <button id="makeFromAI" class="outline full"><i data-icon="stack"></i><span data-tr="Özet, rapor ve sunum">Brief, report and slides</span></button>
+        <div class="sectionHead"><i data-icon="spark"></i><h2 data-tr="Yerel model">Local model</h2></div>
+        <div class="pair"><label><span data-tr="Sunucu">Server</span><select id="provider"><option value="1337">Jan</option><option value="11434">Ollama</option><option value="1234">LM Studio</option><option value="0" data-tr="Özel">Custom</option></select></label>
+        <label><span data-tr="Port">Port</span><input type="number" id="port" min="1" max="65535"></label></div>
+        <label><span data-tr="API anahtarı · isteğe bağlı">API key · optional</span><input id="key" type="password" autocomplete="off" data-ph="This window only|Sadece bu pencere"></label>
+        <label for="model" data-tr="Model kimliği">Model ID</label>
+        <div class="field"><input id="model" list="models" data-ph="Type or discover|Yaz veya tara" autocomplete="off"><button id="discover" data-tip="Discover models|Modelleri tara"><i data-icon="refresh"></i></button></div>
+        <datalist id="models"></datalist>
+        <section id="continuous" hidden>
+          <hr>
+          <div class="sectionHead"><i data-icon="captions"></i><h2 data-tr="Canlı asistan">Live assistant</h2></div>
+          <div class="pair"><label><span data-tr="İşlem">Mode</span><select id="liveTask">
+            <option value="translate" data-tr="Çeviri">Translate</option><option value="summary" data-tr="Özet">Summary</option></select></label>
+            <label><span data-tr="Hedef">Target</span><select id="liveLang">
+              <option value="en">English</option><option value="tr">Türkçe</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option>
+            </select></label></div>
+          <p data-tr="Bu oturumun yeni satırlarını seçili sunucuya gönderir. Sunucu veriyi dışarı aktarabilir.">Sends new lines of this session to your chosen server. The server may forward data.</p>
+          <button class="outline full" id="liveToggle"></button>
+        </section>
+        <details id="semantic">
+          <summary data-tr="Anlamsal arama">Semantic search</summary>
+          <p data-tr="Tamamlanan oturumları seçerek yerel bir modele dizinlet.">Choose which finished sessions to index with a local embedding model.</p>
+          <label><span data-tr="Embedding modeli">Embedding model</span><input id="embedding" placeholder="nomic-embed-text" autocomplete="off"></label>
+          <p id="indexInfo"></p>
+          <button class="outline full" id="indexNote" data-tr="Oturumu dizine ekle">Index this session</button>
+          <button id="removeIndex" hidden data-tr="Dizinden çıkar">Remove from index</button>
+        </details>
+        <hr>
+        <label><span data-tr="İşlem">Action</span><select id="task"><option value="summary" data-tr="Özetle">Summarize</option>
+          <option value="slides" data-tr="Sunum hazırla · PPTX">Create presentation · PPTX</option>
+          <option value="report" data-tr="Rapor çıkar · DOCX">Create report · DOCX</option>
+          <option value="web" data-tr="Araştır ve anlat · HTML">Research and explain · HTML</option>
+          <option value="tasks" data-tr="Görevleri çıkar">Find action items</option><option value="clean" data-tr="Metni düzelt">Clean up text</option>
+          <option value="translate" data-tr="Çevir">Translate</option><option value="ask" data-tr="Soru sor">Ask a question</option></select></label>
+        <textarea id="question" rows="2" data-ph="Ask about this transcript|Metin hakkında soru sor" hidden></textarea>
+        <label><span data-tr="Kapsam">Scope</span><select id="scope"><option value="all" data-tr="Tüm metin">Full transcript</option>
+          <option value="recent" data-tr="Son 15 satır">Last 15 lines</option><option value="marks" data-tr="İşaretler">Bookmarks</option></select></label>
+        <label><span data-tr="Yanıt dili">Output language</span><select id="output"><option value="auto" data-tr="Kaynak dili">Match source</option>
+          <option value="en">English</option><option value="tr">Türkçe</option><option value="de">Deutsch</option></select></label>
+        <p id="target"></p>
+        <button class="primary full" id="run"><i data-icon="spark"></i><span data-tr="Modele gönder">Send to model</span></button>
+        <div id="response" hidden><pre id="result"></pre><button id="saveResult" class="outline full" data-tr="Yanıtı kaydet">Save response</button></div>
+      </div>
+    </aside>
+  </div>
+</main>
+<dialog id="creator" aria-labelledby="createTitle">
+  <div class="makeHeader"><i data-icon="stack"></i><h2 id="createTitle" data-tr="Üretim stüdyosu">Creation studio</h2>
+    <div class="spacer"></div><button id="loadDoc" data-tip="Open TXT, MD or draft JSON|TXT, MD veya JSON taslağı aç"><i data-icon="import"></i><span data-tr="Aç">Open</span></button>
+    <input type="file" id="sourceFile" accept=".txt,.md,.json" hidden>
+    <button id="closeMaker" data-tip="Close studio|Stüdyoyu kapat"><i data-icon="x"></i></button>
+  </div>
+  <div class="makeGrid">
+    <div id="makePanel">
+      <fieldset id="makeFields">
+        <h2 data-tr="İçerik">Content</h2>
+        <label><span data-tr="Hazırlama biçimi">Writing style</span><select id="makeMode">
+          <option value="general" data-tr="Genel özet ve rapor">Brief and report</option>
+          <option value="research" data-tr="Araştırma ve laboratuvar">Research and lab</option>
+          <option value="class" data-tr="Ders ve çalışma notları">Lesson and study notes</option>
+          <option value="decision" data-tr="Kararlar ve görevler">Decisions and tasks</option>
+          <option value="engineering" data-tr="Yazılım ve OpenCode">Engineering and OpenCode</option>
+        </select></label>
+        <div class="pair">
+          <label><span data-tr="Çıktı dili">Language</span><select id="makeLang">
+            <option value="en">English</option><option value="tr">Türkçe</option><option value="de">Deutsch</option>
+            <option value="fr">Français</option><option value="es">Español</option><option value="auto" data-tr="Kaynak dili">Original</option>
+          </select></label>
+          <label><span data-tr="Bölüm sınırı">Sections</span><input id="makeSize" type="number" min="1" max="12" value="5"></label>
+        </div>
+        <hr>
+        <div class="flexLine"><h2 data-tr="Model bağlantısı">Model connection</h2><div class="spacer"></div><span class="scope" id="cloudBadge"></span></div>
+        <label><span data-tr="Sağlayıcı">Provider</span><select id="makeProvider">
+          <option value="offline" data-tr="Çevrimdışı · cümle seçkisi">Offline · sentence selection</option>
+          <option value="jan">Jan</option><option value="ollama">Ollama</option><option value="lm">LM Studio</option>
+          <option value="local" data-tr="Özel yerel sunucu">Custom local server</option>
+          <option value="managed" data-tr="Bilgisayarda başlat · Ollama / GGUF">Start here · Ollama / GGUF</option>
+          <option value="chatgpt">OpenAI · ChatGPT OAuth</option>
+          <option value="google-account">Google Cloud · Gemini OAuth</option>
+          <option value="claude-account">Claude Console · OAuth</option>
+          <option value="router-account">OpenRouter · OAuth / DeepSeek</option>
+          <option value="openai">OpenAI · API key</option><option value="gemini">Google Gemini · API key</option>
+          <option value="claude">Claude · API key</option><option value="deepseek">DeepSeek · API key</option>
+          <option value="router">OpenRouter · API key</option>
+        </select></label>
+        <div id="modelRunner" hidden>
+          <label><span data-tr="Çalıştırıcı">Runtime</span><select id="runner">
+            <option value="ollama">Ollama</option><option value="gguf">llama.cpp · GGUF</option>
+          </select></label>
+          <div class="flexLine" id="ggufField" hidden><input id="modelFile" autocomplete="off" placeholder="~/Models/…gguf" aria-label="GGUF"><button id="findModelFile" data-tip="Choose GGUF|GGUF seç"><i data-icon="folder"></i></button></div>
+          <label><span data-tr="İşlemci tercihi">Compute preference</span><select id="modelCompute"><option value="auto" data-tr="Otomatik">Auto</option><option value="gpu">GPU</option><option value="cpu">CPU</option></select></label>
+          <button class="outline full" id="runModel"></button>
+        </div>
+        <label id="portLine"><span data-tr="Yerel port">Local port</span><input id="makePort" type="number" min="1" max="65535"></label>
+        <label id="keyLine"><span data-tr="API anahtarı · bu pencere">API key · this window</span>
+          <input type="password" id="makeKey" autocomplete="off" data-ph="Paste key|Anahtarı yapıştır"></label>
+        <div id="accountLine" hidden>
+          <label id="accountSelect"><span data-tr="ChatGPT hesabı">ChatGPT account</span><select id="profile"></select></label>
+          <label id="projectLine"><span data-tr="Google Cloud proje kimliği">Google Cloud project ID</span><input id="googleProject" placeholder="my-project-123"></label>
+          <div class="flexLine"><button class="outline" id="connectAccount"></button><button id="disconnectAccount" data-tr="Çıkış">Sign out</button></div>
+          <p id="accountStatus"></p>
+          <a id="googleSetup" href="https://cloud.google.com/sdk/docs/install" target="_blank" rel="noopener noreferrer" data-tr="Google Cloud CLI kurulumu">Google Cloud CLI setup</a>
+          <a id="claudeSetup" href="https://platform.claude.com/docs/en/cli-sdks-libraries/cli/authentication" target="_blank" rel="noopener noreferrer" data-tr="Anthropic CLI ile giriş">Anthropic CLI sign-in</a>
+          <a id="usageLink" href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer" data-tr="ChatGPT kullanımını yönet">Manage ChatGPT usage</a>
+          <a id="routerLink" href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" data-tr="OpenRouter anahtarlarını yönet">Manage OpenRouter keys</a>
+        </div>
+        <div id="modelLine">
+          <label for="makeModel" data-tr="Model kimliği">Model ID</label>
+          <div class="field"><input id="makeModel" list="catalog" autocomplete="off" data-ph="Type or discover|Yaz veya tara">
+          <button id="modelScan" data-tip="List models|Modelleri listele"><i data-icon="refresh"></i></button></div>
+          <datalist id="catalog"></datalist>
+        </div>
+        <button id="apiSwitch" class="outline full" hidden></button>
+        <p id="providerHint"></p>
+      </fieldset>
+      <div id="generateBar">
+        <button id="createDoc" class="primary full"><i data-icon="spark"></i><span data-tr="Taslağı oluştur">Generate draft</span></button>
+        <button id="cancelDoc" class="outline full" hidden data-tr="Üretimi durdur">Stop generation</button>
+      </div>
+    </div>
+    <div id="makeRight">
+      <div id="makeTabs">
+        <button id="sourceTab" data-tr="Kaynak">Source</button>
+        <button id="briefTab" data-tr="Özet">Brief</button>
+        <button id="reportTab" data-tr="Rapor">Report</button>
+        <button id="slidesTab" data-tr="Sunum">Slides</button>
+        <div class="spacer"></div>
+        <button id="editTab" data-tip="Edit draft|Taslağı düzenle"><i data-icon="pen"></i></button>
+        <button id="saveTab" data-tip="Save a copy|Kopyayı kaydet"><i data-icon="download"></i><span data-tr="Kaydet">Save</span></button>
+      </div>
+      <div id="makeBody">
+        <section id="sourceView">
+          <div class="flexLine"><h2 data-tr="Kaynak metin">Source material</h2><div class="spacer"></div><button id="useRows" data-tr="Görünen satırları al">Use visible lines</button><button id="appendNote" data-tr="+ Oturum ekle">+ Add session</button><button id="useDemo" data-tr="Örnek yükle">Try example</button></div>
+          <input id="docTitle" autocomplete="off" maxlength="150" data-ph="Title (optional)|Başlık (isteğe bağlı)">
+          <textarea id="docSource" spellcheck="false" data-ph="Use your transcript, open a text file or paste notes here.|Transkripti kullan, metin dosyası aç veya notlarını buraya yapıştır."></textarea>
+          <div class="flexLine"><small id="sourceMeta"></small><div class="spacer"></div><button id="redact" data-tr="Hassas bilgileri maskele">Mask sensitive details</button></div>
+          <label id="instructionsLine"><span data-tr="Hedef kitle ve özel istekler">Audience and instructions</span>
+            <textarea id="instructions" maxlength="1200" rows="3" data-ph="For example, explain the method to first-year students and keep equations.|Örneğin yöntemi birinci sınıf öğrencilerine anlat ve denklemleri koru."></textarea>
+          </label>
+          <details id="researchBox">
+            <summary data-tr="İnternetten araştır ve kaynak ekle">Research and add online sources</summary>
+            <div class="flexLine"><select id="researchEngine"><option value="wiki">Wikipedia</option><option value="crossref" data-tr="Akademik · Crossref">Papers · Crossref</option><option value="openai">OpenAI · Web Search API</option></select>
+            <input id="researchQuery" placeholder="…" maxlength="350" data-ph="Review search terms|Arama metnini kontrol et"><button id="searchWeb" data-tr="Ara">Search</button></div>
+            <p data-tr="Arama için sadece buraya yazdığın sorgu gönderilir. Kaynakları seçip taslağı yeniden oluştur. OpenAI araması API anahtarı kullanır ve ücretli olabilir.">Only the search terms above are sent for research. Select sources and regenerate the draft. OpenAI search needs an API key and may incur charges.</p>
+            <div id="webResults"></div>
+          </details>
+          <p id="sendInfo"></p>
+        </section>
+        <section id="draftView" hidden></section>
+      </div>
+      <div id="makeStatus" role="status" hidden></div>
+    </div>
+  </div>
+</dialog>
+<dialog id="modal"><div class="dialogHead"><h2 id="modalTitle"></h2><button id="close" data-tip="Close|Kapat"><i data-icon="x"></i></button></div><div id="content"></div></dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>
