@@ -1,4 +1,4 @@
-# Hex Helper 0.9.0 · Local speech on Linux, Windows and macOS
+# Hex Helper 0.9.1 · Local speech on Linux, Windows and macOS
 
 Start with **Speech engine → Automatic** and **Compute → Automatic** in the browser. Play a video with speech, select the spoken language or Auto-detect, then press **Start captions**. On the desktop choose **TIHULU Media Center → Auto** for local Whisper. This works independently of a Hex account. Choose **TR** in the extension or the globe in the desktop app for Turkish.
 

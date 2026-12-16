@@ -109,7 +109,7 @@ function models(){
  const hardware=opt.compute==="cpu"?"CPU":kinds.length?kinds.map(k=>k==="Auto"?"Whisper CLI":k).join(" / "):info.cpu?t("CPU only","Yalnız CPU"):t("No runtime","Motor eksik");
  $("hardware").textContent=hardware;
  $("hardware").title=t("Installed programs. Active GPU is checked on the first caption.","Kurulu motorlar. Etkin GPU ilk altyazıda kontrol edilir.");
- if(info.version&&info.version!=="0.9.0")$("route").textContent=t("Restart engine · ","Motoru yeniden başlat · ")+info.version+" → 0.9.0";
+ if(info.version&&info.version!=="0.9.1")$("route").textContent=t("Restart engine · ","Motoru yeniden başlat · ")+info.version+" → 0.9.1";
  const installed=["argos","nllb","madlad"].filter(k=>found[k]);
  const service=opt.translator==="desktop"?info.captionTranslator||"offline":opt.translator;
  const auto=service==="offline", direct=service==="whisper";
@@ -168,7 +168,7 @@ function draw(){
  inputTitle:t("Caption source","Altyazı kaynağı"),
  grantNote:t("Other apps and notifications on this output can also be transcribed. No microphone. Switching tabs stops access.","Bu çıkıştaki diğer uygulamalar ve bildirimler de yazıya dökülebilir. Mikrofon açılmaz. Sekme değiştirince erişim biter."),
  allow:t("Allow computer audio once","Bilgisayar sesine bir kez izin ver"),
- computeTitle:t("Compute","İşlemci"),sub:t("Video captions","Video altyazıları")+" · 0.9.0",speechTitle:t("Speech engine","Ses motoru"),sourceTitle:t("Spoken language","Konuşma dili"),
+ computeTitle:t("Compute","İşlemci"),sub:t("Video captions","Video altyazıları")+" · 0.9.1",speechTitle:t("Speech engine","Ses motoru"),sourceTitle:t("Spoken language","Konuşma dili"),
  delayTitle:t("Playback delay","Oynatma gecikmesi"),targetTitle:t("Target languages","Hedef diller")+" · "+opt.targets.length+"/6",
  original:t("Original only","Sadece özgün"),keepText:t("Also show the original","Özgün metni de göster"),
  translatorTitle:t("Translation engine","Çeviri motoru"),save:t("Save","Kaydet")
@@ -212,7 +212,7 @@ function paint(s){
  $("toggle").textContent=on?t("Stop captions","Altyazıyı durdur"):t("Start captions","Altyazıyı başlat");$("toggle").className=on?"off":"";
  for(const e of document.querySelectorAll("#main section button,#main section select,#main section input"))e.disabled=on||busy;
  $("add").disabled=on||busy||opt.targets.length>=6;
- const stale=info?.version&&info.version!=="0.9.0";
+ const stale=info?.version&&info.version!=="0.9.1";
  const standalone=opt.route==="tracks";
  $("toggle").disabled=busy||!tab||(!on&&!standalone&&(!info||stale));
  $("save").disabled=busy||on||!state.count||!info;
@@ -223,7 +223,7 @@ function paint(s){
  const issue=linkError?(linkError==="DESKTOP_OFF"?
   t("Open Hex Helper and retry. If it stays offline, run the command below.","Hex Helper’ı açıp yeniden bağlan. Bağlantı kurulamazsa aşağıdaki komutu çalıştır."):
   linkError==="DESKTOP_PAIR"?t("Reload this extension and retry.","Eklentiyi yenileyip tekrar bağlan."):
-  linkError==="UPDATE"?t("Update Hex Helper to 0.9.0.","Hex Helper’ı 0.9.0 sürümüne güncelle."):linkError):"";
+  linkError==="UPDATE"?t("Update Hex Helper to 0.9.1.","Hex Helper’ı 0.9.1 sürümüne güncelle."):linkError):"";
  if(on&&state.kind==="tracks"&&opt.targets.length&&opt.translator!=="local"){
   $("hint").textContent=t("Player tracks first. Missing languages need a text translator.","Önce oynatıcı altyazıları kullanılır. Eksik diller için metin çevirisi gerekir.")
  }
@@ -237,7 +237,7 @@ async function allowOnce(event){
  busy=true;problem="";paint(state);
  try{
   const link=await globalThis.HexTransport.desktop();
-  if(link.info.version!=="0.9.0")throw Error("UPDATE");
+  if(link.info.version!=="0.9.1")throw Error("UPDATE");
   const {permit}=await link.send({op:"permit"});
   if(!permit)throw Error("DESKTOP_OFF");
   paint(await message("allowSystem",{permit,sessionKey}))

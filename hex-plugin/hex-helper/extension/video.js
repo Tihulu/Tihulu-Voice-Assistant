@@ -319,6 +319,164 @@
    }
   }
  }
+ // MediaRecorder timestamps can drift from the exact end of the preceding
+ // Opus packet. Small overlaps/gaps make MSE skip or insert audio every few
+ // packets. Retain the encoded bytes and use the audio sample count as clock.
+ // Only parse our own recorder's streaming WebM. Never inspect a site's files.
+ function replayClock(){
+  const CLUSTER=0x1f43b675,SEGMENT=0x18538067,EMPTY=new Uint8Array();
+  let tail=EMPTY,bypass=false,stream=false,audio=0,video=0;
+  let cluster=null,previous=null,samples=0,pending=[],held=0;
+  function check(ok){if(!ok)throw Error("Unsupported replay container")}
+  function vint(b,i,id=false){
+   if(i>=b.length)return;
+   let mask=128,size=1;
+   while(mask&&!(b[i]&mask)){mask>>=1;size++}
+   check(mask&&(!id||size<=4));
+   if(i+size>b.length)return;
+   let n=id?b[i]:b[i]&(mask-1),unknown=!id&&n===mask-1;
+   for(let j=1;j<size;j++){n=n*256+b[i+j];unknown=unknown&&b[i+j]===255}
+   return {n:unknown?-1:n,size}
+  }
+  function head(b,i){
+   const key=vint(b,i,true);if(!key)return;
+   const len=vint(b,i+key.size);if(!len)return;
+   const start=i+key.size+len.size;
+   return {id:key.n,start,end:len.n<0?Infinity:start+len.n}
+  }
+  function uint(b){
+   check(b.length>0&&b.length<=8);
+   let v=0;for(const x of b)v=v*256+x;check(Number.isSafeInteger(v));return v
+  }
+  function each(b,cb){
+   for(let i=0;i<b.length;){
+    const h=head(b,i);check(h&&h.end<=b.length);
+    cb(h.id,b.subarray(h.start,h.end));i=h.end
+   }
+  }
+  function tracks(b){
+   each(b,(tag,entry)=>{
+    if(tag!==0xae)return;
+    let number=0,codec="";
+    each(entry,(id,v)=>{
+     if(id===0xd7)number=uint(v);
+     if(id===0x86&&v.length<32)codec=String.fromCharCode(...v)
+    });
+    check(number>0);
+    if(codec==="A_OPUS"&&!audio)audio=number;
+    else if((codec==="V_VP8"||codec==="V_VP9")&&!video)video=number;
+    else check(false)
+   })
+  }
+  // Opus TOC (RFC 6716 section 3), in samples at its 48 kHz presentation rate.
+  function duration(b,i){
+   check(i<b.length);
+   const config=b[i]>>3,code=b[i]&3;
+   const frame=config<12?[480,960,1920,2880][config&3]:config<16?[480,960][config&1]:120<<(config&3);
+   if(code===3)check(i+1<b.length);
+   const count=code===0?1:code===3?b[i+1]&63:2;
+   check(count>0&&frame*count<=5760);return frame*count
+  }
+  function push(data,final=false){
+   const input=new Uint8Array(data);
+   if(bypass)return input;
+   let b=input;
+   if(tail.length){b=new Uint8Array(tail.length+input.length);b.set(tail);b.set(input,tail.length);tail=EMPTY}
+   // Until the first Cluster we keep the complete initialization segment so
+   // even a split Tracks element or an unsupported muxer can pass through.
+   let segment=false,scale=1000000,compatible=false;
+   if(!stream)audio=video=0;
+   let i=0,total=0;
+   const parts=[];
+   function write(bytes){total+=bytes.length;parts.push(bytes)}
+   function send(frame,at){
+    const c=frame.cluster;
+    if(c.base==null||at-c.base>32000){
+     c.base=at;
+     // Streaming Cluster with an unknown size and a six-byte Timestamp.
+     const h=new Uint8Array([0x1f,0x43,0xb6,0x75,0x01,255,255,255,255,255,255,255,0xe7,0x86,0,0,0,0,0,0]);
+     let t=at;for(let j=h.length-1;j>=14;j--){h[j]=t&255;t=Math.floor(t/256)}
+     write(h)
+    }
+    const offset=at-c.base;
+    check(offset>=0&&offset<=32767);
+    frame.bytes[frame.pos]=offset>>8;frame.bytes[frame.pos+1]=offset&255;
+    write(frame.bytes)
+   }
+   function release(raw,at){
+    // Interpolate the intervening video frames between adjacent audio
+    // anchors. Keep the order even when capture callbacks arrived together.
+    const from=previous?.at??0,reference=previous?.raw??0;
+    let lower=from;
+    for(let n=0;n<pending.length;n++){
+     const item=pending[n],left=pending.length-1-n;
+     const fraction=raw>reference?(item.raw-reference)/(raw-reference):(n+1)/(pending.length+1);
+     const t=Math.max(lower,Math.min(at-left,Math.round(from+fraction*(at-from))));
+     send(item,Math.min(t,at));lower=t+1
+    }
+    pending=[];held=0
+   }
+   try{
+    while(i<b.length){
+     const h=head(b,i);if(!h)break;
+     const {id,start,end}=h;
+     if(!stream&&id===SEGMENT){check(!segment&&end===Infinity);segment=true;i=start;continue}
+     if(id===CLUSTER){
+      if(!stream){
+       check(segment&&compatible&&audio&&video&&audio!==video&&scale===1000000);
+       write(b.subarray(0,i));stream=true
+      }
+      cluster={};i=start;continue
+     }
+     check(Number.isSafeInteger(end));
+     if(end>b.length)break;
+     if(!stream){
+      if(id===0x1549a966)each(b.subarray(start,end),(k,v)=>{
+       if(k===0x2ad7b1)scale=uint(v);
+       // Other muxers can use BlockGroup, lacing or indexed segments.
+       if(k===0x4d80&&v.length<32)compatible=/^(Chrome|Chromium|Brave)$/.test(String.fromCharCode(...v))
+      });
+      if(id===0x1654ae6b)tracks(b.subarray(start,end))
+     }else if(id===0xe7)cluster.raw=uint(b.subarray(start,end));
+     else if(id===0xa3){
+      const tr=vint(b,start);check(tr&&cluster?.raw!=null);
+      const p=start+tr.size;
+      check(p+3<end&&!(b[p+2]&6));
+      const raw=cluster.raw+((b[p]<<24|b[p+1]<<16)>>16);
+      const frame={raw,cluster,bytes:b.subarray(i,end),pos:p-i};
+      if(tr.n===audio){
+       const length=duration(frame.bytes,frame.pos+3);
+       if(!previous)samples=Math.max(0,raw)*48;
+       const at=Math.round(samples/48);
+       release(raw,at);send(frame,at);
+       previous={raw,at};samples+=length
+      }else{
+       check(tr.n===video);pending.push(frame);held+=end-i;
+       check(held<=12000000&&pending.length<=300)
+      }
+     }else check(id===0xec||id===0xa7||id===0xab);
+     i=end
+    }
+    if(!stream)i=0;
+    check(b.length-i<=12000000);
+    if(final){
+     check(i===b.length&&previous);
+     if(pending.length){
+      const raw=pending[pending.length-1].raw;
+      release(raw,Math.max(Math.round(samples/48),previous.at+raw-previous.raw))
+     }
+    }else if(i<b.length)tail=b.slice(i);
+    if(!total)return EMPTY;
+    const out=new Uint8Array(total);let pos=0;
+    for(const part of parts){out.set(part,pos);pos+=part.length}
+    return out
+   }catch(err){
+    if(stream)throw err;
+    bypass=true;tail=EMPTY;return b
+   }
+  }
+  return push
+ }
  // The original plays silently ahead. Record the browser's decoded stream only.
  // Append WebM clusters in order, keep a short sliding window, never reopen a blob URL.
  async function prepareReplay(s){
@@ -339,16 +497,24 @@
   // and low-fps video. MSE eviction can remove frames up to the NEXT keyframe.
   const rec=s.rec=new MediaRecorder(s.stream,{mimeType:mime,videoBitsPerSecond:2800000,
     audioBitsPerSecond:128000,videoKeyFrameIntervalDuration:1600});
-  let reading=false,ended=false,trimmed=0,queued=0;
+  const retime=replayClock();
+  let reading=false,ended=false,trimmed=0,queued=0,drained=false;
   const broken=()=>fallback(s,t("Replay unavailable","Gecikmeli oynatma kullanılamıyor"));
   async function flush(){
    if(reading||!active(s)||buffer.updating||media.readyState!=="open")return;
    try{
     // Keep extra history for browsers that ignore the keyframe hint.
     if(r.currentTime-trimmed>26){trimmed=r.currentTime-18;buffer.remove(0,trimmed);return}
-    if(!queue.length){if(ended)media.endOfStream();return}
+    if(!queue.length){
+     if(!ended)return;
+     if(!drained){drained=true;const rest=retime(new ArrayBuffer(0),true);if(rest.length){buffer.appendBuffer(rest);return}}
+     media.endOfStream();return
+    }
     reading=true;const data=queue.shift(),bytes=await data.arrayBuffer();queued-=data.size;reading=false;
-    if(active(s)&&media.readyState==="open")buffer.appendBuffer(bytes)
+    if(active(s)&&media.readyState==="open"){
+     const timed=retime(bytes);
+     if(timed.length)buffer.appendBuffer(timed);else flush()
+    }
    }catch{broken()}
   }
   rec.ondataavailable=e=>{

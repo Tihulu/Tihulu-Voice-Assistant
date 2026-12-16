@@ -1,4 +1,4 @@
-# Hex Helper 0.9.0 · Rust
+# Hex Helper 0.9.1 · Rust
 
 A Rust desktop and command-line companion for [Hex](https://anoma.ly/hex/linux), maintained inside the Jarvis repository. Use it as an application, a headless transcription engine, or a read-only MCP server. It does not change the Jarvis assistant, Hex settings, your desktop shortcuts, or OpenCode configuration.
 
@@ -64,7 +64,7 @@ Run `hex-helper browsers` to print the installed paths. On a standard Linux inst
 
 For a profile under `~/.var/app/com.brave.Browser/`, use the Flatpak build. The installer detects that directory and places the add-on in Brave's data folder. It works through a running Hex Helper engine. There is no native messaging host inside the Flatpak and no need to change its sandbox permissions.
 
-1. Save your work and stop any running caption sessions. Install 0.9.0 and open Hex Helper. Alternatively run `~/.local/bin/hex-helper browser-repair` to prepare the files and start the engine without opening the desktop window.
+1. Save your work and stop any running caption sessions. Install 0.9.1 and open Hex Helper. Alternatively run `~/.local/bin/hex-helper browser-repair` to prepare the files and start the engine without opening the desktop window.
 2. Open `brave://extensions`. Reload the existing unpacked extension first if you already have one. It can switch to **Connected · Desktop link** when the native host is missing.
 3. For the dedicated build use **Developer mode → Load unpacked**. In the file chooser press **Ctrl+L** and enter `~/.var/app/com.brave.Browser/data/hex-helper/brave`. The two builds share an extension ID. If Brave reports a duplicate, save any unsaved captions and remove the previous unpacked copy first. Removing it may reset the panel preferences. Allow access to `http://127.0.0.1/*` for the local connection.
 4. Refresh the video tab. The panel should show **Connected · Flatpak** as soon as the engine responds. **OFF** refers to caption playback. Press **Start captions**. If Hex Helper was closed, reopen it and press **Retry connection**.
@@ -102,10 +102,12 @@ Select **Aa Style** (Turkish **Aa Görünüm**) in the extension, even while the
 
 ### Video and language settings
 
-**Playback in 0.9.0.** With a 6, 10 or 16 second delay, a short interruption in the source can use the audio and video already buffered. If that reserve runs out, **Refilling buffer** appears while the player builds up about 3.5 seconds of playable material. The last part of the video can play with less. When the source resumes without a playing event, the capture now follows the advancing media clock. Pausing manually still stops both players. After an interruption the actual delay can be shorter than the selected starting delay. For an unstable connection try 10 or 16 seconds. Use **Live** to keep playback in the original player and show captions as they arrive.
+**Audio continuity in 0.9.1.** Chromium can timestamp adjacent Opus packets with small gaps or overlaps. This can cause periodic clicks during delayed playback. For its own compatible streaming WebM recordings, Hex Helper now measures packet durations in audio samples and places the intervening video frames on the same timeline before appending them to the player. The encoded audio and video stay intact. Other muxers retain the browser's original timing. Live mode uses the original player.
+
+**Buffering.** With a 6, 10 or 16 second delay, a short interruption in the source can use the audio and video already buffered. If that reserve runs out, **Refilling buffer** appears while the player builds up about 3.5 seconds of playable material. The last part of the video can play with less. When the source resumes without a playing event, the capture now follows the advancing media clock. Pausing manually still stops both players. After an interruption the actual delay can be shorter than the selected starting delay. For an unstable connection try 10 or 16 seconds. Use **Live** to keep playback in the original player and show captions as they arrive.
 
 1. In Brave open `brave://extensions`, enable Developer mode and choose **Load unpacked**. Select `~/.local/share/jarvis/hex-helper/browser/brave`. In Firefox 142+ open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `~/.local/share/jarvis/hex-helper/browser/firefox/manifest.json`. This [temporary Firefox installation](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/) lasts until a browser restart. These development builds are unsigned. Reload after upgrades. Sandboxed browsers may be unable to reach a native host.
-2. After an upgrade, reload the add-on in the browser's extension manager and refresh the video page. The panel should show **0.9.0**. Start a video in a regular tab. On YouTube wait for the intended video, then open the Hex Helper toolbar icon. The add-on prefers the visible main player. There is no all-sites permission.
+2. After an upgrade, reload the add-on in the browser's extension manager and refresh the video page. The panel should show **0.9.1**. Start a video in a regular tab. On YouTube wait for the intended video, then open the Hex Helper toolbar icon. The add-on prefers the visible main player. There is no all-sites permission.
 3. **EN / TR** switches the panel and player controls. New installations start in English. Each browser remembers its settings separately from the desktop. **Spoken language → Auto-detect** uses the recognizer's language when available, then estimates it from recognized text. Short utterances can be ambiguous. Select the language manually to guide the recognizer and translator. The 100 selectable inputs reflect Whisper language codes. Actual coverage depends on the loaded speech model.
 4. **Speech engine → Automatic** tries a compatible Media Center model with the **Compute** setting from the popup. **Automatic** can fall back to CPU or retry with Hex. **GPU only** prevents CPU and Hex fallback. **Desktop** inherits your desktop device choice. Select **Media Center** or **Hex CLI** to require one backend. The desktop speech settings are unchanged. The panel checks the native connection before you start.
 5. **Original only** leaves translation off. Select **EN** beside **Target languages** for English only. **EN + TR** selects two languages. You can add up to six of the 32 targets. **Also show the original** includes the source alongside translations. With that option off, an unavailable or pending translation leaves a gap. The add-on excludes the source from both display and Save unless it is itself a target. If automatic detection is uncertain, set **Spoken language** manually.
@@ -289,6 +291,7 @@ Run from the hex-helper directory.
 cargo build --locked
 cargo test --locked
 python3 -m unittest discover -s tests -v
+node tests/audio_clock.test.cjs
 node tests/ui.test.cjs
 node tests/browser_link.test.cjs
 ```
@@ -297,7 +300,7 @@ The browser link test uses Node 20+, a simulated extension port, real loopback r
 
 With FFmpeg and Playwright installed, run `python3 tests/browser_qa.py` for a local split-track MediaSource test, including seeking, replay, translated captions and a journal save. Set `HEX_TEST_BROWSER` to a Chromium executable if needed. The test simulates the WebExtension port and local speech and translation providers.
 
-Run `python3 tests/playback_qa.py` for a continuous-tone test with interrupted media delivery. It checks the replay audio level, the effects of brief and longer source stalls, recovery, low frame rates and user pause. The input is generated locally. The speech and messaging replies are simulated.
+Run `python3 tests/playback_qa.py` for a continuous-tone test with interrupted media delivery. An AudioWorklet checks for abrupt changes between samples of a 440 Hz tone before the first stall. The test also checks the replay level, brief and longer source stalls, recovery, low frame rates and user pause. The input is generated locally. The speech and messaging replies are simulated.
 
 The Chromium tests also attach a real Clear Key MediaKeys object to a local unencrypted sample, trigger a late encrypted event, and simulate access denial. Run `python3 tests/monitor_qa.py` on Linux with Playwright, Chromium and FFmpeg for the popup, permission, monitor, overlay and Save path. The default monitor test supplies generated sound and substitutes the speech command. No commercial site or physical input is required.
 

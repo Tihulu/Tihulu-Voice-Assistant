@@ -60,6 +60,42 @@ METER = """async ()=>{
   await ctx.resume();
   const buf=new Float32Array(analyser.fftSize);
   const stats=window.stats={pauses:0,waiting:0,peak:0,longest:0,samples:0};
+  // Inspect *every* sample on the render thread. A 12 ms polling loop can
+  // miss an overlap at a packet boundary even when the peak stays high.
+  const code=`
+    class ToneCheck extends AudioWorkletProcessor {
+      constructor(){
+        super();
+        this.k=2*Math.cos(2*Math.PI*440/sampleRate);
+        this.a=this.b=this.samples=this.worst=this.at=0
+      }
+      process(inputs){
+        if(this.samples>=7*sampleRate)return false;
+        const signal=inputs[0][0];
+        if(!signal)return true;
+        for(const x of signal){
+          if(!this.samples&&Math.abs(x)<.03)continue;
+          // A steady sinusoid obeys x[n] = k*x[n-1] - x[n-2].
+          // Skip startup and finish before the first induced network stall.
+          if(++this.samples>sampleRate*.4){
+            const error=Math.abs(x-this.k*this.a+this.b);
+            if(error>this.worst){this.worst=error;this.at=this.samples/sampleRate}
+          }
+          this.b=this.a;this.a=x;
+          if(this.samples>=7*sampleRate){
+            this.port.postMessage({checked:this.samples,worst:this.worst,at:this.at});
+            return false
+          }
+        }
+        return true
+      }
+    }
+    registerProcessor("tone-check",ToneCheck)`;
+  const url=URL.createObjectURL(new Blob([code],{type:"text/javascript"}));
+  try {await ctx.audioWorklet.addModule(url)} finally {URL.revokeObjectURL(url)}
+  const meter=window.toneMeter=new AudioWorkletNode(ctx,"tone-check");
+  meter.port.onmessage=e=>Object.assign(stats,e.data);
+  node.connect(meter).connect(ctx.destination);
   r.addEventListener("pause",()=>{if(!r.ended)stats.pauses++});
   r.addEventListener("waiting",()=>{if(r.currentTime>.3)stats.waiting++});
   let since=null;
@@ -145,6 +181,7 @@ def check(browser, url, long):
     stats, advances = page.evaluate("()=>{clearInterval(watch);return [stats,delays]}")
     print("long" if long else "short", stats, "replay advances (s)", advances, flush=True)
     assert stats["samples"] > 100 and stats["peak"] > .03
+    assert stats.get("checked", 0) > 250000 and stats["worst"] < .006, stats
     assert page.evaluate("statusNow().phase==='playing' && statusNow().count>0")
     if long:
         assert len(advances) == 1 and advances[0] > 3
@@ -191,7 +228,7 @@ def main():
                     browser.close()
             finally:
                 server.shutdown()
-    print("PASS delayed audio, brief stalls, buffer recovery, low-fps eviction, user pause")
+    print("PASS delayed audio continuity, brief stalls, buffer recovery, low-fps eviction, user pause")
 
 
 if __name__ == "__main__":

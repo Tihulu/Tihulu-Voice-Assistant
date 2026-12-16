@@ -4,7 +4,7 @@
 (
  set -euo pipefail
  umask 077
- revision=6b5338af764272cbaec02ce0b4b2babbfcc920f0
+ revision=refs/heads/hex-helper-0.9.1
  repo=Tihulu/Tihulu-Voice-Assistant
  # A source archive carries the exact manifest. Prefer that local copy.
  local_root=
@@ -18,26 +18,26 @@
  cat > checksums <<'SUMS'
 0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0  LICENSE
 b2fa9b06e81791da597c3a6ceed2e2d1ddf471342b3656cb5966cdd7570e60de  hex-helper/.gitignore
-6b1bf0f55222142ad0e1fd0d63c99f4d75e607dab44e6545caca8dca381cf371  hex-helper/Cargo.lock
-43e9d103e769c7b8cc4a35b2be11a6045cf4dfac9c36fea2e7dd6b521f44af19  hex-helper/Cargo.toml
-3f3d06216462ffdb7f3f5ebe385daf078eda63eaf4bf1ba57fc3bf66b20b9ac1  hex-helper/INSTALL.md
-fe293281e64e27c4a4223103f2733900ede87b52c5c055580aad3aa9a36e8a92  hex-helper/PORTABLE.md
-f09bfa446dcf88d732b03dfb4340ae913adfc581187339062ccc1f6ef7d788e7  hex-helper/README.md
+e8d739dfb728572693a8a663079772a3e99bb2cd614146ce58d3cccc30e12021  hex-helper/Cargo.lock
+a87380d02b271bb36d3bf1152d199de437e5a8be0e06061f33abec6f1d7cee20  hex-helper/Cargo.toml
+e17dc4e093e7c83a96234fb113b3c09024527e7101ebcdd27411cd4ce54c0190  hex-helper/INSTALL.md
+7d869996974db42b4ad904afc8bd29c536c466d8f4935286c0371d047032f9f8  hex-helper/PORTABLE.md
+0a98540daecb7c7401c31c3256c169e763149ce9e3d7b346af6567a89f4d67b3  hex-helper/README.md
 b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d  hex-helper/WHISPER-LICENSE
 1dcaabe1dd60607d7f66b0327a06ec75edca6d77265aac144c39b87b77f1d09f  hex-helper/build-portable.ps1
 cddc4e2da049258c9d25c02b4eb462ad58f48e1ce77bfe33da4544b6b8c4ccab  hex-helper/build-portable.sh
 ee6fd8d05eb3ccb270b286d97faea91c2401c00fa0c62b420ceb5765ee30c860  hex-helper/build-speech.sh
 71915253b171d8bd3103816c39617d9c753dd654debd01a0e77d8ed019ddd15b  hex-helper/extension/appearance.css
 dd902ddd21206b8d5dace10b307b87703a750f6cd188782ff8caca20a6be77b4  hex-helper/extension/appearance.js
-b27e476595b76d21246876e75d49842db3dc3fc2e31803deade394e18ea01941  hex-helper/extension/brave.json
+8d05c2a2d498bf19d55fc2d69db806b539960db56f1e12ff72f6168809959a14  hex-helper/extension/brave.json
 6f7ad6f2263619e03b5da6a1b3c084958450b5b0dba5a00d7985e114194b0f7b  hex-helper/extension/bridge.js
-9e0eaa995e864a308ef1d98ffb5d8feb762337b1a1c9b7ccf18ad078beaca388  hex-helper/extension/firefox.json
+775d701e6c6f35ce92e0fa43cb0dc7cd67e82b8e2efb45ff7354a4560e3d0d4b  hex-helper/extension/firefox.json
 3e05da1d9052ec811a3f972c6a465b1a020849770803922a9f49b2bd98ce9914  hex-helper/extension/popup.html
-d48258134cff703ab9970866a7af36d13c0c1910732719f6c87db630388f5954  hex-helper/extension/popup.js
+e1df87142e61460c73e5ed1e779c6853b854608ebf85681007ee4cf699a404f7  hex-helper/extension/popup.js
 ab12296a5dc5f8c9e95bf9051c63440c56e548864ca883c717cb6cfae1c1abd6  hex-helper/extension/transport.js
-aeb9473a031b78b5769bd1f226eee9d9736035bfbb75150f967c7f7f7ff9b605  hex-helper/extension/video.js
+012a6ff4feb9ba2fc7d44382c3004b50f12a9c064750156756a845b384c89e94  hex-helper/extension/video.js
 be4f0333023413d55cfabbcebf6882755b5abc9f57f4aeff5a0f8426d6d8b575  hex-helper/gpu-build.sh
-998834cd03a3d21a9ae97e8cca858b2f04cbaede93bee06e36f2d9de2fadfb8f  hex-helper/install.sh
+d1ff2c07f3715a927593e151ad7f7ffd49fda87e8f46b0265127b3936d70d093  hex-helper/install.sh
 6273ed1862fa379814b5580c1cb14a0a9cd1feaf435b5579cb8d6a371d7f1362  hex-helper/src/accelerator.rs
 8d0105394e1f67713f3695023f9d6e105226fed4c81bff131a1878cc98944164  hex-helper/src/accounts.rs
 5fa2818bc213ad9c79db504ec671737847db0d26c6de90be88d83a84d49c95be  hex-helper/src/audio.rs
@@ -64,15 +64,16 @@ bf642ed5f15eef61560d8f6e3fcec9015b6a6568d0c24b2e134b261077d7f5e5  hex-helper/src
 3b15186c142ab5c06043b404e1706653ec30ddae1493bfa777cb6eea855fa914  hex-helper/src/studio.rs
 b9f94cc06c293cac0d1a4169cc96543d67565324ffbbe25f94667528c7a2cb4a  hex-helper/src/subtitles.rs
 057f571af6ae180a02df2193e1bd65a3125918aa88353947547625faaab31ff2  hex-helper/src/translate.py
-c520b484ca9db6e5bcd2dfc21c54c6c0b060bb8492770dadd659c1387a11b356  hex-helper/tests/appearance_qa.py
+702088692de83c672610fe1c11d74c2872811a72fbe536d5027391f32f32e3d2  hex-helper/tests/appearance_qa.py
+89ab27b522f105e13019fe191566ec256198e3503b06deb6410f9b7c191abdfc  hex-helper/tests/audio_clock.test.cjs
 d50f015daf0e91671afa9ace86f408594500761b45e357c244f93239dcd4fdcb  hex-helper/tests/browser_link.test.cjs
 3806e442a972e75bdea0a1c58c88c507327932cf45f8ff48afc7556bf88e8223  hex-helper/tests/browser_qa.py
 752f355a0509f086c0e187df8fce0fad3b46ab19a19a584bb3034e4ecf04c57d  hex-helper/tests/language_timing.test.cjs
 8a4da2a3d603f9597805936efea7f22662e828cd28c73206cbaeebbae9ad682d  hex-helper/tests/monitor_qa.py
-480577b99230728d0b49bca9fa21f6e69fbd94ab5b3632a163f0c07d349b350f  hex-helper/tests/playback_qa.py
+97cbc723ebf4c094dff8ad65d313c81fe57a6e5e9002eb80b9de07e03f2848ba  hex-helper/tests/playback_qa.py
 74e834b8fd1663d729495248feb4c36a5900933becb82e3059d51ff8d7f5ae09  hex-helper/tests/stop_bridge.test.cjs
 9a33d7b825fc8f3120193876b7d193d8317c1b2d202ac53059759ada186591ef  hex-helper/tests/test_caption_stop.py
-78fd58f08365f3df9d3b3b98fa7f1577181f9f5d725c197837507cd9b31c64f4  hex-helper/tests/test_helper.py
+48e229401b24dc6820b180adeb56ee2729bdf15c1d090d395f7c257e9c88d68b  hex-helper/tests/test_helper.py
 040996c53c6a603ed006d9405b837a4570cc48b6f28584f84b2ae7e622312b74  hex-helper/tests/ui.test.cjs
 59d75d119dd3d8dbf8b3529ac1d6eff3f9c02a9ec50cc6590496126c52b3f3da  hex-helper/toolchain.sh
 7bd9b99642b1bdbab025d276c7638d324a473d26f6f5f89c8c18d287e39ab416  hex-helper/ui/app.js
@@ -91,7 +92,7 @@ SUMS
    [[ $hash =~ ^[0-9a-f]{64}$ && $file =~ ^(LICENSE|hex-helper/[A-Za-z0-9./_-]+)$ && $file != *..* ]] || { echo "Invalid file manifest." >&2; exit 1; }
    paths+=("$file")
  done < checksums
- [[ ${#paths[@]} -eq 69 ]] || { echo 'Incomplete file manifest.' >&2; exit 1; }
+ [[ ${#paths[@]} -eq 70 ]] || { echo 'Incomplete file manifest.' >&2; exit 1; }
  fetch=(curl --proto '=https' --proto-redir '=https' -fsSL --retry 2)
  if [[ -n "$local_root" ]]; then
    for path in "${paths[@]}"; do
@@ -128,6 +129,6 @@ SUMS
      fi
    fi
  fi
- echo "Installing Hex Helper 0.9.0 in the current user account."
+ echo "Installing Hex Helper 0.9.1 in the current user account."
  bash hex-helper/install.sh
 )
