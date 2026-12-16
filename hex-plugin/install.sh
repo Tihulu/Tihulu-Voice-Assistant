@@ -4,7 +4,7 @@
 (
  set -euo pipefail
  umask 077
- revision=refs/heads/hex-helper-0.9.2
+ revision=820161e56c7a2a0731071100874d23d64edf900b
  repo=Tihulu/Tihulu-Voice-Assistant
  # A source archive carries the exact manifest. Prefer that local copy.
  local_root=
